@@ -168,9 +168,9 @@ async function handle(request: NextRequest, context: Context) {
         reason: z.string().trim().min(3).max(300),
       }).parse(await body(request))
       await transaction(async client => {
-        const editor = allow(await member(client, identity.id, true))
-        if (!editor.can_edit_counts) {
-          throw new HttpError(403, 'Право исправлять подсчёт выдаёт администратор.')
+        const editor = allow(await member(client, identity.id, true), 'operator')
+        if ((edit.action === 'mode' || edit.action === 'delete') && !editor.can_edit_counts) {
+          throw new HttpError(403, 'Для этой правки нужно разрешение администратора.')
         }
         await correctCount(client, editor, batch, edit)
       })

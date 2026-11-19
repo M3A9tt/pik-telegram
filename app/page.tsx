@@ -266,6 +266,7 @@ export default function Home() {
   const shiftPending = queue.some(item => !('counter' in item))
   const breaks = timerBreaks(view?.breaks ?? [], shiftView?.last?.breaks ?? [], shiftPending)
   const countBlocked = !mayTap || !shiftView || paused
+  const canAdjust = user && user.role !== 'viewer' && mayTap
   const canEdit = Boolean(user && (user.role === 'admin' ||
     (user.count_edit_until && Date.parse(user.count_edit_until) > clock)))
 
@@ -336,9 +337,9 @@ export default function Home() {
             <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} breaks={breaks} paused={paused} />
             {target !== null && <Timer title="Партии" icon={<Clock3 size={16} />} stamps={view.close} clock={clock} breaks={breaks} paused={paused} />}
           </div></>}
-          {canEdit && selected && batch && <>
+          {(canAdjust || canEdit) && selected && batch && <>
             <button className="link-button" disabled={pendingHere} onClick={() => editCount(false)}>
-              <Pencil size={17} />{target === null ? 'Исправить подсчёт' : 'Редактировать партию'}
+              <Pencil size={17} />{target === null || !canEdit ? 'Исправить подсчёт' : 'Редактировать партию'}
             </button>
             <button className="link-button" disabled={pendingHere} onClick={() => editCount(true)}>
               <Plus size={17} /> Добавить подсчитанное
@@ -375,7 +376,7 @@ export default function Home() {
         await loadCounter(item.id)
         setModal(undefined)
       }} />}
-    {correction && <CorrectionEditor edit={correction.correction}
+    {correction && <CorrectionEditor edit={correction.correction} advanced={canEdit}
       onClose={() => setModal(undefined)} onSaved={() => finishCountEdit(correction.counterId)} />}
     {typeof modal === 'object' && 'item' in modal && <Dialog title="Отметить брак?" onClose={() => setModal(undefined)}>
       <p>{sets ? 'Последний добавленный комплект перейдёт из годных в брак. Общее количество комплектов сохранится.' :

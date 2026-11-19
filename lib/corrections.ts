@@ -19,13 +19,16 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor])
   const shift = (await db.query<{ id: string }>('SELECT id FROM shifts WHERE actor=$1 AND ended_at IS NULL', [actor])).rows[0]
   if (!shift) throw new HttpError(409, 'Начните смену перед исправлением подсчёта.')
-  const counter = (await db.query<{ id: string; name: string; target: number | null; mode: CounterMode }>(
-    `SELECT c.id,c.name,c.target,c.mode FROM counters c JOIN batches b ON b.counter_id=c.id
+  const counter = (await db.query<{ id: string; name: string; target: number | null; mode: CounterMode; owner_id: string | null }>(
+    `SELECT c.id,c.name,c.target,c.mode,c.owner_id FROM counters c JOIN batches b ON b.counter_id=c.id
       WHERE b.id=$1 AND ($2::boolean OR c.owner_id IS NULL OR c.owner_id=$3) FOR UPDATE OF c`,
     [batchId, editor.role === 'admin', actor],
   )).rows[0]
   if (!counter) throw new HttpError(404, 'Запись подсчёта не найдена.')
-  if (!(await member(db, actor))?.can_edit_counts) throw new HttpError(403, 'Право исправлять подсчёт истекло.')
+  const advanced = (await member(db, actor))?.can_edit_counts === true
+  if (!advanced && (edit.action === 'mode' || edit.action === 'delete')) {
+    throw new HttpError(403, 'Для этой правки нужно разрешение администратора.')
+  }
   if (edit.action === 'add') {
     if (!edit.requestId || !edit.amounts || (!edit.amounts.good && !edit.amounts.defects)) {
       throw new HttpError(400, 'Укажите, сколько годных или брака нужно добавить.')
@@ -45,6 +48,7 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
        closed_at AS "closedAt",deleted_at AS "deletedAt" FROM batches WHERE id=$1`, [batchId],
   )).rows[0]
   if (current.deletedAt) throw new HttpError(409, 'Эту партию уже удалили.')
+  if (!advanced && current.closedAt) throw new HttpError(403, 'Закрытую партию может исправить администратор или доверенный оператор.')
   const expected = edit.expected
   const changedValues = current.good !== expected.good || current.defects !== expected.defects ||
     current.target !== expected.target || current.label !== expected.label
@@ -81,6 +85,9 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
       after.label = edit.values.label
       if (edit.reset) { after.good = 0; after.defects = 0 }
     } else {
+      if (!advanced && (edit.values.target !== before.target || edit.values.label !== before.label)) {
+        throw new HttpError(403, 'Оператор может исправлять количество. Название и норму партии меняют сотрудники с разрешением.')
+      }
       Object.assign(after, edit.values)
       if ((before.good > 0 || before.defects > 0) && after.good === 0 && after.defects === 0 && !edit.reset) {
         throw new HttpError(400, 'Подтвердите обнуление подсчёта.')
@@ -110,7 +117,8 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
   }
   if (good < 0 || defects < 0) {
     // Remove the most recent eligible pieces, retaining each piece's employee and reporting date.
-    await db.query(`
+    const canRemoveOthers = advanced || counter.owner_id === actor
+    const removed = (await db.query<{ good: number; defects: number }>(`
       WITH contributions AS (
         SELECT u.id AS source_id, u.actor, u.recorded_at AS source_at,
           CASE WHEN d.id IS NULL THEN 1 ELSE 0 END AS good,
@@ -123,18 +131,25 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
         WHERE c.batch_id = $2
       ), remaining AS (
         SELECT source_id, actor, source_at, sum(good) AS good, sum(defects) AS defects
-        FROM contributions GROUP BY source_id, actor, source_at
+        FROM contributions WHERE $5::boolean OR actor = $6
+        GROUP BY source_id, actor, source_at
         HAVING sum(good) > 0 OR sum(defects) > 0
       ), allocations AS (
         SELECT source_id, actor, source_at,
           -LEAST(good, GREATEST(0, $3 - (sum(good) OVER newest - good)))::int AS good_delta,
           -LEAST(defects, GREATEST(0, $4 - (sum(defects) OVER newest - defects)))::int AS defects_delta
         FROM remaining WINDOW newest AS (ORDER BY source_at DESC, source_id ROWS UNBOUNDED PRECEDING)
+      ), inserted AS (
+        INSERT INTO count_correction_entries (correction_id,source_id,actor,source_at,good_delta,defects_delta)
+        SELECT $1, source_id, actor, source_at, good_delta, defects_delta FROM allocations
+        WHERE good_delta <> 0 OR defects_delta <> 0 RETURNING good_delta, defects_delta
       )
-      INSERT INTO count_correction_entries (correction_id,source_id,actor,source_at,good_delta,defects_delta)
-      SELECT $1, source_id, actor, source_at, good_delta, defects_delta FROM allocations
-      WHERE good_delta <> 0 OR defects_delta <> 0
-    `, [id, batchId, Math.max(0, -good), Math.max(0, -defects)])
+      SELECT COALESCE(sum(good_delta), 0)::int AS good, COALESCE(sum(defects_delta), 0)::int AS defects FROM inserted
+    `, [id, batchId, Math.max(0, -good), Math.max(0, -defects), canRemoveOthers, actor])).rows[0]
+    if (removed.good !== Math.min(good, 0) || removed.defects !== Math.min(defects, 0)) {
+      throw new HttpError(409, canRemoveOthers ? 'Итог изменился. Откройте редактирование снова.' :
+        'Из общего подсчёта можно убрать только свои годные и брак.')
+    }
   }
   if (good > 0 || defects > 0) {
     await db.query(`INSERT INTO count_correction_entries (correction_id,source_id,actor,source_at,good_delta,defects_delta)

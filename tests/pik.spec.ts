@@ -334,10 +334,11 @@ test('владелец выдаёт админку и доверенную пр�
     const values = { good: 0, defects: 1, label: '', target: null }
     return { expected: { ...values, good: 1, defects: 0, closed: false }, values, reason: 'Сверка остатков' }
   }
+  const privilegedEdit = () => ({ ...editPiece(), action: 'mode', mode: 'set', reset: false })
   const piece = (await count(pieces)).batch
   expect((await postAction(pieces, piece.id, 'unit')).ok()).toBeTruthy()
   const route = '/api/batches/' + piece.id
-  expect((await trusted.request.patch(route, { data: editPiece() })).status()).toBe(403)
+  expect((await trusted.request.patch(route, { data: privilegedEdit() })).status()).toBe(403)
   expect((await page.request.patch(route, { data: editPiece() })).status()).toBe(409)
   await page.getByRole('button', { name: new RegExp(name) }).click()
   await page.getByLabel('Может исправлять подсчёт').check()
@@ -395,7 +396,7 @@ test('владелец выдаёт админку и доверенную пр�
   const expiry = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
   try {
     await expiry.query("UPDATE members SET count_edit_until=now() - interval '1 second' WHERE id=$1", [String(id)])
-    expect((await trusted.request.patch(route, { data: editPiece() })).status()).toBe(403)
+    expect((await trusted.request.patch(route, { data: privilegedEdit() })).status()).toBe(403)
   } finally { await expiry.end() }
   expect((await delegate.request.post('/api/shift/actions', {
     data: { id: randomUUID(), kind: 'start', expected: null, tappedAt: Date.now() },
@@ -410,7 +411,7 @@ test('владелец выдаёт админку и доверенную пр�
   await page.getByLabel('Может исправлять подсчёт').uncheck()
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  expect((await trusted.request.patch(route, { data: editPiece() })).status()).toBe(403)
+  expect((await trusted.request.patch(route, { data: privilegedEdit() })).status()).toBe(403)
   await page.getByRole('button', { name: 'Сводка', exact: true }).click()
   await page.getByRole('button', { name: 'Смены', exact: true }).click()
   await page.getByLabel('Сотрудник').selectOption(String(id))
@@ -750,4 +751,54 @@ test('страница показывает диагностику через Te
   await page.clock.fastForward(13000)
   await expect(page.getByText('«Пик» долго загружается')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Проверить соединение' })).toHaveAttribute('href', '/api/health')
+})
+
+test('обычный оператор добавляет подсчитанное и исправляет свой вклад в общий счётчик', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const id = Date.now()
+  await enroll(page.context(), admin.request, id, 'operator', 'Оператор ручного подсчёта')
+  const counter: Counter = await (await admin.request.post('/api/counters', {
+    data: { name: 'Командный ' + id, target: 10 },
+  })).json()
+  const path = '/api/counters/' + counter.id
+  const state: CountState = await (await (await admin.request.get(path)).json())
+  for (let n = 0; n < 2; n++) {
+    expect((await admin.request.post(path + '/actions', {
+      data: { id: randomUUID(), batchId: state.batch.id, kind: 'unit', tappedAt: Date.now() },
+    })).ok()).toBeTruthy()
+  }
+
+  await page.goto('/')
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await page.getByRole('button', { name: 'Начать смену' }).click()
+  await page.getByRole('button', { name: '1 штука' }).click()
+  await page.getByRole('button', { name: 'Добавить подсчитанное' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByLabel('Годных добавить').fill('3')
+  await form.getByLabel('Брака добавить').fill('1')
+  await form.getByLabel('Причина записи').fill('Подсчёт до открытия приложения')
+  await form.getByRole('button', { name: 'Добавить к итогу' }).click()
+  await expect(page.locator('.score strong')).toHaveText('6')
+
+  await page.getByRole('button', { name: 'Исправить подсчёт' }).click()
+  await expect(form.getByLabel('Тип подсчёта')).toHaveCount(0)
+  await expect(form.getByRole('button', { name: 'Удалить партию' })).toHaveCount(0)
+  await form.getByLabel('Годные').fill('4')
+  await form.getByLabel('Причина правки').fill('Две мои штуки посчитаны повторно')
+  await form.getByRole('button', { name: 'Сохранить правку' }).click()
+  await expect(page.locator('.score strong')).toHaveText('4')
+
+  await page.getByRole('button', { name: 'Исправить подсчёт' }).click()
+  await form.getByLabel('Годные').fill('1')
+  await form.getByLabel('Причина правки').fill('Попытка убрать чужой тап')
+  await form.getByRole('button', { name: 'Сохранить правку' }).click()
+  await expect(form.getByRole('alert')).toContainText('можно убрать только свои')
+  const report = async (actor: number): Promise<Summary> =>
+    (await (await admin.request.get('/api/summary?counter=' + counter.id + '&actor=' + actor)).json())
+  const own = await report(id)
+  expect([own.good, own.defects, own.total]).toEqual([2, 1, 3])
+  expect((await report(900100)).good).toBe(2)
+  expect(own.shifts.history[0].corrections.map(item => item.action)).toEqual(['edit', 'add'])
+  await admin.close()
 })

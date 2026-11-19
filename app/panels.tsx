@@ -71,8 +71,8 @@ export function CounterEditor({ edit, personal, onClose, onSaved }: {
   </Dialog>
 }
 
-export function CountEditor({ edit, onClose, onSaved }: {
-  edit: CountEdit; onClose: () => void; onSaved: () => void
+export function CountEditor({ edit, onClose, onSaved, advanced = true }: {
+  edit: CountEdit; onClose: () => void; onSaved: () => void; advanced?: boolean
 }) {
   const form = useSubmit()
   const [mode, setMode] = useState(edit.mode)
@@ -84,9 +84,10 @@ export function CountEditor({ edit, onClose, onSaved }: {
   const confirmZero = action === 'edit' && good !== '' && defects !== '' &&
     Number(good) === 0 && Number(defects) === 0 && (edit.values.good > 0 || edit.values.defects > 0)
   const title = deleting ? `Удалить партию №${edit.number}?` :
-    edit.mode === 'batch' ? `Редактировать партию №${edit.number}` : 'Исправить подсчёт'
+    advanced && edit.mode === 'batch' ? `Редактировать партию №${edit.number}` : 'Исправить подсчёт'
   return <Dialog title={title} onClose={onClose}>
-    <p className="edit-hint">Правка сохранится в истории вашей смены.</p>
+    <p className="edit-hint">Правка сохранится в истории вашей смены.
+      {!advanced && ' В общем счётчике можно уменьшить только свой вклад.'}</p>
     <form className="form" onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
@@ -97,7 +98,8 @@ export function CountEditor({ edit, onClose, onSaved }: {
           confirmed: deleting && fields.has('confirmDelete'),
           values: deleting ? undefined : {
             good: Number(good), defects: Number(defects),
-            label: fields.get('label') ?? '', target: mode === 'batch' ? Number(fields.get('target')) : null,
+            label: advanced ? fields.get('label') ?? '' : edit.values.label,
+            target: advanced ? (mode === 'batch' ? Number(fields.get('target')) : null) : edit.values.target,
           },
           reason: fields.get('reason'),
         })
@@ -108,10 +110,10 @@ export function CountEditor({ edit, onClose, onSaved }: {
         <p className="edit-hint">Партия и её количество исчезнут из сводки.{!edit.closed && ' Откроется новая партия с нуля.'}</p>
         <label className="check"><input type="checkbox" name="confirmDelete" required />Подтверждаю удаление партии</label>
       </> : <>
-        {!edit.closed && <label>Тип подсчёта<select value={mode} onChange={event => setMode(event.target.value as CounterMode)}>
+        {advanced && !edit.closed && <label>Тип подсчёта<select value={mode} onChange={event => setMode(event.target.value as CounterMode)}>
           {Object.entries(counterModes).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
         </select></label>}
-        {mode === 'batch' && <>
+        {advanced && mode === 'batch' && <>
           <label>Название партии<input name="label" defaultValue={edit.values.label} maxLength={80} /></label>
           <label>Норма партии<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit.values.target ?? 100} required /></label>
         </>}
@@ -132,7 +134,7 @@ export function CountEditor({ edit, onClose, onSaved }: {
         {deleting ? 'Удалить окончательно из сводки' : changing ? 'Изменить тип подсчёта' : 'Сохранить правку'}
       </button>
       {deleting ? <button type="button" className="secondary" onClick={() => setDeleting(false)}>Отмена удаления</button> :
-        edit.mode === 'batch' && <button type="button" className="danger-link" onClick={() => setDeleting(true)}>Удалить партию</button>}
+        advanced && edit.mode === 'batch' && <button type="button" className="danger-link" onClick={() => setDeleting(true)}>Удалить партию</button>}
     </form>
   </Dialog>
 }
