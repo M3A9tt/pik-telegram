@@ -1,0 +1,179 @@
+import { createHmac, randomUUID } from 'node:crypto'
+import { test, expect, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test'
+import { token } from '../playwright.config'
+import type { CountState, Counter, Member, Summary } from '../lib/types'
+
+function telegram(id: number, invite?: string) {
+  const values = new URLSearchParams({
+    auth_date: String(Math.floor(Date.now() / 1000)),
+    user: JSON.stringify({ id, first_name: 'Тест' }),
+    ...(invite && { start_param: invite }),
+  })
+  values.sort()
+  const secret = createHmac('sha256', 'WebAppData').update(token).digest()
+  values.set('hash', createHmac('sha256', secret)
+    .update([...values].map(([key, value]) => `${key}=${value}`).join('\n')).digest('hex'))
+  return values.toString()
+}
+
+async function open(page: Page, id: number, code?: string) {
+  await page.route('https://telegram.org/**', route => route.abort())
+  await page.addInitScript(initData => {
+    window.Telegram = { WebApp: { initData, ready() {}, expand() {} } }
+  }, telegram(id, code))
+  await page.goto('/')
+}
+
+async function invite(admin: APIRequestContext, role: string) {
+  const response = await admin.post('/api/invites', { data: { role } })
+  expect(response.ok()).toBeTruthy()
+  return new URL((await response.json()).url).searchParams.get('startapp')!
+}
+
+async function enroll(context: BrowserContext, admin: APIRequestContext, id: number, role: string, name: string) {
+  const code = await invite(admin, role)
+  expect((await context.request.post('/api/auth', { data: { initData: telegram(id, code) } })).ok()).toBeTruthy()
+  expect((await context.request.post('/api/join', { data: { name, job: 'Смена 1' } })).ok()).toBeTruthy()
+}
+
+test('оператор считает, отмечает брак, восстанавливает очередь и закрывает партию', async ({ page, browser }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  const bad = await page.request.post('/api/auth', { data: { initData: telegram(900100).replace('hash=', 'hash=0') } })
+  expect(bad.status()).toBe(401)
+  await open(page, 900100)
+  await page.getByRole('button', { name: 'Новый счётчик' }).click()
+  const title = 'Фасовка ' + randomUUID().slice(0, 8)
+  await page.getByLabel('Название счётчика').fill(title)
+  await page.getByLabel('Годных штук в партии').fill('3')
+  await page.getByRole('button', { name: 'Создать счётчик' }).click()
+  await page.getByRole('button', { name: 'Настройки счётчика' }).click()
+  await page.getByLabel('Название открытой партии').fill('Утренняя партия')
+  await page.getByRole('button', { name: 'Сохранить' }).click()
+  await expect(page.getByText('Партия №1 · Утренняя партия')).toBeVisible()
+
+  const watcher = await browser.newContext()
+  const watcherPage = await watcher.newPage()
+  const code = await invite(page.request, 'viewer')
+  const watcherId = Date.now()
+  await open(watcherPage, watcherId, code)
+  await watcherPage.getByLabel('Имя').fill('Наблюдатель Анна')
+  await watcherPage.getByLabel('Должность').fill('Мастер')
+  await watcherPage.getByRole('button', { name: 'Войти в команду' }).click()
+  await expect(watcherPage.getByRole('heading', { name: 'Сводка' })).toBeVisible()
+  await watcherPage.getByLabel('Счётчик').selectOption({ label: title })
+  await expect(watcherPage.getByRole('button', { name: 'Подсчёт' })).toHaveCount(0)
+  const reuse = await browser.newContext()
+  await reuse.request.post('/api/auth', { data: { initData: telegram(watcherId + 1, code) } })
+  expect((await reuse.request.post('/api/join', { data: { name: 'Другой сотрудник', job: 'Мастер' } })).status()).toBe(403)
+  await reuse.close()
+
+  const send = '**/api/counters/*/actions'
+  await page.route(send, route => route.abort())
+  const tap = page.getByRole('button', { name: '1 штука' })
+  await tap.click()
+  await tap.click()
+  await expect(page.locator('.score strong')).toHaveText('2')
+  await expect(page.getByRole('status')).toContainText('Ожидают связи')
+  expect((await watcherPage.request.get('/api/summary')).ok()).toBeTruthy()
+
+  // The first server response is lost after PostgreSQL has saved it.
+  await page.unroute(send)
+  await page.route(send, async route => {
+    const saved = await route.fetch()
+    expect(saved.ok()).toBeTruthy()
+    await route.abort()
+  }, { times: 1 })
+  await page.reload()
+  await expect(page.locator('.score strong')).toHaveText('2', { timeout: 15000 })
+  await expect(page.getByRole('status')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Брак' }).click()
+  await page.getByRole('button', { name: 'Отмена' }).click()
+  await expect(page.locator('.score strong')).toHaveText('2')
+  await page.getByRole('button', { name: 'Брак' }).click()
+  await page.getByRole('button', { name: 'Подтвердить' }).click()
+  await expect(page.locator('.score strong')).toHaveText('1')
+  await expect(page.getByRole('button', { name: 'Брак' })).toBeDisabled()
+  await tap.click()
+  await tap.click()
+  await page.getByRole('button', { name: 'Закрыть партию' }).click()
+  await expect(page.getByText('Партия №2')).toBeVisible()
+  await expect(page.locator('.score strong')).toHaveText('0')
+  await expect(page.locator('.timer').filter({ hasText: 'Партии' }).locator('strong')).not.toHaveText('—')
+
+  await expect(watcherPage.getByText(title + ' · №1 · Утренняя партия')).toBeVisible({ timeout: 10000 })
+  await expect(watcherPage.locator('.stat').filter({ hasText: 'Всего штук' }).locator('strong')).toHaveText('4')
+  await expect(watcherPage.locator('.stat').filter({ hasText: 'Закрыто партий' }).locator('strong')).toHaveText('1')
+  await watcherPage.getByLabel('Период').selectOption('today')
+  await expect(watcherPage.getByText(title + ' · №1 · Утренняя партия')).toBeVisible()
+  const counters = (await (await page.request.get('/api/bootstrap')).json()).counters as Counter[]
+  const counter = counters.find(counter => counter.name === title)!
+  const denied = await watcherPage.request.post(`/api/counters/${counter.id}/actions`, {
+    data: { id: randomUUID(), batchId: randomUUID(), kind: 'unit', tappedAt: Date.now() },
+  })
+  expect(denied.status()).toBe(403)
+  await watcherPage.getByLabel('Сотрудник').selectOption(String(watcherId))
+  await expect(watcherPage.locator('.stat').filter({ hasText: 'Всего штук' }).locator('strong')).toHaveText('0')
+  await watcherPage.getByLabel('Сотрудник').selectOption('900100')
+  await expect(watcherPage.locator('.stat').filter({ hasText: 'Всего штук' }).locator('strong')).toHaveText('4')
+
+  const next: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
+  expect((await page.request.patch('/api/counters/' + counter.id, {
+    data: { name: title + ' B', target: 5, label: 'Новая партия', batchId: next.batch.id },
+  })).ok()).toBeTruthy()
+  const history: Summary = await (await page.request.get('/api/summary?counter=' + counter.id)).json()
+  expect(history.batches[0]).toMatchObject({ target: 3, good: 3, defects: 1, label: 'Утренняя партия' })
+  expect(history.open[0]).toMatchObject({ target: 5, label: 'Новая партия' })
+
+  const revoked = await page.request.patch('/api/members/' + watcherId, {
+    data: { name: 'Наблюдатель Анна', job: 'Мастер', active: false, role: 'viewer' },
+  })
+  expect(revoked.ok()).toBeTruthy()
+  await expect(watcherPage.getByText('Доступ к команде закрыт.')).toBeVisible({ timeout: 10000 })
+  expect((await watcherPage.request.get('/api/summary')).status()).toBe(403)
+  expect(errors).toEqual([])
+  await watcher.close()
+})
+
+test('одновременные действия не переполняют и не закрывают партию дважды', async ({ browser }) => {
+  const admin = await browser.newContext()
+  const first = await browser.newContext()
+  const second = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const firstId = Date.now()
+  await enroll(first, admin.request, firstId, 'operator', 'Оператор 1')
+  await enroll(second, admin.request, firstId + 1, 'operator', 'Оператор 2')
+  const created = await admin.request.post('/api/counters', { data: { name: 'Параллельный подсчёт', target: 2 } })
+  expect(created.status()).toBe(201)
+  const counter: Counter = await created.json()
+  const url = `/api/counters/${counter.id}`
+  const state: CountState = await (await first.request.get(url)).json()
+  const act = (kind: string, at = Date.now()) => ({ id: randomUUID(), batchId: state.batch.id, kind, tappedAt: at })
+  const post = (context: BrowserContext, data: ReturnType<typeof act>) => context.request.post(url + '/actions', { data })
+  const initial = act('unit', Date.now() - 3000)
+  expect((await post(first, initial)).status()).toBe(200)
+  const firstTap = act('unit')
+  const secondTap = act('unit')
+  const results = await Promise.all([post(first, firstTap), post(second, secondTap)])
+  expect(results.map(result => result.status()).sort()).toEqual([200, 409])
+  const timer1: CountState = await (await first.request.get(url)).json()
+  const timer2: CountState = await (await second.request.get(url)).json()
+  expect(timer1.unit.length + timer2.unit.length).toBe(2)
+  const winner = results[0].ok() ? first : second
+  const accepted = results[0].ok() ? firstTap : secondTap
+  expect((await post(winner, accepted)).status()).toBe(200)
+  const close1 = act('close')
+  const close2 = act('close')
+  const closed = await Promise.all([post(first, close1), post(second, close2)])
+  expect(closed.map(result => result.status()).sort()).toEqual([200, 409])
+  const [one, two] = await Promise.all([first.request.get(url), second.request.get(url)])
+  const [a, b] = [await one.json(), await two.json()] as CountState[]
+  expect(a.batch.number).toBe(2)
+  expect(b.batch).toEqual(a.batch)
+  expect(a.close.length + b.close.length).toBe(1)
+  const stats: Summary = await (await admin.request.get('/api/summary?counter=' + counter.id)).json()
+  expect([stats.total, stats.good, stats.defects, stats.closed]).toEqual([2, 2, 0, 1])
+  const members: Member[] = await (await admin.request.get('/api/members')).json()
+  expect(stats.batches[0].closerName).toBe(members.find(member => member.id === String(firstId + Number(!closed[0].ok())))?.name)
+  await Promise.all([admin.close(), first.close(), second.close()])
+})

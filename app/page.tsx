@@ -1,0 +1,272 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Activity, BarChart3, ChevronDown, CircleAlert, Clock3, Layers3, Plus, ScanLine, Settings2, UsersRound } from 'lucide-react'
+import { ApiError, api, duration, message, projected, type Queued } from '../lib/client'
+import type { Batch, CountState, Counter, Member } from '../lib/types'
+import { CounterEditor, Dialog, Join, SummaryPanel, Team } from './panels'
+
+type Tab = 'count' | 'summary' | 'team'
+type Bootstrap = { user: Member | null; counters?: Counter[]; canJoin?: boolean }
+type Notice = { text: string; tone: 'error' | 'info' }
+
+export default function Home() {
+  const [boot, setBoot] = useState<Bootstrap>()
+  const [name, setName] = useState('')
+  const [fatal, setFatal] = useState('')
+  const [notice, notify] = useState<Notice>()
+  const [tab, setTab] = useState<Tab>('count')
+  const [counter, setCounter] = useState('')
+  const [states, setStates] = useState<Record<string, CountState>>({})
+  const [queue, setQueue] = useState<Queued[]>([])
+  const [retrying, setRetrying] = useState(false)
+  const [modal, setModal] = useState<'create' | { edit: { counter: Counter; batch: Batch } } | { item: string; batch: string }>()
+  const [clock, setClock] = useState(() => Date.now())
+  const queueRef = useRef<Queued[]>([])
+  const worker = useRef(false)
+  const version = useRef(0)
+  const user = boot?.user
+  const counters = boot?.counters ?? []
+  const selected = counters.find(item => item.id === counter) ?? counters[0]
+  const counterId = selected?.id
+  const storeKey = user && 'pik-taps:v1:' + user.id + ':'
+
+  const refresh = useCallback(async () => {
+    const { user, counters, canJoin } = await api<Bootstrap>('bootstrap')
+    setBoot({ user, counters, canJoin })
+    return user
+  }, [])
+
+  const connect = useCallback(async () => {
+    setFatal('')
+    try {
+      const telegram = window.Telegram?.WebApp
+      telegram?.ready()
+      telegram?.expand()
+      if (telegram?.initData) {
+        const result = await api<{ name: string }>('auth', 'POST', { initData: telegram.initData })
+        setName(result.name)
+      }
+      const member = await refresh()
+      if (member?.role === 'viewer') setTab('summary')
+    } catch (error) { setFatal(message(error)) }
+  }, [refresh])
+
+  useEffect(() => { void connect() }, [connect])
+  useEffect(() => {
+    if (!storeKey) return
+    try {
+      queueRef.current = Object.keys(localStorage).filter(key => key.startsWith(storeKey) && key !== storeKey + 'selected')
+        .map(key => JSON.parse(localStorage.getItem(key) ?? 'null') as Queued | null)
+        .filter((item): item is Queued => Boolean(item))
+        .sort((a, b) => a.tappedAt - b.tappedAt)
+      setCounter(localStorage.getItem(storeKey + 'selected') ?? '')
+    } catch { queueRef.current = [] }
+    setQueue(queueRef.current)
+  }, [storeKey])
+
+  useEffect(() => {
+    if (tab !== 'count') return
+    const timer = window.setInterval(() => setClock(Date.now()), 500)
+    return () => clearInterval(timer)
+  }, [tab])
+
+  const persist = useCallback((pending: Queued[]) => {
+    const previous = queueRef.current
+    queueRef.current = pending
+    setQueue(pending)
+    if (storeKey) {
+      try {
+        if (pending.length > previous.length) {
+          const entry = pending[pending.length - 1]
+          localStorage.setItem(storeKey + entry.id, JSON.stringify(entry))
+        } else if (pending.length < previous.length) {
+          localStorage.removeItem(storeKey + previous[0].id)
+        }
+      } catch {
+        notify({ text: 'Устройство не может сохранить очередь. Оставьте приложение открытым до синхронизации.', tone: 'error' })
+      }
+    }
+  }, [storeKey])
+
+  const drain = useCallback(async () => {
+    if (!storeKey || user?.role === 'viewer' || worker.current || !queueRef.current.length) return
+    worker.current = true
+    const failures: string[] = []
+    try {
+      while (queueRef.current.length) {
+        const [entry] = queueRef.current
+        const { counter: target, ...action } = entry
+        version.current++
+        try {
+          const state = await api<CountState>(`counters/${target}/actions`, 'POST', action)
+          setStates(current => ({ ...current, [target]: state }))
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.status >= 500 || error.status === 401) {
+            setRetrying(true)
+            if (error instanceof ApiError && error.status === 401) {
+              notify({ text: 'Откройте «Пик» заново из Telegram, чтобы отправить ожидающие действия.', tone: 'error' })
+            }
+            break
+          }
+          failures.push(message(error))
+          const state = await api<CountState>(`counters/${target}`).catch(() => null)
+          if (state) setStates(current => ({ ...current, [target]: state }))
+          if (error.status === 403) {
+            const member = await refresh().catch(() => null)
+            if (!member) setFatal('Доступ к команде закрыт. Обратитесь к администратору.')
+            else if (member.role === 'viewer') setTab('summary')
+          }
+        }
+        persist(queueRef.current.slice(1))
+        setRetrying(false)
+      }
+    } finally {
+      worker.current = false
+      if (failures.length) notify({
+        text: failures.length === 1 ? failures[0] : `Не сохранено действий: ${failures.length}. ${failures[0]}`, tone: 'error',
+      })
+    }
+  }, [persist, refresh, storeKey, user?.role])
+
+  useEffect(() => {
+    void drain()
+    const timer = window.setInterval(drain, 3000)
+    window.addEventListener('online', drain)
+    return () => { clearInterval(timer); window.removeEventListener('online', drain) }
+  }, [drain])
+
+  const loadCounter = useCallback(async (id: string) => {
+    if (worker.current || queueRef.current.some(item => item.counter === id)) return
+    const before = version.current
+    const state = await api<CountState>(`counters/${id}`)
+    if (before === version.current && !worker.current) setStates(current => ({ ...current, [id]: state }))
+  }, [])
+
+  useEffect(() => {
+    if (!counterId || !user || user.role === 'viewer' || tab !== 'count') return
+    const update = () => {
+      if (document.visibilityState === 'hidden') return
+      void loadCounter(counterId).catch(error => {
+        if (error instanceof ApiError && error.status === 403) {
+          void refresh().then(member => { if (member?.role === 'viewer') setTab('summary') })
+            .catch(problem => setFatal(message(problem)))
+        } else notify({ text: message(error), tone: 'error' })
+      })
+    }
+    update()
+    const timer = window.setInterval(update, 3000)
+    return () => clearInterval(timer)
+  }, [counterId, loadCounter, refresh, tab, user])
+
+  function selectCounter(id: string) {
+    setCounter(id)
+    try { if (storeKey) localStorage.setItem(storeKey + 'selected', id) } catch {}
+  }
+
+  function add(kind: Queued['kind'], batchId: string, itemId?: string) {
+    if (!counterId || !states[counterId]) return
+    const view = projected(states[counterId], queueRef.current, counterId)
+    const pendingClose = queueRef.current.some(entry => entry.batchId === batchId && entry.kind === 'close')
+    if (pendingClose || view.batch.id !== batchId) return
+    if (kind === 'unit' && view.batch.good >= view.batch.target) return
+    if (kind === 'defect' && (view.batch.lastItem !== itemId || view.batch.lastItemDefect)) {
+      notify({ text: 'Последняя штука изменилась. Откройте подтверждение снова.', tone: 'error' })
+      return
+    }
+    if (kind === 'close' && queueRef.current.some(entry => entry.batchId === batchId)) return
+    const tappedAt = Date.now()
+    version.current++
+    setClock(tappedAt)
+    persist([...queueRef.current, { id: crypto.randomUUID(), counter: counterId, batchId, kind, tappedAt, itemId }])
+    if (kind === 'unit') window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light')
+    void drain()
+  }
+
+  const base = counterId ? states[counterId] : undefined
+  const view = base && counterId ? projected(base, queue, counterId) : undefined
+  const batch = view?.batch
+  const pendingClose = queue.some(item => item.batchId === batch?.id && item.kind === 'close')
+  const pendingHere = queue.some(item => item.batchId === batch?.id)
+  const full = batch && batch.good >= batch.target
+
+  return <div className="shell">
+    <header className="header">
+      <div className="brand"><span className="brand-icon"><ScanLine size={21} /></span><span>Пик</span></div>
+      {user && !fatal && <div className="operator"><span aria-hidden>{user.name[0]?.toUpperCase()}</span><div><b>{user.name}</b><small>{user.job}</small></div></div>}
+    </header>
+    {fatal || !boot ? <main className="entry card">
+      <h1>{fatal ? 'Откройте «Пик»' : 'Загрузка'}</h1>
+      <p>{fatal || 'Подключаемся к счётчику.'}</p>
+      {fatal && <button className="primary" onClick={connect}>Повторить</button>}
+    </main> : !user ? <main className="entry card">
+      {boot.canJoin ? <Join name={name} onJoined={async () => {
+        const member = await refresh()
+        if (member?.role === 'viewer') setTab('summary')
+      }} /> : <><h1>Доступ по приглашению</h1><p>Попросите администратора прислать ссылку, чтобы присоединиться к команде.</p></>}
+    </main> : <>
+      <main className="content">
+        {notice && <div className={'notice ' + notice.tone} role={notice.tone === 'error' ? 'alert' : 'status'}>
+          <CircleAlert size={18} /><span>{notice.text}</span><button aria-label="Закрыть сообщение" onClick={() => notify(undefined)}>×</button>
+        </div>}
+        {queue.length > 0 && <div className="pending" role="status">{retrying ? 'Ожидают связи' : 'Сохраняются'} · {queue.length}</div>}
+        {tab === 'count' && <section>
+          <h1>Подсчёт</h1>
+          {selected ? <div className="counter-select">
+            <label><span className="sr-only">Счётчик</span><Layers3 size={19} /><select value={selected.id} onChange={event => selectCounter(event.target.value)}>
+              {counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select><ChevronDown size={16} /></label>
+            {user.role === 'admin' && <button className="icon-button" aria-label="Настройки счётчика" disabled={!batch} onClick={() => batch && setModal({ edit: { counter: selected, batch } })}><Settings2 size={20} /></button>}
+          </div> : <div className="card empty"><h2>Пока нет счётчиков</h2><p>{user.role === 'admin' ? 'Задайте название и норму первой партии.' : 'Администратор добавит счётчик, и здесь появится подсчёт.'}</p></div>}
+          {batch && view && <><div className="count-card">
+            <div className="batch-top"><span><Layers3 size={16} /> Партия №{batch.number}{batch.label ? ' · ' + batch.label : ''}</span><span className={'status ' + (full ? 'ready' : '')}>{full ? 'Норма набрана' : 'В работе'}</span></div>
+            <div className="score"><strong>{batch.good.toLocaleString('ru-RU')}</strong><span>/ {batch.target.toLocaleString('ru-RU')}</span></div>
+            <div className="score-label">Годные штуки</div>
+            <progress value={Math.min(batch.good, batch.target)} max={batch.target} aria-label="Готовность партии" />
+            <div className="count-details"><span>Всего <b>{batch.good + batch.defects}</b></span><span>Брак <b className="warning">{batch.defects}</b></span></div>
+          </div>
+          <div className="time-grid">
+            <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} />
+            <Timer title="Партии" icon={<Clock3 size={16} />} stamps={view.close} clock={clock} />
+          </div></>}
+          {selected && !batch && <div className="card empty">Загружаем партию…</div>}
+          {user.role === 'admin' && <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>}
+        </section>}
+        {tab === 'summary' && <SummaryPanel counters={counters} onForbidden={setFatal} />}
+        {tab === 'team' && user.role === 'admin' && <Team user={user} />}
+      </main>
+      <div className="dock">
+        {tab === 'count' && batch && <div className="actions">
+          <button className="defect-action" disabled={!batch.lastItem || batch.lastItemDefect || pendingClose}
+            onClick={() => batch.lastItem && setModal({ item: batch.lastItem, batch: batch.id })}><CircleAlert size={19} /> Брак</button>
+          {full
+            ? <button className="primary tap" disabled={pendingHere} onClick={() => add('close', batch.id)}><Layers3 size={24} />{pendingHere ? 'Сохраняем…' : 'Закрыть партию'}</button>
+            : <button className="primary tap" disabled={pendingClose} onClick={() => add('unit', batch.id)}><Plus size={26} />1 штука</button>}
+        </div>}
+        <nav aria-label="Разделы">
+          {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => setTab('count')}><ScanLine size={21} />Подсчёт</button>}
+          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><BarChart3 size={21} />Сводка</button>
+          {user.role === 'admin' && <button aria-current={tab === 'team' ? 'page' : undefined} onClick={() => setTab('team')}><UsersRound size={21} />Команда</button>}
+        </nav>
+      </div>
+    </>}
+    {(modal === 'create' || (typeof modal === 'object' && 'edit' in modal)) && <CounterEditor edit={typeof modal === 'object' && 'edit' in modal ? modal.edit : undefined}
+      onClose={() => setModal(undefined)} onSaved={async item => {
+        await refresh()
+        selectCounter(item.id)
+        await loadCounter(item.id)
+        setModal(undefined)
+      }} />}
+    {typeof modal === 'object' && 'item' in modal && <Dialog title="Отметить брак?" onClose={() => setModal(undefined)}>
+      <p>Последняя штука, которую вы добавили, перейдёт из годных в брак. Общее количество штук сохранится.</p>
+      <div className="dialog-actions"><button className="secondary" onClick={() => setModal(undefined)}>Отмена</button>
+        <button className="primary" onClick={() => { add('defect', modal.batch, modal.item); setModal(undefined) }}>Подтвердить</button></div>
+    </Dialog>}
+  </div>
+}
+
+function Timer({ title, icon, stamps, clock }: { title: string; icon: React.ReactNode; stamps: string[]; clock: number }) {
+  const last = Date.parse(stamps[0])
+  return <div className="timer card"><div>{icon}{title}</div><strong>{duration(clock - last)}</strong>
+    <small>Между: {duration(last - Date.parse(stamps[1]), true)}</small><span className="sr-only">С последнего события</span></div>
+}
