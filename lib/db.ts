@@ -36,9 +36,9 @@ export async function member(db: Pool | PoolClient, id: string, lock = false) {
 }
 
 export async function countState(db: Pool | PoolClient, counterId: string, actor: Member): Promise<CountState> {
-  const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[] }>(`
+  const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean }>(`
     WITH state AS (
-      SELECT b.id, b.number, b.label, b.target, b.mode, b.mode_version AS "modeVersion",
+      SELECT b.id, b.number, b.label, b.target, b.mode, b.mode_version AS "modeVersion", c.scan_reminder AS "scanReminder",
         b.good, b.defects, CASE WHEN NOT last.removed THEN last.id END AS "lastItem",
         COALESCE(last.defect, false) AS "lastItemDefect",
         ARRAY(SELECT e.tapped_at FROM events e JOIN batches p ON p.id = e.batch_id
@@ -61,8 +61,8 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
     FROM state
   `, [counterId, actor.id, actor.role === 'admin'])
   if (!result.rows[0]) throw new HttpError(404, 'Счётчик не найден')
-  const { unit, close, breaks, ...batch } = result.rows[0]
-  return { batch, unit, close, breaks }
+  const { unit, close, breaks, scanReminder, ...batch } = result.rows[0]
+  return { batch, unit, close, breaks, scanReminder }
 }
 
 export async function record(db: PoolClient, counterId: string, actor: Member, action: Action) {

@@ -18,12 +18,12 @@ export async function once<T>(db: PoolClient, actor: string, id: string, kind: '
   return result
 }
 
-export async function createCounters(db: PoolClient, actor: Member, names: string[], mode: CounterMode, target: number | null) {
+export async function createCounters(db: PoolClient, actor: Member, names: string[], mode: CounterMode, target: number | null, scanReminder = false) {
   const counters: Counter[] = []
   for (const name of names) {
     const counter = (await db.query<Counter>(
-      'INSERT INTO counters (id,name,target,mode,owner_id) VALUES ($1,$2,$3,$4,$5) RETURNING *',
-      [randomUUID(), name, target, mode, actor.role === 'operator' ? actor.id : null],
+      'INSERT INTO counters (id,name,target,mode,owner_id,scan_reminder) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
+      [randomUUID(), name, target, mode, actor.role === 'operator' ? actor.id : null, scanReminder],
     )).rows[0]
     await db.query('INSERT INTO batches (id,counter_id,number,target,mode) VALUES ($1,$2,1,$3,$4)',
       [randomUUID(), counter.id, target, mode])

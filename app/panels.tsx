@@ -137,11 +137,12 @@ export function CounterEditor({ edit, personal, onClose, onSaved }: {
     <form className="form" onSubmit={event => {
       const values = new FormData(event.currentTarget)
       void form.run(event, async () => {
-        const input = { name: values.get('name'), target: byBatch ? Number(values.get('target')) : null }
+        const input = { name: values.get('name'), target: byBatch ? Number(values.get('target')) : null,
+          scanReminder: values.has('scanReminder') }
         if (bulk) {
           const names = String(values.get('names')).split(/\r?\n/).map(name => name.trim()).filter(Boolean)
           if (names.length < 2 || names.length > 25) throw new ApiError(400, 'Укажите от 2 до 25 названий, каждое с новой строки.')
-          const payload = { names, mode, target: input.target }
+          const payload = { names, mode, target: input.target, scanReminder: input.scanReminder }
           const saved = await api<Counter[]>('counters/bulk', 'POST', { ...payload, id: requestId(payload) })
           await onSaved(saved[0])
         } else {
@@ -159,6 +160,8 @@ export function CounterEditor({ edit, personal, onClose, onSaved }: {
         <option value="batch">По партиям</option><option value="piece">Поштучно</option><option value="set">Комплектами</option>
       </select></label>}
       {byBatch && <label>{edit ? 'Норма для следующих партий' : 'Годных штук в партии'}<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit?.target ?? 100} required /></label>}
+      <label className="check"><input type="checkbox" name="scanReminder" defaultChecked={edit?.scan_reminder} />
+        Напоминать о штрихкоде при каждом тапе</label>
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <button className="primary" disabled={form.busy}>{edit ? 'Сохранить' : bulk ? 'Создать счётчики' : 'Создать счётчик'}</button>
     </form>

@@ -182,17 +182,17 @@ async function handle(request: NextRequest, context: Context) {
 
     if (route === 'counters' && method === 'POST') {
       allow(user, 'operator')
-      const input = z.object({ name: text, target: target.nullable(), mode: mode.optional() }).parse(await body(request))
+      const input = z.object({ name: text, target: target.nullable(), mode: mode.optional(), scanReminder: z.boolean().optional() }).parse(await body(request))
       const chosen = input.mode ?? (input.target === null ? 'piece' : 'batch')
       if ((chosen === 'batch') !== (input.target !== null)) throw new HttpError(400, 'Проверьте тип и норму подсчёта.')
       return json(await transaction(async client => {
         const creator = allow(await member(client, identity.id, true), 'operator')
-        return (await createCounters(client, creator, [input.name], chosen, input.target))[0]
+        return (await createCounters(client, creator, [input.name], chosen, input.target, input.scanReminder))[0]
       }), 201)
     }
 
     if (route === 'counters/bulk' && method === 'POST') {
-      const input = z.object({ id, names: z.array(text).min(2).max(25), mode, target: target.nullable() }).parse(await body(request))
+      const input = z.object({ id, names: z.array(text).min(2).max(25), mode, target: target.nullable(), scanReminder: z.boolean().optional() }).parse(await body(request))
       if ((input.mode === 'batch') !== (input.target !== null)) throw new HttpError(400, 'Проверьте тип и норму подсчёта.')
       if (new Set(input.names.map(name => name.toLowerCase())).size !== input.names.length) {
         throw new HttpError(400, 'Укажите разные названия счётчиков.')
@@ -200,7 +200,7 @@ async function handle(request: NextRequest, context: Context) {
       return json(await transaction(async client => {
         const creator = allow(await member(client, identity.id, true), 'operator')
         return once(client, creator.id, input.id, 'counters', input,
-          () => createCounters(client, creator, input.names, input.mode, input.target))
+          () => createCounters(client, creator, input.names, input.mode, input.target, input.scanReminder))
       }), 201)
     }
 
@@ -221,7 +221,7 @@ async function handle(request: NextRequest, context: Context) {
     if (path[0] === 'counters' && path.length === 2 && method === 'PATCH') {
       allow(user, 'operator')
       const counter = id.parse(path[1])
-      const input = z.strictObject({ name: text, target: target.nullable() }).parse(await body(request))
+      const input = z.strictObject({ name: text, target: target.nullable(), scanReminder: z.boolean().optional() }).parse(await body(request))
       return json(await transaction(async client => {
         const editor = allow(await member(client, identity.id, true), 'operator')
         const current = (await client.query(
@@ -232,8 +232,8 @@ async function handle(request: NextRequest, context: Context) {
         if ((input.target === null) !== (current.target === null)) {
           throw new HttpError(409, 'Для другого режима создайте отдельный счётчик.')
         }
-        return (await client.query('UPDATE counters SET name=$2,target=$3 WHERE id=$1 RETURNING *',
-          [counter, input.name, input.target])).rows[0]
+        return (await client.query('UPDATE counters SET name=$2,target=$3,scan_reminder=COALESCE($4,scan_reminder) WHERE id=$1 RETURNING *',
+          [counter, input.name, input.target, input.scanReminder])).rows[0]
       }))
     }
 

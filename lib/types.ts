@@ -3,7 +3,7 @@ export type Role = keyof typeof roles
 export type Member = { id: string; name: string; job: string; role: Role; active: boolean; count_edit_until: string | null; can_edit_counts: boolean; is_owner?: boolean }
 export const counterModes = { piece: 'Штуки', set: 'Комплекты', batch: 'Партии' } as const
 export type CounterMode = keyof typeof counterModes
-export type Counter = { id: string; name: string; target: number | null; mode: CounterMode; owner_id: string | null }
+export type Counter = { id: string; name: string; target: number | null; mode: CounterMode; owner_id: string | null; scan_reminder: boolean }
 export type Batch = {
   id: string; number: number; label: string; target: number | null; good: number; defects: number; mode: CounterMode; modeVersion: number
   lastItem: string | null; lastItemDefect: boolean
@@ -11,7 +11,7 @@ export type Batch = {
 export type Kind = 'unit' | 'defect' | 'close'
 export type DefectDetails = { subject: string; detail: string }
 export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string; modeVersion?: number; report?: DefectDetails }
-export type CountState = { batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[] }
+export type CountState = { batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean }
 export type HistoryItem = {
   id: string; number: number; label: string; target: number; counterName: string
   good: number; defects: number; modeVersion: number; closedAt: string; closerName: string; closerJob: string

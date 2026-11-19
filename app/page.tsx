@@ -2,7 +2,7 @@
 
 import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, BarChart3, ChevronDown, CircleAlert, Clock3, Layers3, Pencil, Plus, ScanLine, Settings2, UsersRound } from 'lucide-react'
+import { Activity, BarChart3, Barcode, ChevronDown, CircleAlert, Clock3, Layers3, Pencil, Plus, ScanLine, Settings2, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
 import type { CountEdit, CountState, Counter, DefectDetails, JoinForm, Kind, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
 import { AddCountEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
@@ -26,6 +26,7 @@ export default function Home() {
   const [shiftError, setShiftError] = useState('')
   const [retrying, setRetrying] = useState(false)
   const [modal, setModal] = useState<'create' | { edit: Counter } | { correction: CountEdit; counterId: string; kind: 'edit' | 'add' | 'fill' } | { item: string; batch: string }>()
+  const [scanPulse, setScanPulse] = useState<{ id: string; counterId: string; good: number }>()
   const [clock, setClock] = useState(() => Date.now())
   const launchData = useRef('')
   const connectAttempt = useRef(0)
@@ -106,6 +107,12 @@ export default function Home() {
     const timer = window.setInterval(() => setClock(Date.now()), 500)
     return () => clearInterval(timer)
   }, [tab])
+
+  useEffect(() => {
+    if (!scanPulse) return
+    const timer = window.setTimeout(() => setScanPulse(undefined), 1000)
+    return () => clearTimeout(timer)
+  }, [scanPulse])
 
   const persist = useCallback((pending: Queued[]) => {
     const previous = queueRef.current
@@ -262,7 +269,10 @@ export default function Home() {
     version.current++
     setClock(tappedAt)
     persist([...queueRef.current, { id: crypto.randomUUID(), counter: counterId, batchId, kind, tappedAt, itemId, report, modeVersion: view.batch.modeVersion }])
-    if (kind === 'unit') window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light')
+    if (kind === 'unit') {
+      if (view.scanReminder) setScanPulse({ id: crypto.randomUUID(), counterId, good: view.batch.good + 1 })
+      window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light')
+    }
     void drain()
   }
 
@@ -279,6 +289,8 @@ export default function Home() {
   const shiftPending = queue.some(item => !('counter' in item))
   const breaks = timerBreaks(view?.breaks ?? [], shiftView?.last?.breaks ?? [], shiftPending)
   const countBlocked = !mayTap || !shiftView || paused
+  const activeScan = scanPulse?.counterId === counterId ? scanPulse : undefined
+  const showScan = tab === 'count' && mayTap && !paused && view?.scanReminder && (!full || activeScan)
   const canAdjust = user && user.role !== 'viewer' && mayTap
   const canEdit = Boolean(user && (user.role === 'admin' ||
     (user.count_edit_until && Date.parse(user.count_edit_until) > clock)))
@@ -374,6 +386,10 @@ export default function Home() {
       </main>
       <div className="dock">
         {tab === 'count' && batch && !mayTap && <p className="personal-readonly">Тапы добавляет владелец счётчика.</p>}
+        {showScan && <div key={activeScan?.id ?? 'scan-ready'} className={'scan-reminder' + (activeScan ? ' scan-pulse' : '')}>
+          <Barcode size={20} /> Считайте штрихкод сканером
+        </div>}
+        <span className="sr-only" aria-live="polite">{activeScan && showScan && `Годных ${activeScan.good}. Считайте штрихкод сканером.`}</span>
         {tab === 'count' && batch && mayTap && <div className="actions">
           <button className="defect-action" disabled={countBlocked || !batch.lastItem || batch.lastItemDefect || pendingClose}
             onClick={() => batch.lastItem && setModal({ item: batch.lastItem, batch: batch.id })}><CircleAlert size={19} /> Брак</button>
