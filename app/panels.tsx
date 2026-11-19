@@ -1,9 +1,12 @@
 'use client'
 
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { ArrowDown, Clipboard, Plus, X } from 'lucide-react'
+import { useEffect, useState, type FormEvent } from 'react'
+import { ArrowDown, Clipboard, Plus } from 'lucide-react'
 import { ApiError, api, message } from '../lib/client'
 import { roles, type Batch, type Counter, type Member, type Role, type Summary } from '../lib/types'
+
+import { Dialog } from './dialog'
+import { ShiftHistory } from './shifts'
 
 type Person = Pick<Member, 'id' | 'name' | 'job'>
 
@@ -19,15 +22,6 @@ function useSubmit() {
     finally { setBusy(false) }
   }
   return { run, busy, error }
-}
-
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => { dialog.current?.showModal() }, [])
-  return <dialog ref={dialog} aria-label={title} className="dialog" onCancel={event => { event.preventDefault(); onClose() }}
-    onClick={event => { if (event.target === event.currentTarget) onClose() }}>
-    <div className="dialog-content"><div className="section-head"><h2>{title}</h2><button className="icon-button" aria-label="Закрыть" onClick={onClose}><X size={20} /></button></div>{children}</div>
-  </dialog>
 }
 
 export function Join({ name, onJoined }: { name: string; onJoined: () => Promise<void> }) {
@@ -73,6 +67,7 @@ export function CounterEditor({ edit, onClose, onSaved }: {
 }
 
 export function SummaryPanel({ counters, onForbidden }: { counters: Counter[]; onForbidden: (text: string) => void }) {
+  const [view, setView] = useState<'count' | 'shift'>('count')
   const [counter, setCounter] = useState('')
   const [actor, setActor] = useState('')
   const [period, setPeriod] = useState('all')
@@ -87,8 +82,8 @@ export function SummaryPanel({ counters, onForbidden }: { counters: Counter[]; o
     let active = true
     const load = async () => {
       if (document.visibilityState === 'hidden') return
-      const params = new URLSearchParams({ offset: String(offset) })
-      if (counter) params.set('counter', counter)
+      const params = new URLSearchParams({ [view === 'shift' ? 'shiftOffset' : 'offset']: String(offset) })
+      if (view === 'count' && counter) params.set('counter', counter)
       if (actor) params.set('actor', actor)
       if (period === 'today' || period === 'week') {
         const date = new Date()
@@ -121,15 +116,19 @@ export function SummaryPanel({ counters, onForbidden }: { counters: Counter[]; o
     void load()
     const timer = window.setInterval(load, 3000)
     return () => { active = false; clearInterval(timer) }
-  }, [actor, counter, from, offset, onForbidden, period, to])
+  }, [actor, counter, from, offset, onForbidden, period, to, view])
 
   const share = state?.total ? (state.defects / state.total * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) : '0'
   return <section>
     <h1>Сводка</h1>
+    <div className="summary-switch" role="group" aria-label="Вид сводки">
+      <button className="secondary" aria-pressed={view === 'count'} onClick={() => { setView('count'); setOffset(0) }}>Подсчёт и партии</button>
+      <button className="secondary" aria-pressed={view === 'shift'} onClick={() => { setView('shift'); setOffset(0) }}>Смены</button>
+    </div>
     <div className="filters card">
-      <label>Счётчик<select value={counter} onChange={event => { setCounter(event.target.value); setOffset(0) }}>
+      {view === 'count' && <label>Счётчик<select value={counter} onChange={event => { setCounter(event.target.value); setOffset(0) }}>
         <option value="">Все счётчики</option>{counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select></label>
+      </select></label>}
       <label>Сотрудник<select value={actor} onChange={event => { setActor(event.target.value); setOffset(0) }}>
         <option value="">Вся команда</option>{people.map(person => <option key={person.id} value={person.id}>{person.name} · {person.job}</option>)}
       </select></label>
@@ -141,7 +140,8 @@ export function SummaryPanel({ counters, onForbidden }: { counters: Counter[]; o
     </div>
     {error && <p role="alert" className="form-error">{error}</p>}
     {!state && !error && <p>Загружаем сводку…</p>}
-    {state && <>
+    {state && view === 'shift' && <ShiftHistory report={state.shifts} offset={offset} setOffset={setOffset} />}
+    {state && view === 'count' && <>
       <div className="stats-grid">
         {[
           { title: 'Всего штук', value: state.total },

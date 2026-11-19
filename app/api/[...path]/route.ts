@@ -4,7 +4,8 @@ import { z } from 'zod'
 import { session, setSession, telegramIdentity } from '../../../lib/auth'
 import { countState, database, HttpError, member, record, transaction } from '../../../lib/db'
 import { summary } from '../../../lib/summary'
-import type { Member, Role } from '../../../lib/types'
+import { recordShift, shiftReport, shiftState } from '../../../lib/shifts'
+import { shiftKinds, type Member, type Role } from '../../../lib/types'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -15,9 +16,10 @@ const label = z.string().trim().max(80)
 const target = z.number().int().min(1).max(1_000_000)
 const role = z.enum(['admin', 'operator', 'viewer'])
 const todayCutoff = Date.UTC(2020, 0, 1)
+const tapTime = z.number().int().min(todayCutoff).max(8_640_000_000_000_000)
 const action = z.object({
   id, batchId: id, kind: z.enum(['unit', 'defect', 'close']),
-  tappedAt: z.number().int().min(todayCutoff).max(8_640_000_000_000_000),
+  tappedAt: tapTime,
   itemId: id.optional(),
 }).refine(value => (value.kind === 'defect') === Boolean(value.itemId))
 
@@ -109,13 +111,28 @@ async function handle(request: NextRequest, context: Context) {
       return json((await db.query(statement)).rows)
     }
 
+    if (route === 'shift' && method === 'GET') {
+      allow(user, 'operator')
+      return json(await shiftState(db, identity.id))
+    }
+
+    if (route === 'shift/actions' && method === 'POST') {
+      const input = z.object({ id, kind: z.enum(shiftKinds), expected: id.nullable(), tappedAt: tapTime }).parse(await body(request))
+      return json(await transaction(async client => {
+        const operator = allow(await member(client, identity.id, true), 'operator')
+        return recordShift(client, operator, input)
+      }))
+    }
+
     if (route === 'summary' && method === 'GET') {
       const input = z.object({
         counter: id.optional(), actor: z.string().regex(/^\d{1,20}$/).optional(),
         from: z.iso.datetime({ offset: true }).optional(), to: z.iso.datetime({ offset: true }).optional(),
+        shiftOffset: z.coerce.number().int().min(0).max(100000).default(0),
         offset: z.coerce.number().int().min(0).max(100000).default(0),
       }).parse(Object.fromEntries(request.nextUrl.searchParams))
-      return json(await summary(input))
+      const [counts, shifts] = await Promise.all([summary(input), shiftReport(db, input)])
+      return json({ ...counts, shifts })
     }
 
     if (path[0] === 'counters' && path.length === 2 && method === 'GET') {

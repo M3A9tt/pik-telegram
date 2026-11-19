@@ -1,0 +1,96 @@
+'use client'
+
+import { useState } from 'react'
+import { Clock3, Pause, Play, Square } from 'lucide-react'
+import { duration } from '../lib/client'
+import type { Shift, ShiftKind, ShiftReport, ShiftState } from '../lib/types'
+import { Dialog } from './dialog'
+
+const time = (date: string) => new Date(date).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+const dateTime = (date: string) => new Date(date).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
+
+function times(shift: Shift, now: number) {
+  const ended = shift.endedAt ? Date.parse(shift.endedAt) : now
+  const elapsed = Math.max(0, ended - Date.parse(shift.startedAt))
+  const rest = shift.breaks.reduce((sum, period) =>
+    sum + Math.max(0, (period.endedAt ? Date.parse(period.endedAt) : ended) - Date.parse(period.startedAt)), 0)
+  return { work: Math.max(0, elapsed - rest), rest }
+}
+
+export function ShiftPanel({ state, clock, error, pending, onMark }: {
+  state?: ShiftState; clock: number; error: string; pending: boolean
+  onMark: (kind: ShiftKind, expected: string | null) => void
+}) {
+  const [confirmation, setConfirmation] = useState<{ version: string | null; onBreak: boolean }>()
+  const last = state?.last
+  const active = last?.endedAt === null
+  const resting = last?.breaks.find(period => period.endedAt === null)
+  const title = active ? (resting ? 'Перерыв' : 'Смена идёт') : (last ? 'Смена завершена' : 'Смена не начата')
+  return <section className={'card shift-panel' + (resting ? ' on-break' : '')} aria-label="Моя смена">
+    <div className="shift-header">
+      <div className="shift-title"><Clock3 size={17} /><b>{state ? title : 'Моя смена'}</b></div>
+      {active && state && <button className="secondary shift-end" onClick={() => setConfirmation({ version: state.version, onBreak: Boolean(resting) })}>
+        <Square size={15} /> Завершить смену
+      </button>}
+    </div>
+    {error && <small className="shift-note">{error}</small>}
+    {!state && !error && <small className="shift-note">Загружаем смену…</small>}
+    {last && <small className="shift-note">
+      {active && resting ? `С ${time(resting.startedAt)} · ${duration(clock - Date.parse(resting.startedAt))}` :
+        active ? `С ${time(last.startedAt)} · Работа ${duration(times(last, clock).work)}` :
+          `Начало ${time(last.startedAt)} · Конец ${time(last.endedAt!)}`}
+    </small>}
+    {pending && <small className="shift-note">Отметка ожидает сохранения</small>}
+    {state && <button className={active && !resting ? 'secondary' : 'primary'} onClick={() =>
+      onMark(active ? (resting ? 'resume' : 'pause') : 'start', state.version)}>
+      {active && !resting ? <Pause size={16} /> : <Play size={16} />}
+      {active ? (resting ? 'Продолжить' : 'Начать перерыв') : 'Начать смену'}
+    </button>}
+    {confirmation && <Dialog title="Завершить смену?" onClose={() => setConfirmation(undefined)}>
+      <p>{confirmation.onBreak ? 'Текущий перерыв закончится вместе со сменой.' : 'Время окончания появится в сводке.'}</p>
+      <div className="dialog-actions">
+        <button className="secondary" onClick={() => setConfirmation(undefined)}>Отмена</button>
+        <button className="primary" onClick={() => { onMark('end', confirmation.version); setConfirmation(undefined) }}>Завершить</button>
+      </div>
+    </Dialog>}
+  </section>
+}
+
+export function ShiftHistory({ report, offset, setOffset }: { report: ShiftReport; offset: number; setOffset: (offset: number) => void }) {
+  // Open intervals advance with the summary's refresh.
+  const now = Date.now()
+  return <>
+    <div className="stats-grid">
+      <div className="stat card"><span>Рабочее время</span><strong>{duration(report.workMs)}</strong></div>
+      <div className="stat card"><span>Время перерывов</span><strong>{duration(report.breakMs)}</strong></div>
+    </div>
+    <h2>История смен</h2>
+    {!report.history.length && <p className="empty card">Смен за этот период нет.</p>}
+    <div className="list">{report.history.map(shift => {
+      const rest = shift.breaks.some(period => !period.endedAt)
+      const { work, rest: paused } = times(shift, now)
+      return <article className="card shift-history" key={shift.id}>
+        <div className="list-row">
+          <div><b>{shift.name}</b><small>{shift.job}</small></div>
+          <span className={'number-tag' + (rest ? ' break-tag' : '')}>{shift.endedAt ? 'Завершена' : rest ? 'Перерыв' : 'В работе'}</span>
+        </div>
+        <dl>
+          <div><dt>Начало смены</dt><dd>{dateTime(shift.startedAt)}</dd></div>
+          <div><dt>Конец смены</dt><dd>{shift.endedAt ? dateTime(shift.endedAt) : '—'}</dd></div>
+          <div><dt>Работа за смену</dt><dd>{duration(work)}</dd></div>
+          <div><dt>Перерывы за смену</dt><dd>{duration(paused)}</dd></div>
+        </dl>
+        {shift.breaks.length > 0 && <details>
+          <summary>Перерывы ({shift.breaks.length})</summary>
+          <ul>{shift.breaks.map(period => <li key={period.id}>
+            {dateTime(period.startedAt)} — {period.endedAt ? dateTime(period.endedAt) : 'идёт'}
+          </li>)}</ul>
+        </details>}
+      </article>
+    })}</div>
+    {(offset > 0 || report.more) && <div className="pagination">
+      <button className="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 20))}>Назад</button>
+      <button className="secondary" disabled={!report.more} onClick={() => setOffset(offset + 20)}>Ещё смены</button>
+    </div>}
+  </>
+}

@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, BarChart3, ChevronDown, CircleAlert, Clock3, Layers3, Plus, ScanLine, Settings2, UsersRound } from 'lucide-react'
-import { ApiError, api, duration, message, projected, type Queued } from '../lib/client'
-import type { Batch, CountState, Counter, Member } from '../lib/types'
-import { CounterEditor, Dialog, Join, SummaryPanel, Team } from './panels'
+import { ApiError, api, duration, message, projected, projectShift, type Queued } from '../lib/client'
+import type { Batch, CountState, Counter, Kind, Member, ShiftKind, ShiftState } from '../lib/types'
+import { CounterEditor, Join, SummaryPanel, Team } from './panels'
+import { Dialog } from './dialog'
+import { ShiftPanel } from './shifts'
 
 type Tab = 'count' | 'summary' | 'team'
 type Bootstrap = { user: Member | null; counters?: Counter[]; canJoin?: boolean }
@@ -19,12 +21,15 @@ export default function Home() {
   const [counter, setCounter] = useState('')
   const [states, setStates] = useState<Record<string, CountState>>({})
   const [queue, setQueue] = useState<Queued[]>([])
+  const [shift, setShift] = useState<ShiftState>()
+  const [shiftError, setShiftError] = useState('')
   const [retrying, setRetrying] = useState(false)
   const [modal, setModal] = useState<'create' | { edit: { counter: Counter; batch: Batch } } | { item: string; batch: string }>()
   const [clock, setClock] = useState(() => Date.now())
   const queueRef = useRef<Queued[]>([])
   const worker = useRef(false)
   const version = useRef(0)
+  const shiftVersion = useRef(0)
   const user = boot?.user
   const counters = boot?.counters ?? []
   const selected = counters.find(item => item.id === counter) ?? counters[0]
@@ -96,11 +101,17 @@ export default function Home() {
     try {
       while (queueRef.current.length) {
         const [entry] = queueRef.current
-        const { counter: target, ...action } = entry
-        version.current++
+        const revision = 'counter' in entry ? version : shiftVersion
+        revision.current++
         try {
-          const state = await api<CountState>(`counters/${target}/actions`, 'POST', action)
-          setStates(current => ({ ...current, [target]: state }))
+          if ('counter' in entry) {
+            const { counter: target, ...action } = entry
+            const state = await api<CountState>(`counters/${target}/actions`, 'POST', action)
+            setStates(current => ({ ...current, [target]: state }))
+          } else {
+            setShift(await api<ShiftState>('shift/actions', 'POST', entry))
+            setShiftError('')
+          }
         } catch (error) {
           if (!(error instanceof ApiError) || error.status >= 500 || error.status === 401) {
             setRetrying(true)
@@ -110,8 +121,14 @@ export default function Home() {
             break
           }
           failures.push(message(error))
-          const state = await api<CountState>(`counters/${target}`).catch(() => null)
-          if (state) setStates(current => ({ ...current, [target]: state }))
+          if ('counter' in entry) {
+            const { counter: target } = entry
+            const state = await api<CountState>(`counters/${target}`).catch(() => null)
+            if (state) setStates(current => ({ ...current, [target]: state }))
+          } else {
+            const state = await api<ShiftState>('shift').catch(() => null)
+            if (state) setShift(state)
+          }
           if (error.status === 403) {
             const member = await refresh().catch(() => null)
             if (!member) setFatal('Доступ к команде закрыт. Обратитесь к администратору.')
@@ -137,7 +154,7 @@ export default function Home() {
   }, [drain])
 
   const loadCounter = useCallback(async (id: string) => {
-    if (worker.current || queueRef.current.some(item => item.counter === id)) return
+    if (worker.current || queueRef.current.some(item => 'counter' in item && item.counter === id)) return
     const before = version.current
     const state = await api<CountState>(`counters/${id}`)
     if (before === version.current && !worker.current) setStates(current => ({ ...current, [id]: state }))
@@ -159,22 +176,57 @@ export default function Home() {
     return () => clearInterval(timer)
   }, [counterId, loadCounter, refresh, tab, user])
 
+  const canTrackShift = Boolean(user && user.role !== 'viewer' && !fatal)
+  useEffect(() => {
+    if (!canTrackShift || tab !== 'count') return
+    let active = true
+    const load = async () => {
+      if (document.visibilityState === 'hidden' || queueRef.current.some(item => !('counter' in item))) return
+      const revision = shiftVersion.current
+      try {
+        const state = await api<ShiftState>('shift')
+        if (active && revision === shiftVersion.current) {
+          setShift(state)
+          setShiftError('')
+        }
+      } catch (error) {
+        if (active && revision === shiftVersion.current) setShiftError(message(error))
+      }
+    }
+    void load()
+    const timer = window.setInterval(load, 3000)
+    return () => { active = false; clearInterval(timer) }
+  }, [canTrackShift, tab])
+
+  function markShift(kind: ShiftKind, expected: string | null) {
+    if (!user || !shift || projectShift(shift, queueRef.current, user).version !== expected) {
+      notify({ text: 'Состояние смены изменилось. Повторите действие.', tone: 'error' })
+      return
+    }
+    const tappedAt = Date.now()
+    shiftVersion.current++
+    setClock(tappedAt)
+    setShiftError('')
+    persist([...queueRef.current, { id: crypto.randomUUID(), kind, expected, tappedAt }])
+    void drain()
+  }
+
   function selectCounter(id: string) {
     setCounter(id)
     try { if (storeKey) localStorage.setItem(storeKey + 'selected', id) } catch {}
   }
 
-  function add(kind: Queued['kind'], batchId: string, itemId?: string) {
+  function add(kind: Kind, batchId: string, itemId?: string) {
     if (!counterId || !states[counterId]) return
     const view = projected(states[counterId], queueRef.current, counterId)
-    const pendingClose = queueRef.current.some(entry => entry.batchId === batchId && entry.kind === 'close')
+    const pendingClose = queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId && entry.kind === 'close')
     if (pendingClose || view.batch.id !== batchId) return
     if (kind === 'unit' && view.batch.good >= view.batch.target) return
     if (kind === 'defect' && (view.batch.lastItem !== itemId || view.batch.lastItemDefect)) {
       notify({ text: 'Последняя штука изменилась. Откройте подтверждение снова.', tone: 'error' })
       return
     }
-    if (kind === 'close' && queueRef.current.some(entry => entry.batchId === batchId)) return
+    if (kind === 'close' && queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId)) return
     const tappedAt = Date.now()
     version.current++
     setClock(tappedAt)
@@ -186,8 +238,8 @@ export default function Home() {
   const base = counterId ? states[counterId] : undefined
   const view = base && counterId ? projected(base, queue, counterId) : undefined
   const batch = view?.batch
-  const pendingClose = queue.some(item => item.batchId === batch?.id && item.kind === 'close')
-  const pendingHere = queue.some(item => item.batchId === batch?.id)
+  const pendingClose = queue.some(item => 'counter' in item && item.batchId === batch?.id && item.kind === 'close')
+  const pendingHere = queue.some(item => 'counter' in item && item.batchId === batch?.id)
   const full = batch && batch.good >= batch.target
 
   return <div className="shell">
@@ -212,6 +264,8 @@ export default function Home() {
         {queue.length > 0 && <div className="pending" role="status">{retrying ? 'Ожидают связи' : 'Сохраняются'} · {queue.length}</div>}
         {tab === 'count' && <section>
           <h1>Подсчёт</h1>
+          <ShiftPanel state={shift && projectShift(shift, queue, user)} clock={clock}
+            error={shiftError} pending={queue.some(item => !('counter' in item))} onMark={markShift} />
           {selected ? <div className="counter-select">
             <label><span className="sr-only">Счётчик</span><Layers3 size={19} /><select value={selected.id} onChange={event => selectCounter(event.target.value)}>
               {counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}

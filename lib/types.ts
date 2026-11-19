@@ -15,5 +15,15 @@ export type HistoryItem = {
 }
 export type Summary = {
   total: number; good: number; defects: number; closed: number
-  batches: HistoryItem[]; open: (Omit<Batch, 'lastItem' | 'lastItemDefect'> & { name: string })[]; more: boolean
+  batches: HistoryItem[]; open: (Omit<Batch, 'lastItem' | 'lastItemDefect'> & { name: string })[]; more: boolean; shifts: ShiftReport
 }
+
+export const shiftKinds = ['start', 'pause', 'resume', 'end'] as const
+export type ShiftKind = typeof shiftKinds[number]
+export type ShiftAction = { id: string; kind: ShiftKind; expected: string | null; tappedAt: number }
+export type ShiftBreak = { id: string; startedAt: string; endedAt: string | null }
+export type Shift = {
+  id: string; name: string; job: string; startedAt: string; endedAt: string | null; breaks: ShiftBreak[]
+}
+export type ShiftState = { version: string | null; last: Shift | null }
+export type ShiftReport = { workMs: number; breakMs: number; history: Shift[]; more: boolean }

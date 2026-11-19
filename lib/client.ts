@@ -1,4 +1,4 @@
-import type { Action, CountState } from './types'
+import type { Action, CountState, Member, ShiftAction, ShiftState } from './types'
 
 declare global {
   interface Window {
@@ -25,12 +25,30 @@ export async function api<T>(path: string, method = 'GET', data?: unknown): Prom
   return payload
 }
 
-export type Queued = Action & { counter: string }
+type CounterEntry = Action & { counter: string }
+export type Queued = CounterEntry | ShiftAction
+
+export function projectShift(base: ShiftState, queue: Queued[], member: Member): ShiftState {
+  let state = base
+  for (const event of queue) {
+    if ('counter' in event || state.version !== event.expected) continue
+    const at = new Date(event.tappedAt).toISOString()
+    const shift = state.last
+    if (event.kind === 'start') {
+      state = { version: event.id, last: { id: event.id, name: member.name, job: member.job, startedAt: at, endedAt: null, breaks: [] } }
+    } else if (shift?.endedAt === null) {
+      const breaks = event.kind === 'pause' ? [...shift.breaks, { id: event.id, startedAt: at, endedAt: null }] :
+        shift.breaks.map(item => item.endedAt === null ? { ...item, endedAt: at } : item)
+      state = { version: event.id, last: { ...shift, breaks, endedAt: event.kind === 'end' ? at : null } }
+    }
+  }
+  return state
+}
 
 export function projected(base: CountState, queue: Queued[], counter: string) {
   const state = { ...base, batch: { ...base.batch }, unit: [...base.unit], close: [...base.close] }
   for (const event of queue) {
-    if (event.counter !== counter || event.batchId !== state.batch.id) continue
+    if (!('counter' in event) || event.counter !== counter || event.batchId !== state.batch.id) continue
     if (event.kind === 'unit') {
       state.batch.good++
       state.batch.lastItem = event.id

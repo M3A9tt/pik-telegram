@@ -62,7 +62,7 @@ test('оператор считает, отмечает брак, восстан
   await watcherPage.getByRole('button', { name: 'Войти в команду' }).click()
   await expect(watcherPage.getByRole('heading', { name: 'Сводка' })).toBeVisible()
   await watcherPage.getByLabel('Счётчик').selectOption({ label: title })
-  await expect(watcherPage.getByRole('button', { name: 'Подсчёт' })).toHaveCount(0)
+  await expect(watcherPage.getByRole('button', { name: 'Подсчёт', exact: true })).toHaveCount(0)
   const reuse = await browser.newContext()
   await reuse.request.post('/api/auth', { data: { initData: telegram(watcherId + 1, code) } })
   expect((await reuse.request.post('/api/join', { data: { name: 'Другой сотрудник', job: 'Мастер' } })).status()).toBe(403)
@@ -176,4 +176,86 @@ test('одновременные действия не переполняют и
   const members: Member[] = await (await admin.request.get('/api/members')).json()
   expect(stats.batches[0].closerName).toBe(members.find(member => member.id === String(firstId + Number(!closed[0].ok())))?.name)
   await Promise.all([admin.close(), first.close(), second.close()])
+})
+
+test('личная смена, перерыв без связи и сводка наблюдателя', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const operatorId = Date.now()
+  await enroll(page.context(), admin.request, operatorId, 'operator', 'Оператор смены')
+  const watcher = await browser.newContext()
+  await enroll(watcher, admin.request, operatorId + 1, 'viewer', 'Наблюдатель смены')
+  await page.goto('/')
+  const shift = page.getByRole('region', { name: 'Моя смена' })
+  await shift.getByRole('button', { name: 'Начать смену' }).click()
+  await expect(shift.getByText('Смена идёт')).toBeVisible()
+  await expect(shift.getByText('Отметка ожидает сохранения')).toHaveCount(0)
+
+  await page.route('**/api/shift/actions', route => route.abort())
+  await shift.getByRole('button', { name: 'Начать перерыв' }).click()
+  await expect(shift.getByText('Перерыв', { exact: true })).toBeVisible()
+  await expect(page.getByRole('status')).toContainText('Ожидают связи')
+  await shift.getByRole('button', { name: 'Продолжить' }).click()
+  await shift.getByRole('button', { name: 'Начать перерыв' }).click()
+  await shift.getByRole('button', { name: 'Завершить смену' }).click()
+  await expect(page.getByRole('dialog')).toContainText('Текущий перерыв закончится вместе со сменой.')
+  await page.getByRole('button', { name: 'Завершить', exact: true }).click()
+  await expect(shift.getByText('Смена завершена')).toBeVisible()
+
+  await page.unroute('**/api/shift/actions')
+  await page.route('**/api/shift/actions', async route => {
+    expect((await route.fetch()).ok()).toBeTruthy()
+    await route.abort()
+  }, { times: 1 })
+  await page.reload()
+  await expect(shift.getByText('Смена завершена')).toBeVisible({ timeout: 15000 })
+  await expect(page.getByRole('status')).toHaveCount(0)
+  const watcherPage = await watcher.newPage()
+  await watcherPage.goto('/')
+  await watcherPage.getByRole('button', { name: 'Смены', exact: true }).click()
+  await watcherPage.getByLabel('Сотрудник').selectOption(String(operatorId))
+  await expect(watcherPage.getByText('Оператор смены', { exact: true })).toBeVisible()
+  await expect(watcherPage.getByText('Конец смены', { exact: true })).toBeVisible()
+  await watcherPage.getByText('Перерывы (2)').click()
+  await expect(watcherPage.locator('.shift-history details li')).toHaveCount(2)
+
+  const stats: Summary = await (await watcher.request.get('/api/summary?actor=' + operatorId)).json()
+  const [logged] = stats.shifts.history
+  expect(logged.breaks).toHaveLength(2)
+  expect(logged.breaks[1].endedAt).toBe(logged.endedAt)
+  expect(stats.shifts.workMs + stats.shifts.breakMs).toBe(Date.parse(logged.endedAt!) - Date.parse(logged.startedAt))
+  const denied = await watcher.request.post('/api/shift/actions', {
+    data: { id: randomUUID(), kind: 'start', tappedAt: Date.now(), expected: null },
+  })
+  expect(denied.status()).toBe(403)
+  await Promise.all([admin.close(), watcher.close()])
+})
+
+test('учитывает только время внутри периода и защищает от одновременных отметок', async ({ browser }) => {
+  const admin = await browser.newContext()
+  const operator = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const id = Date.now()
+  await enroll(operator, admin.request, id, 'operator', 'Оператор отчёта')
+  const begin = Date.now() - 600_000
+  const mark = (id: string, kind: string, tappedAt: number, expected: string | null) =>
+    operator.request.post('/api/shift/actions', { data: { id, kind, tappedAt, expected } })
+  const starts = [randomUUID(), randomUUID()]
+  const race = await Promise.all(starts.map(id => mark(id, 'start', begin, null)))
+  expect(race.map(result => result.status()).sort()).toEqual([200, 409])
+  const start = starts[race[0].ok() ? 0 : 1]
+  const pause = randomUUID()
+  const resume = randomUUID()
+  expect((await mark(pause, 'pause', begin + 120_000, start)).ok()).toBeTruthy()
+  expect((await mark(resume, 'resume', begin + 240_000, pause)).ok()).toBeTruthy()
+  expect((await mark(randomUUID(), 'end', begin + 360_000, resume)).ok()).toBeTruthy()
+  const params = new URLSearchParams({
+    actor: String(id), from: new Date(begin + 180_000).toISOString(), to: new Date(begin + 300_000).toISOString(),
+  })
+  const result = await admin.request.get('/api/summary?' + params)
+  expect(result.ok()).toBeTruthy()
+  const report = (await result.json() as Summary).shifts
+  expect([report.workMs, report.breakMs]).toEqual([60_000, 60_000])
+  expect(report.history).toHaveLength(1)
+  await Promise.all([admin.close(), operator.close()])
 })

@@ -111,3 +111,21 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
 @media (max-width: 540px) {
   .dialog { margin: auto auto max(12px, env(safe-area-inset-bottom)); }
 }
+.shift-panel { display: grid; gap: 5px; padding: 8px 10px; margin-bottom: 12px; }
+.shift-panel.on-break { background: #fff6e7; border-color: #edca9a; }
+.shift-header, .shift-title { display: flex; align-items: center; gap: 7px; }
+.shift-header { justify-content: space-between; flex-wrap: wrap; }
+.shift-title { min-height: 29px; }
+.shift-panel button { min-height: 42px; font-size: 13px; }
+.shift-panel .shift-end { background: transparent; color: #42536e; min-height: 38px; padding: 4px 6px; }
+.shift-note { color: var(--muted); }
+.summary-switch { display: flex; gap: 8px; margin-bottom: 10px; }
+.summary-switch button { flex: 1; }
+.summary-switch button[aria-pressed=true] { background: var(--ink); color: var(--white); }
+.shift-history dl { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; padding: 0 12px 12px; }
+.shift-history dt { color: var(--muted); font-size: 12px; }
+.shift-history dd { margin: 0; font-variant-numeric: tabular-nums; }
+.shift-history details { padding: 8px 12px; border-top: 1px solid var(--line); }
+.shift-history summary { cursor: pointer; min-height: 30px; color: #314977; font-weight: 650; }
+.shift-history ul { margin: 4px 0 8px; padding-inline-start: 16px; }
+.break-tag { background: #ffe3c7; color: #613a21; }

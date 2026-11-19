@@ -3,9 +3,9 @@ import type { Summary } from './types'
 
 export async function summary(filters: {
   counter?: string; actor?: string; from?: string; to?: string; offset: number
-}): Promise<Summary> {
+}): Promise<Omit<Summary, 'shifts'>> {
   const { counter, actor, from, to, offset } = filters
-  const result = await database().query<{ data: Summary }>(`
+  const result = await database().query<{ data: Omit<Summary, 'shifts'> }>(`
     WITH scoped_batches AS (
       SELECT b.*, c.name FROM batches b JOIN counters c ON c.id = b.counter_id
       WHERE ($1::uuid IS NULL OR c.id = $1)
