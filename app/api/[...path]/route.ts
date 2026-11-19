@@ -31,10 +31,10 @@ const defectReport = z.object({ subject: text, detail: z.string().trim().min(1).
 const action = z.object({
   id, batchId: id, kind: z.enum(['unit', 'defect', 'close']),
   tappedAt: tapTime,
-  itemId: id.optional(), modeVersion: modeVersion.optional(), report: defectReport.optional(),
+  itemId: id.optional(), serial: z.string().trim().min(1).max(120).regex(/^[^\u0000-\u001f\u007f]+$/u).optional(), modeVersion: modeVersion.optional(), report: defectReport.optional(),
   closure: z.object({ good: quantity, defects: quantity, defectType: defectType.optional() })
     .refine(value => value.defects > 0 || !value.defectType).optional(),
-}).refine(value => (value.kind === 'defect') === Boolean(value.itemId) && (value.kind === 'defect' || !value.report) && (value.kind === 'close' || !value.closure))
+}).refine(value => (value.kind === 'defect') === Boolean(value.itemId) && (value.kind === 'defect' || !value.report) && (value.kind === 'close' || !value.closure) && (value.kind !== 'close' || !value.serial))
 
 function allow(user: Member | undefined, required?: Role) {
   if (!user?.active) throw new HttpError(403, 'Доступ к команде закрыт.')

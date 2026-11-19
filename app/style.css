@@ -195,3 +195,5 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
 .defect-history summary { color: #203a65; font-weight: 700; cursor: pointer; }
 .defect-history ol { padding-left: 20px; }
 .defect-history li + li { margin-top: 10px; }
+
+.serial-preview { width: 100%; max-height: 40dvh; object-fit: contain; border-radius: 12px; background: var(--ink); }

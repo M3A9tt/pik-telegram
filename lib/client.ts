@@ -80,6 +80,7 @@ export function projected(base: CountState, queue: Queued[], counter: string) {
       state.batch.good++
       state.batch.lastItem = event.id
       state.batch.lastItemDefect = false
+      state.batch.lastItemSerial = event.serial ?? null
       state.unit = [new Date(event.tappedAt).toISOString(), ...state.unit].slice(0, 2)
     }
     if (event.kind === 'defect' && state.batch.good > 0) {

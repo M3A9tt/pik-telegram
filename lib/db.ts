@@ -41,12 +41,13 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
       SELECT b.id, b.number, b.label, b.target, b.mode, b.mode_version AS "modeVersion", c.scan_reminder AS "scanReminder",
         b.good, b.defects, CASE WHEN last.actor=$2 AND NOT last.removed THEN last.id END AS "lastItem",
         COALESCE(last.actor=$2 AND last.defect, false) AS "lastItemDefect",
+        CASE WHEN last.actor=$2 AND NOT last.removed THEN last.serial END AS "lastItemSerial",
         ARRAY(SELECT e.tapped_at FROM events e JOIN batches p ON p.id = e.batch_id
           WHERE p.counter_id = b.counter_id AND p.deleted_at IS NULL AND e.actor = $2 AND e.kind = 'unit' ORDER BY e.seq DESC LIMIT 2) AS unit,
         ARRAY(SELECT e.tapped_at FROM events e JOIN batches p ON p.id = e.batch_id
           WHERE p.counter_id = b.counter_id AND p.deleted_at IS NULL AND e.actor = $2 AND e.kind = 'close' ORDER BY e.seq DESC LIMIT 2) AS close
       FROM batches b JOIN counters c ON c.id = b.counter_id
-      LEFT JOIN LATERAL (SELECT u.id,u.actor, EXISTS (SELECT FROM events d WHERE d.item_id = u.id) AS defect,
+      LEFT JOIN LATERAL (SELECT u.id,u.actor,u.serial, EXISTS (SELECT FROM events d WHERE d.item_id = u.id) AS defect,
         EXISTS (SELECT FROM count_correction_entries e WHERE e.source_id = u.id AND e.good_delta < 0) AS removed
         FROM events u WHERE u.batch_id = b.id AND u.kind = 'unit'
         ORDER BY u.seq DESC LIMIT 1) last ON true
@@ -104,11 +105,12 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     [counterId],
   )).rows[0]
   if (!counter) throw new HttpError(404, 'Счётчик не найден')
-  const prior = (await db.query(`SELECT e.actor, e.batch_id, e.kind, e.item_id, e.defect_number, b.counter_id, b.close_defect_note
+  const prior = (await db.query(`SELECT e.actor, e.batch_id, e.kind, e.item_id, e.serial, e.defect_number, b.counter_id, b.close_defect_note
     FROM events e JOIN batches b ON b.id = e.batch_id WHERE e.id = $1`, [action.id])).rows[0]
   if (prior) {
     if (prior.counter_id !== counterId || prior.actor !== actor.id || prior.batch_id !== action.batchId ||
         prior.kind !== action.kind || prior.item_id !== (action.itemId ?? null) ||
+        (action.serial !== undefined && prior.serial !== action.serial) ||
         (action.kind === 'close' && prior.close_defect_note !== (action.closure?.defectType ?? null))) {
       throw new HttpError(409, 'Идентификатор действия уже использован')
     }
@@ -150,11 +152,29 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     }
   }
   if (action.kind === 'defect' && !action.report) throw new HttpError(400, 'Заполните отчёт о браке.')
+  const serial = action.kind === 'defect' ? batch.lastItemSerial ?? action.serial : action.serial
+  if (action.kind === 'defect' && batch.lastItemSerial && action.serial && batch.lastItemSerial !== action.serial) {
+    throw new HttpError(409, 'У последнего тапа уже другой серийный номер.')
+  }
+  if (serial && (action.kind === 'unit' || !batch.lastItemSerial)) {
+    const existing = await db.query(`
+      SELECT FROM events e JOIN batches b ON b.id=e.batch_id
+      WHERE b.counter_id=$1 AND b.deleted_at IS NULL AND e.kind='unit' AND e.serial IS NOT NULL
+        AND upper(e.serial)=upper($2)
+        AND NOT EXISTS (SELECT FROM count_correction_entries r WHERE r.source_id=e.id
+          AND (r.good_delta<0 OR r.defects_delta<0))
+      LIMIT 1
+    `, [counterId, serial])
+    if (existing.rowCount) throw new HttpError(409, 'Этот серийный номер уже учтён в счётчике.')
+    if (action.kind === 'defect') {
+      await db.query('UPDATE events SET serial=$2 WHERE id=$1', [action.itemId, serial])
+    }
+  }
   const event = (await db.query<{ defect_number: string | null }>(`INSERT INTO events
-    (id,batch_id,actor,kind,item_id,tapped_at,defect_subject,defect_detail)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+    (id,batch_id,actor,kind,item_id,tapped_at,defect_subject,defect_detail,serial)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
     RETURNING defect_number`,
-    [action.id, batch.id, actor.id, action.kind, action.itemId ?? null, tappedAt, action.report?.subject, action.report?.detail])).rows[0]
+    [action.id, batch.id, actor.id, action.kind, action.itemId ?? null, tappedAt, action.report?.subject, action.report?.detail, serial])).rows[0]
   if (action.kind === 'unit') await db.query('UPDATE batches SET good = good + 1 WHERE id = $1', [batch.id])
   if (action.kind === 'defect') {
     await db.query('UPDATE batches SET good = good - 1, defects = defects + 1 WHERE id = $1', [batch.id])

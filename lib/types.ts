@@ -6,12 +6,12 @@ export type CounterMode = keyof typeof counterModes
 export type Counter = { id: string; name: string; target: number | null; mode: CounterMode; owner_id: string | null; scan_reminder: boolean }
 export type Batch = {
   id: string; number: number; label: string; target: number | null; good: number; defects: number; mode: CounterMode; modeVersion: number
-  lastItem: string | null; lastItemDefect: boolean
+  lastItem: string | null; lastItemDefect: boolean; lastItemSerial: string | null
 }
 export type Kind = 'unit' | 'defect' | 'close'
 export type DefectDetails = { subject: string; detail: string }
 export type BatchClosure = { good: number; defects: number; defectType?: string }
-export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string; modeVersion?: number; report?: DefectDetails; closure?: BatchClosure }
+export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string; modeVersion?: number; report?: DefectDetails; serial?: string; closure?: BatchClosure }
 export type LastAddition = Pick<Member, 'name' | 'job'> & { at: string }
 export type CountState = {
   batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null
@@ -25,7 +25,7 @@ export type Summary = CountTotals & {
   sets: CountTotals; closed: number
   batchTotals: { good: number; open: number; closed: number }
   defectReports: DefectReport[]; defectMore: boolean; correctionReport?: CorrectionReport
-  batches: HistoryItem[]; open: (Omit<Batch, 'lastItem' | 'lastItemDefect' | 'target'> & { name: string; target: number })[]; more: boolean; shifts: ShiftReport
+  batches: HistoryItem[]; open: (Omit<Batch, 'lastItem' | 'lastItemDefect' | 'lastItemSerial' | 'target'> & { name: string; target: number })[]; more: boolean; shifts: ShiftReport
 }
 
 export const shiftKinds = ['start', 'pause', 'resume', 'end'] as const
@@ -60,7 +60,7 @@ export type DefectReport = {
   closed: boolean; revision: number; canEdit: boolean
   code: string; originalCode: string; removed: boolean; batchDeleted: boolean
   id: string; counterName: string; number: number; label: string; mode: CounterMode
-  subject: string | null; detail: string | null; memberName: string; quantity: number; at: string
+  subject: string | null; detail: string | null; serial: string | null; memberName: string; quantity: number; at: string
 }
 
 export type DefectTicket = DefectReport & { history: DefectTicketEdit[] }
@@ -71,7 +71,7 @@ export type JoinRequest = { id: string; name: string; job: string; telegram_name
 export type ProfileActivity = {
   id: string; kind: Kind | ShiftKind | Correction['action']; at: string
   counterName: string | null; number: number | null; label: string | null; mode: CounterMode | null; deleted: boolean
-  subject: string | null; detail: string | null; reason: string | null
+  subject: string | null; detail: string | null; serial: string | null; reason: string | null
   before: Correction['before'] | null; after: Correction['after'] | null
 }
 export type ProfileView = {

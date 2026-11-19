@@ -6,6 +6,7 @@ import { Activity, BarChart3, Barcode, ChevronDown, CircleAlert, Clock3, Layers3
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
 import type { Batch, BatchClosure, CountEdit, CountState, Counter, DefectDetails, JoinForm, Kind, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
 import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
+import { SerialCountEditor } from './serial'
 import { Profile } from './profile'
 import { ShiftPanel } from './shifts'
 
@@ -30,7 +31,7 @@ export default function Home() {
   const [shift, setShift] = useState<ShiftState>()
   const [shiftError, setShiftError] = useState('')
   const [retrying, setRetrying] = useState(false)
-  const [modal, setModal] = useState<'create' | { edit: Counter } | { correction: CountEdit; counterId: string; kind: 'edit' | 'add' | 'fill' } | { item: string; batch: string } | { closing: Batch }>()
+  const [modal, setModal] = useState<'create' | { edit: Counter } | { correction: CountEdit; counterId: string; kind: 'edit' | 'add' | 'fill' } | { item: string; batch: string; serial?: string } | { scan: string } | { closing: Batch }>()
   const [scanPulse, setScanPulse] = useState<{ id: string; counterId: string; good: number }>()
   const [clock, setClock] = useState(() => Date.now())
   const launchData = useRef('')
@@ -259,7 +260,7 @@ export default function Home() {
     try { if (storeKey) localStorage.setItem(storeKey + 'selected', id) } catch {}
   }
 
-  function add(kind: Kind, batchId: string, itemId?: string, report?: DefectDetails, closure?: BatchClosure) {
+  function add(kind: Kind, batchId: string, itemId?: string, report?: DefectDetails, closure?: BatchClosure, serial?: string) {
     if (!counterId || !states[counterId] || !shift || !user || onBreak(projectShift(shift, queueRef.current, user))) return
     const view = projected(states[counterId], queueRef.current, counterId)
     const pendingClose = queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId && entry.kind === 'close')
@@ -270,12 +271,17 @@ export default function Home() {
       return
     }
     if (kind === 'close' && queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId)) return
+    if (kind === 'unit' && serial && queueRef.current.some(entry => 'counter' in entry &&
+      entry.counter === counterId && entry.kind === 'unit' && entry.serial?.toUpperCase() === serial.toUpperCase())) {
+      notify({ text: 'Этот серийный номер уже ожидает сохранения.', tone: 'error' })
+      return
+    }
     const tappedAt = Date.now()
     version.current++
     setClock(tappedAt)
-    persist([...queueRef.current, { id: crypto.randomUUID(), counter: counterId, batchId, kind, tappedAt, itemId, report, closure, modeVersion: view.batch.modeVersion }])
+    persist([...queueRef.current, { id: crypto.randomUUID(), counter: counterId, batchId, kind, tappedAt, itemId, report, closure, serial, modeVersion: view.batch.modeVersion }])
     if (kind === 'unit') {
-      if (view.scanReminder) setScanPulse({ id: crypto.randomUUID(), counterId, good: view.batch.good + 1 })
+      if (view.scanReminder && !serial) setScanPulse({ id: crypto.randomUUID(), counterId, good: view.batch.good + 1 })
       window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light')
     }
     void drain()
@@ -428,13 +434,17 @@ export default function Home() {
           <Barcode size={20} /> Считайте штрихкод сканером
         </div>}
         <span className="sr-only" aria-live="polite">{activeScan && showScan && `Годных ${activeScan.good}. Считайте штрихкод сканером.`}</span>
+        {tab === 'count' && batch && !full && !paused && <button className="close-partial"
+          disabled={countBlocked || pendingClose} onClick={() => setModal({ scan: batch.id })}>
+          <Barcode size={17} /> Добавить по штрихкоду
+        </button>}
         {tab === 'count' && batch && !paused && !full && target !== null && (batch.good > 0 || batch.defects > 0) &&
           <button className="close-partial" disabled={countBlocked || pendingHere} onClick={() => requestClose(batch)}>
             <Layers3 size={17} /> Закрыть партию досрочно
           </button>}
         {tab === 'count' && batch && <div className="actions">
           <button className="defect-action" disabled={countBlocked || !batch.lastItem || batch.lastItemDefect || pendingClose}
-            onClick={() => batch.lastItem && setModal({ item: batch.lastItem, batch: batch.id })}><CircleAlert size={19} /> Брак</button>
+            onClick={() => batch.lastItem && setModal({ item: batch.lastItem, batch: batch.id, serial: batch.lastItemSerial ?? undefined })}><CircleAlert size={19} /> Брак</button>
           {paused
             ? <button className="primary tap" disabled>Подсчёт на паузе</button>
             : full
@@ -474,9 +484,14 @@ export default function Home() {
         }
         setModal(undefined)
       }} />}
-    {typeof modal === 'object' && 'item' in modal && <DefectEditor sets={sets}
-      onClose={() => setModal(undefined)} onSave={report => {
-        add('defect', modal.batch, modal.item, report)
+    {typeof modal === 'object' && 'scan' in modal && <SerialCountEditor sets={sets} onClose={() => setModal(undefined)} onSave={serial => {
+      if (batch?.id === modal.scan && !full && !countBlocked) add('unit', modal.scan, undefined, undefined, undefined, serial)
+      else notify({ text: 'Подсчёт изменился. Откройте сканирование снова.', tone: 'error' })
+      setModal(undefined)
+    }} />}
+    {typeof modal === 'object' && 'item' in modal && <DefectEditor sets={sets} serial={modal.serial}
+      onClose={() => setModal(undefined)} onSave={(report, serial) => {
+        add('defect', modal.batch, modal.item, report, undefined, serial)
         setModal(undefined)
       }} />}
   </div>

@@ -6,6 +6,7 @@ import { ApiError, api, message } from '../lib/client'
 import { counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type DefectTicket, type Counter, type JoinRequest, type Member, type Role, type Summary } from '../lib/types'
 
 import { Dialog } from './dialog'
+import { SerialInput } from './serial'
 import { CountHistory, ShiftHistory } from './shifts'
 
 type Person = Pick<Member, 'id' | 'name' | 'job'>
@@ -63,7 +64,7 @@ function defectDetails(fields: FormData): DefectDetails {
   return { subject: String(fields.get('subject') ?? '').trim(), detail: String(fields.get('detail') ?? '').trim() }
 }
 
-export function DefectEditor({ sets, onClose, onSave }: { sets: boolean; onClose: () => void; onSave: (report: DefectDetails) => void }) {
+export function DefectEditor({ sets, serial, onClose, onSave }: { sets: boolean; serial?: string; onClose: () => void; onSave: (report: DefectDetails, scannedSerial?: string) => void }) {
   const form = useSubmit()
   return <Dialog title="Отметить брак?" onClose={onClose}>
     <p>{sets ? 'Последний добавленный комплект перейдёт в брак.' : 'Последняя добавленная штука перейдёт в брак.'} После сохранения появится номер для маркировки.</p>
@@ -72,10 +73,11 @@ export function DefectEditor({ sets, onClose, onSave }: { sets: boolean; onClose
       void form.run(event, async () => {
         const report = defectDetails(fields)
         if (!report.subject || !report.detail) throw new ApiError(400, 'Укажите, что забраковано и почему.')
-        onSave(report)
+        onSave(report, String(fields.get('serial') ?? '').trim() || undefined)
       })
     }}>
       <DefectFields />
+      <SerialInput initial={serial} />
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <div className="dialog-actions">
         <button type="button" className="secondary" onClick={onClose}>Отмена</button>
@@ -340,6 +342,7 @@ function DefectCard({ item, onEdit }: { item: DefectReport; onEdit: (code: strin
       <strong className="defect-number">№ {item.code}</strong>
       <b>{item.subject || 'Предмет брака не указан'}</b>
       {item.detail && <p>{item.detail}</p>}
+      {item.serial && <small>Серийный номер · {item.serial}</small>}
       <span className={'defect-status' + (item.closed ? ' defect-closed' : '')}>
         {item.closed ? 'Закрыт' : 'Открыт'}
       </span>

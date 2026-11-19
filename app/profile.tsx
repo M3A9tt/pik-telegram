@@ -76,6 +76,7 @@ function ProfileAction({ item }: { item: ProfileActivity }) {
       <b>{activityTitle[item.kind]}</b>
       {item.counterName && <small>{item.counterName}{item.mode === 'batch' ? ` · Партия №${item.number}` : ''}{item.label ? ` · ${item.label}` : ''}</small>}
       {item.deleted && <small>Партия удалена</small>}
+      {item.serial && <small>Серийный номер · {item.serial}</small>}
       {item.subject && <p>{item.subject}{item.detail && ` · ${item.detail}`}</p>}
       {before && after && (before.good !== after.good || before.defects !== after.defects) &&
         <small>Годные {before.good} → {after.good} · Брак {before.defects} → {after.defects}</small>}

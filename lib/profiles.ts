@@ -15,17 +15,17 @@ export async function profile(viewer: Member, id: string, offset: number): Promi
     db.query<ProfileActivity>(`
       WITH entries AS (
         SELECT e.id,e.kind,e.recorded_at AS at,c.name AS "counterName",b.number,b.label,b.mode,
-          b.deleted_at IS NOT NULL AS deleted,e.defect_subject AS subject,e.defect_detail AS detail,
+          b.deleted_at IS NOT NULL AS deleted,e.defect_subject AS subject,e.defect_detail AS detail,e.serial,
           NULL::text AS reason,NULL::jsonb AS before,NULL::jsonb AS after
         FROM events e JOIN batches b ON b.id=e.batch_id JOIN counters c ON c.id=b.counter_id
         WHERE e.actor=$1
         UNION ALL
         SELECT a.id,a.action,a.recorded_at,a.counter_name,b.number,b.label,b.mode,
-          b.deleted_at IS NOT NULL,a.defect_subject,a.defect_detail,a.reason,a.before_values,a.after_values
+          b.deleted_at IS NOT NULL,a.defect_subject,a.defect_detail,NULL,a.reason,a.before_values,a.after_values
         FROM count_corrections a JOIN batches b ON b.id=a.batch_id
         WHERE a.editor=$1
         UNION ALL
-        SELECT s.id,s.kind,s.happened_at,NULL,NULL,NULL,NULL,false,NULL,NULL,NULL,NULL,NULL
+        SELECT s.id,s.kind,s.happened_at,NULL,NULL,NULL,NULL,false,NULL,NULL,NULL,NULL,NULL,NULL
         FROM shift_actions s WHERE s.actor=$1
       )
       SELECT * FROM entries ORDER BY at DESC,id DESC LIMIT 31 OFFSET $2

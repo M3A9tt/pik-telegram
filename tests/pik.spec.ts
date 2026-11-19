@@ -1389,3 +1389,71 @@ test('брак может отметить только автор послед�
   expect(await report.json()).toMatchObject({ batch: { good: 1, defects: 1 }, defectCode: expect.stringMatching(/^Б-\d+$/) })
   await Promise.all([admin.close(), colleague.close()])
 })
+
+test('камера считывает Code 128, номер сохраняется в подсчёте и попадает в брак', async ({ page }) => {
+  const serial = 'SN-4726L00012770'
+  // Code 128 for the serial above. Uppercase letters are bars and lowercase letters are spaces.
+  const pattern = 'BaAbAdBaCaAcAaCcBaAbBaCbBbAbCaCaBaCaBbCbAaBbCaAbAcBaCaAaCaDaBaBbBbBbBaBbCaBbAbAaBdAbAcBcAaBcCaAaB'
+  await page.addInitScript(bars => {
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+      value: async () => {
+        const canvas = document.createElement('canvas')
+        canvas.width = 1000
+        canvas.height = 320
+        const context = canvas.getContext('2d')!
+        const draw = () => {
+          context.fillStyle = 'white'
+          context.fillRect(0, 0, 1000, 320)
+          let left = 70
+          for (const bar of bars) {
+            const width = 5 * (bar.toLowerCase().charCodeAt(0) - 96)
+            if (bar === bar.toUpperCase()) {
+              context.fillStyle = 'black'
+              context.fillRect(left, 50, width, 220)
+            }
+            left += width
+          }
+        }
+        draw()
+        const stream = canvas.captureStream(10)
+        const interval = setInterval(() => {
+          if (stream.getVideoTracks()[0].readyState === 'ended') clearInterval(interval)
+          else draw()
+        }, 100)
+        return stream
+      },
+    })
+  }, pattern)
+  await open(page, 900100)
+  const counter: Counter = await (await page.request.post('/api/counters', {
+    data: { name: 'Подсчёт с серийным номером', target: null },
+  })).json()
+  await page.reload()
+  await page.locator('.counter-select select').selectOption(counter.id)
+  const path = '/api/counters/' + counter.id
+  await page.getByRole('button', { name: 'Добавить по штрихкоду' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByRole('button', { name: 'Сканировать камерой' }).click()
+  await expect(form.getByLabel('Серийный номер')).toHaveValue(serial)
+  await expect(form.locator('video')).toHaveCount(0)
+  await form.getByRole('button', { name: 'Добавить штуку' }).click()
+  await expect(page.locator('.pending')).toHaveCount(0)
+  const { batch }: CountState = await (await page.request.get(path)).json()
+  expect(batch).toMatchObject({ good: 1, lastItemSerial: serial })
+  expect((await page.request.post(path + '/actions', { data: {
+    id: randomUUID(), batchId: batch.id, kind: 'unit', serial: serial.toLowerCase(), tappedAt: Date.now(),
+  } })).status()).toBe(409)
+
+  await page.getByRole('button', { name: 'Брак', exact: true }).click()
+  await expect(form.getByLabel('Серийный номер')).toHaveValue(serial)
+  await form.getByLabel('Что забраковано').fill('Экран')
+  await form.getByLabel('Что не так').fill('Скол')
+  await form.getByRole('button', { name: 'Подтвердить', exact: true }).click()
+  const notice = page.locator('.recent-defect')
+  await expect(notice).toBeVisible()
+  await notice.getByRole('button', { name: 'Отчёт о браке' }).click()
+  await expect(page.getByRole('article').filter({ hasText: 'Экран' })).toContainText(serial)
+  const counts: Summary = await (await page.request.get('/api/summary?detail=defects&counter=' + counter.id)).json()
+  expect([counts.total, counts.good, counts.defects]).toEqual([1, 0, 1])
+  expect(counts.defectReports[0].serial).toBe(serial)
+})

@@ -36,10 +36,10 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
   const result = await db.query<DefectReport>(`
     WITH sources AS (
       SELECT e.id,e.defect_number,e.item_id AS source_id,e.actor,e.recorded_at AS at,
-        e.defect_subject AS subject,e.defect_detail AS detail,e.batch_id,1 AS original
+        e.defect_subject AS subject,e.defect_detail AS detail,e.serial,e.batch_id,1 AS original
       FROM events e WHERE e.defect_number IS NOT NULL AND ($1::bigint IS NULL OR e.defect_number=$1)
       UNION ALL
-      SELECT c.id,c.defect_number,e.source_id,e.actor,c.recorded_at,c.defect_subject,c.defect_detail,c.batch_id,e.defects_delta
+      SELECT c.id,c.defect_number,e.source_id,e.actor,c.recorded_at,c.defect_subject,c.defect_detail,NULL::text,c.batch_id,e.defects_delta
       FROM count_corrections c JOIN count_correction_entries e ON e.correction_id=c.id AND e.source_id=c.id
       WHERE e.defects_delta > 0 AND c.defect_number IS NOT NULL AND ($1::bigint IS NULL OR c.defect_number=$1)
     ), reports AS (
@@ -71,7 +71,7 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
       ) AS position
       WHERE skipped < $8::bigint+31 AND skipped+units > $8::bigint
     )
-    SELECT page.id,at,"memberName","counterName",number,label,mode,"batchDeleted",
+    SELECT page.id,at,"memberName","counterName",number,label,mode,"batchDeleted",page.serial,
       COALESCE(latest.subject,page.subject) AS subject,COALESCE(latest.detail,page.detail) AS detail,
       COALESCE(latest.closed,false) AS closed,COALESCE(latest.revision,0) AS revision,
       $3::boolean AS "canEdit",
