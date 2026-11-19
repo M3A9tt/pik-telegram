@@ -1222,9 +1222,12 @@ test('старый брак редактируется по номеру с от
     report: { subject: 'Корпуса', detail: 'Скол' },
   } })).ok()).toBeTruthy()
   const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  let newCode = ''
   try {
     await db.query(`UPDATE count_corrections SET defect_subject=NULL,defect_detail=NULL,recorded_at=now()-interval '30 days'
       WHERE id=$1`, [correctionId])
+    const next = await db.query<{ number: string }>('SELECT last_value + 1 AS number FROM defect_report_number')
+    newCode = 'Б-' + next.rows[0].number
   } finally { await db.end() }
 
   const summaryPath = '/api/summary?detail=defects&counter=' + counter.id
@@ -1243,11 +1246,13 @@ test('старый брак редактируется по номеру с от
   const cards = page.getByRole('article')
   await expect(cards).toHaveCount(5)
   await expect(cards.locator('.defect-number')).toHaveText(original.defectReports.map(item => '№ ' + item.code))
-  const match = cards.filter({ has: page.getByText('№ ' + first.code, { exact: true }) })
+  const firstCard = cards.filter({ has: page.getByText('№ ' + first.code, { exact: true }) })
+  const match = cards.filter({ has: page.getByText('№ ' + newCode, { exact: true }) })
   const otherCard = cards.filter({ has: page.getByText('№ ' + second.code, { exact: true }) })
-  await expect(match.getByText('Открыт', { exact: true })).toBeVisible()
-  await match.getByRole('button', { name: 'Редактировать' }).click()
+  await expect(firstCard.getByText('Открыт', { exact: true })).toBeVisible()
+  await firstCard.getByRole('button', { name: 'Редактировать' }).click()
   const editor = page.getByRole('dialog')
+  await editor.getByLabel('Номер брака').fill(newCode)
   await editor.getByLabel('Что забраковано').fill(data.subject)
   await editor.getByLabel('Что не так').fill(data.detail)
   await editor.getByLabel('Статус').selectOption('closed')
@@ -1258,11 +1263,16 @@ test('старый брак редактируется по номеру с от
 
   const closed: DefectTicket = await (await admin.request.get(ticketPath)).json()
   expect(closed).toMatchObject({
-    code: first.code, memberName: author, subject: data.subject, closed: true, revision: 1,
-    history: [{ editorName: author, before: { subject: null, closed: false }, after: { detail: data.detail, closed: true } }],
+    code: newCode, originalCode: first.code, memberName: author, subject: data.subject, closed: true, revision: 1,
+    history: [{ editorName: author, before: { subject: null, closed: false, code: first.code }, after: { detail: data.detail, closed: true, code: newCode } }],
   })
   const other: DefectTicket = await (await page.request.get('/api/defects/' + encodeURIComponent(second.code))).json()
   expect(other).toMatchObject({ code: second.code, subject: null, closed: false, revision: 0, history: [] })
+  const newPath = '/api/defects/' + encodeURIComponent(newCode)
+  expect(await (await admin.request.get(newPath)).json()).toEqual(closed)
+  for (const code of [first.code, newCode]) {
+    expect((await admin.request.patch('/api/defects/' + encodeURIComponent(second.code), { data: { ...data, code } })).status()).toBe(409)
+  }
   expect((await admin.request.patch(ticketPath, { data: { ...data, closed: false } })).status()).toBe(409)
   const reopened = await admin.request.patch(ticketPath, { data: { ...data, closed: false, revision: 1 } })
   expect(reopened.ok(), await reopened.text()).toBeTruthy()
@@ -1271,6 +1281,11 @@ test('старый брак редактируется по номеру с от
   await editor.getByText('История изменений', { exact: true }).click()
   await expect(editor.getByText('Запись открыта повторно')).toBeVisible()
   await expect(editor.getByText('Запись закрыта', { exact: true })).toBeVisible()
+  await expect(editor.getByText('Номер брака · ' + first.code + ' → ' + newCode)).toBeVisible()
+  await editor.getByRole('button', { name: 'Закрыть', exact: true }).click()
+  await page.getByLabel('Номер брака').fill(first.code)
+  await page.getByRole('button', { name: 'Найти брак' }).click()
+  await expect(page.getByLabel('Результат поиска')).toContainText(newCode)
   const totals: Summary = await (await page.request.get(summaryPath)).json()
   expect([totals.good, totals.defects, totals.total]).toEqual([original.good, original.defects, original.total])
   const large = await page.request.patch('/api/batches/' + state.batch.id, { data: {
@@ -1283,6 +1298,7 @@ test('старый брак редактируется по номеру с от
     const result: Summary = await (await page.request.get(summaryPath + '&offset=' + offset)).json()
     expect(result.defectReports).toHaveLength(30)
     expect(result.defectReports[0].code).toMatch(new RegExp('-' + (offset + 1) + '$'))
+    expect(result.defectReports[0].code.startsWith(newCode + '-')).toBe(false)
     expect(result.defectReports[29].code).toMatch(new RegExp('-' + (offset + 30) + '$'))
     expect(result.defectMore).toBe(true)
   }

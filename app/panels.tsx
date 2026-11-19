@@ -317,7 +317,7 @@ export function AddCountEditor({ edit, onClose, onSaved }: {
 function DefectLookup({ updated, onEdit }: { updated?: DefectReport; onEdit: (code: string) => void }) {
   const form = useSubmit()
   const [match, setMatch] = useState<DefectReport>()
-  const shown = match && updated?.code === match.code && updated.revision > match.revision ? updated : match
+  const shown = match && updated?.originalCode === match.originalCode && updated.revision > match.revision ? updated : match
   return <section className="defect-lookup">
     <form className="card form" onSubmit={event => {
       const code = String(new FormData(event.currentTarget).get('code') ?? '').trim()
@@ -375,10 +375,12 @@ function DefectTicketEditor({ code, onClose, onSaved }: {
       void form.run(event, async () => {
         const { subject, detail } = defectDetails(fields)
         onSaved(await api<DefectTicket>(path, 'PATCH', {
-          subject: subject || null, detail: detail || null, closed: fields.get('status') === 'closed', revision: ticket.revision,
+          subject: subject || null, detail: detail || null, closed: fields.get('status') === 'closed',
+          code: String(fields.get('code')).trim(), revision: ticket.revision,
         }))
       })
     }}>
+      <label>Номер брака<input name="code" defaultValue={ticket.code} maxLength={34} autoCapitalize="characters" required /></label>
       <DefectFields initial={ticket} />
       <label>Статус<select name="status" defaultValue={ticket.closed ? 'closed' : 'open'}>
         <option value="open">Открыт</option>
@@ -391,6 +393,8 @@ function DefectTicketEditor({ code, onClose, onSaved }: {
       <summary>История изменений</summary>
       <ol>{ticket.history.map(change => <li key={change.revision}>
         <b>{change.editorName}</b> · {new Date(change.at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}
+        {change.before.code && change.after.code && change.before.code !== change.after.code &&
+          <div>Номер брака · {change.before.code} → {change.after.code}</div>}
         {change.before.subject !== change.after.subject && <div>Что забраковано · {change.before.subject ?? 'Не указано'} → {change.after.subject}</div>}
         {change.before.detail !== change.after.detail && <div>Описание · {change.before.detail ?? 'Не указано'} → {change.after.detail}</div>}
         {change.before.closed !== change.after.closed && <div>{change.after.closed ? 'Запись закрыта' : 'Запись открыта повторно'}</div>}

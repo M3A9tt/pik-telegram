@@ -151,7 +151,7 @@ async function handle(request: NextRequest, context: Context) {
       if (method === 'PATCH') {
         const input = defectReport.extend({
           subject: defectReport.shape.subject.nullable(), detail: defectReport.shape.detail.nullable(),
-          closed: z.boolean(), revision: quantity,
+          closed: z.boolean(), revision: quantity, code: z.string().trim().min(1).max(34).optional(),
         }).parse(await body(request))
         return json(await transaction(async client => {
           const editor = allow(await member(client, identity.id, true), 'operator')

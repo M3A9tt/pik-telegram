@@ -12,7 +12,19 @@ function parseTicket(code: string): Ticket {
   if (!match || BigInt(match[1]) > 9223372036854775807n || (match[2] && unit === 0) || unit > 2147483647) {
     throw new HttpError(400, 'Введите номер брака, например Б-42 или Б-42-2.')
   }
-  return { number: match[1], unit }
+  return { number: BigInt(match[1]).toString(), unit }
+}
+
+function ticketCode({ number, unit }: Ticket) {
+  return 'Б-' + number + (unit ? '-' + unit : '')
+}
+
+async function resolveTicket(db: Queryable, code: string): Promise<Ticket> {
+  const ticket = parseTicket(code)
+  const alias = await db.query<Ticket>(`
+    SELECT defect_number AS number,unit FROM defect_ticket_aliases WHERE number=$1 AND number_unit=$2
+  `, [ticket.number, ticket.unit])
+  return alias.rows[0] ?? ticket
 }
 
 async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, db: Queryable = database()) {
@@ -60,11 +72,13 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
       COALESCE(latest.subject,page.subject) AS subject,COALESCE(latest.detail,page.detail) AS detail,
       COALESCE(latest.closed,false) AS closed,COALESCE(latest.revision,0) AS revision,
       ($3::boolean OR ($4::text IS NOT NULL AND (actor=$4 OR $10::boolean))) AS "canEdit",
-      1 AS quantity,prefix || CASE WHEN original=1 THEN '' ELSE '-' || page.unit END AS code,
+      1 AS quantity,
+      prefix || CASE WHEN original=1 THEN '' ELSE '-' || page.unit END AS "originalCode",
+      COALESCE(latest.code,prefix || CASE WHEN original=1 THEN '' ELSE '-' || page.unit END) AS code,
       "batchDeleted" OR page.unit > remaining OR remaining=0 AS removed
     FROM page
     LEFT JOIN LATERAL (
-      SELECT subject,detail,closed,revision FROM defect_ticket_edits
+      SELECT subject,detail,closed,revision,code FROM defect_ticket_edits
       WHERE defect_number=page.defect_number AND unit=page.unit
       ORDER BY revision DESC LIMIT 1
     ) latest ON true
@@ -88,7 +102,7 @@ async function findReport(db: Queryable, viewer: Member, ticket: Ticket) {
 async function withHistory(db: Queryable, report: DefectReport, ticket: Ticket): Promise<DefectTicket> {
   const history = await db.query<DefectTicketEdit>(`
     SELECT e.revision,m.name AS "editorName",e.edited_at AS at,e.before_values AS before,
-      json_build_object('subject',e.subject,'detail',e.detail,'closed',e.closed) AS after
+      json_build_object('subject',e.subject,'detail',e.detail,'closed',e.closed,'code',e.code) AS after
     FROM defect_ticket_edits e JOIN members m ON m.id=e.editor
     WHERE e.defect_number=$1 AND e.unit=$2 AND e.revision <= $3 ORDER BY e.revision DESC LIMIT 30
   `, [ticket.number, ticket.unit, report.revision])
@@ -97,26 +111,56 @@ async function withHistory(db: Queryable, report: DefectReport, ticket: Ticket):
 
 export async function findDefect(viewer: Member, code: string) {
   const db = database()
-  const ticket = parseTicket(code)
+  const ticket = await resolveTicket(db, code)
   return withHistory(db, await findReport(db, viewer, ticket), ticket)
 }
 
-export async function editDefect(db: PoolClient, editor: Member, code: string, input: DefectValues & { revision: number }) {
-  const ticket = parseTicket(code)
-  await db.query('SELECT pg_advisory_xact_lock(741060117, hashtext($1))', [BigInt(ticket.number) + ':' + ticket.unit])
+async function reserveNumber(db: PoolClient, target: Ticket, requested: Ticket) {
+  if (requested.number === '0') throw new HttpError(400, 'Номер брака должен быть больше нуля.')
+  await db.query('SELECT pg_advisory_xact_lock(-$1::bigint)', [requested.number])
+  const existing = await db.query<Ticket>(`
+    SELECT defect_number AS number,unit FROM defect_ticket_aliases WHERE number=$1 AND number_unit=$2
+  `, [requested.number, requested.unit])
+  const alias = existing.rows[0]
+  if (alias) {
+    if (alias.number === target.number && alias.unit === target.unit) return
+    throw new HttpError(409, 'Этот номер брака уже занят.')
+  }
+  const reserved = await db.query<{ occupied: boolean }>(`
+    SELECT EXISTS (
+      SELECT FROM events WHERE defect_number=$1 AND $2=0
+      UNION ALL
+      SELECT FROM count_corrections c JOIN count_correction_entries e ON e.correction_id=c.id AND e.source_id=c.id
+      WHERE c.defect_number=$1 AND e.defects_delta > 0
+        AND CASE WHEN e.defects_delta=1 THEN $2=0 ELSE $2 BETWEEN 1 AND e.defects_delta END
+    ) AS occupied
+  `, [requested.number, requested.unit])
+  if (reserved.rows[0].occupied) throw new HttpError(409, 'Этот номер брака уже занят.')
+  await db.query('INSERT INTO defect_ticket_aliases (number,number_unit,defect_number,unit) VALUES ($1,$2,$3,$4)',
+    [requested.number, requested.unit, target.number, target.unit])
+}
+
+export async function editDefect(db: PoolClient, editor: Member, lookupCode: string, input: DefectValues & { revision: number }) {
+  const ticket = await resolveTicket(db, lookupCode)
+  await db.query('SELECT pg_advisory_xact_lock(741060117, hashtext($1))', [ticket.number + ':' + ticket.unit])
   const report = await findReport(db, editor, ticket)
   if (!report.canEdit) throw new HttpError(403, 'Эту запись может редактировать её автор, администратор или доверенный оператор.')
-  const before = { subject: report.subject, detail: report.detail, closed: report.closed }
+  const before = { subject: report.subject, detail: report.detail, closed: report.closed, code: report.code }
   const { subject, detail, closed } = input
+  const requested = parseTicket(input.code ?? report.code)
+  const code = ticketCode(requested)
   if ((report.subject && !subject) || (report.detail && !detail)) {
     throw new HttpError(400, 'Сохраните предмет и описание брака.')
   }
-  if (subject === before.subject && detail === before.detail && closed === before.closed) return withHistory(db, report, ticket)
+  if (subject === before.subject && detail === before.detail && closed === before.closed && code === before.code) {
+    return withHistory(db, report, ticket)
+  }
   if (input.revision !== report.revision) throw new HttpError(409, 'Запись уже изменили. Откройте её снова.')
+  if (code !== before.code && code !== report.originalCode) await reserveNumber(db, ticket, requested)
   const revision = report.revision + 1
   await db.query(`
-    INSERT INTO defect_ticket_edits (defect_number,unit,revision,subject,detail,closed,before_values,editor)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-  `, [ticket.number, ticket.unit, revision, subject, detail, closed, before, editor.id])
-  return withHistory(db, { ...report, subject, detail, closed, revision }, ticket)
+    INSERT INTO defect_ticket_edits (defect_number,unit,revision,subject,detail,closed,before_values,editor,code)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+  `, [ticket.number, ticket.unit, revision, subject, detail, closed, before, editor.id, code])
+  return withHistory(db, { ...report, subject, detail, closed, revision, code }, ticket)
 }

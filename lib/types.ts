@@ -48,14 +48,14 @@ export type Correction = {
   action: 'edit' | 'mode' | 'delete' | 'add'; before: CountValues & { mode?: CounterMode; scanReminder?: boolean }; after: CountValues & { mode?: CounterMode; scanReminder?: boolean }
 }
 
-export type DefectValues = { subject: string | null; detail: string | null; closed: boolean }
+export type DefectValues = { subject: string | null; detail: string | null; closed: boolean; code?: string }
 export type DefectTicketEdit = {
   revision: number; editorName: string; at: string
   before: DefectValues; after: DefectValues
 }
 export type DefectReport = {
   closed: boolean; revision: number; canEdit: boolean
-  code: string; removed: boolean; batchDeleted: boolean
+  code: string; originalCode: string; removed: boolean; batchDeleted: boolean
   id: string; counterName: string; number: number; label: string; mode: CounterMode
   subject: string | null; detail: string | null; memberName: string; quantity: number; at: string
 }
