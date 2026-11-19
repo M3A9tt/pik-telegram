@@ -39,16 +39,16 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
   const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null }>(`
     WITH state AS (
       SELECT b.id, b.number, b.label, b.target, b.mode, b.mode_version AS "modeVersion", c.scan_reminder AS "scanReminder",
-        b.good, b.defects, CASE WHEN NOT last.removed THEN last.id END AS "lastItem",
-        COALESCE(last.defect, false) AS "lastItemDefect",
+        b.good, b.defects, CASE WHEN last.actor=$2 AND NOT last.removed THEN last.id END AS "lastItem",
+        COALESCE(last.actor=$2 AND last.defect, false) AS "lastItemDefect",
         ARRAY(SELECT e.tapped_at FROM events e JOIN batches p ON p.id = e.batch_id
           WHERE p.counter_id = b.counter_id AND p.deleted_at IS NULL AND e.actor = $2 AND e.kind = 'unit' ORDER BY e.seq DESC LIMIT 2) AS unit,
         ARRAY(SELECT e.tapped_at FROM events e JOIN batches p ON p.id = e.batch_id
           WHERE p.counter_id = b.counter_id AND p.deleted_at IS NULL AND e.actor = $2 AND e.kind = 'close' ORDER BY e.seq DESC LIMIT 2) AS close
       FROM batches b JOIN counters c ON c.id = b.counter_id
-      LEFT JOIN LATERAL (SELECT u.id, EXISTS (SELECT FROM events d WHERE d.item_id = u.id) AS defect,
+      LEFT JOIN LATERAL (SELECT u.id,u.actor, EXISTS (SELECT FROM events d WHERE d.item_id = u.id) AS defect,
         EXISTS (SELECT FROM count_correction_entries e WHERE e.source_id = u.id AND e.good_delta < 0) AS removed
-        FROM events u WHERE u.batch_id = b.id AND u.actor = $2 AND u.kind = 'unit'
+        FROM events u WHERE u.batch_id = b.id AND u.kind = 'unit'
         ORDER BY u.seq DESC LIMIT 1) last ON true
       WHERE b.counter_id = $1 AND b.closed_at IS NULL AND b.deleted_at IS NULL
     )
@@ -84,6 +84,18 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
   return { batch, unit, close, breaks, scanReminder, lastAddition }
 }
 
+async function defectCode(db: PoolClient, number: string | null) {
+  if (!number) return undefined
+  const { rows } = await db.query<{ code: string }>(`
+    SELECT 'Б-' || COALESCE(
+      (SELECT public_number FROM defect_ticket_edits WHERE defect_number=$1 AND unit=0 ORDER BY revision DESC LIMIT 1),
+      lower(span)
+    ) AS code
+    FROM defect_public_ranges WHERE defect_number=$1 AND first_unit=0
+  `, [number])
+  return rows[0]?.code
+}
+
 export async function record(db: PoolClient, counterId: string, actor: Member, action: Action) {
   // A tap and a shift transition by the same operator must agree about the break boundary.
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor.id])
@@ -101,7 +113,7 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
       throw new HttpError(409, 'Идентификатор действия уже использован')
     }
     const state = await countState(db, counterId, actor)
-    return { ...state, defectCode: prior.defect_number ? 'Б-' + prior.defect_number : undefined }
+    return { ...state, defectCode: await defectCode(db, prior.defect_number) }
   }
   const tappedAt = new Date(Math.min(action.tappedAt, Date.now()))
   const paused = await db.query(`SELECT 1 FROM shifts s JOIN shift_breaks b ON b.shift_id = s.id
@@ -123,7 +135,7 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     throw new HttpError(409, 'Норма уже набрана. Штука не учтена.')
   }
   if (action.kind === 'defect' && (batch.lastItem !== action.itemId || batch.lastItemDefect)) {
-    throw new HttpError(409, 'Брак можно отметить у последней годной штуки, которую вы добавили.')
+    throw new HttpError(409, 'Брак может отметить только автор последнего тапа.')
   }
   if (action.kind === 'close') {
     if (batch.target === null) throw new HttpError(409, 'У поштучного счётчика нет партий.')
@@ -154,5 +166,5 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
       [counterId, batch.number + 1, counter.target, counter.mode])
   }
   const state = await countState(db, counterId, actor)
-  return { ...state, defectCode: event.defect_number ? 'Б-' + event.defect_number : undefined }
+  return { ...state, defectCode: await defectCode(db, event.defect_number) }
 }

@@ -326,7 +326,7 @@ function DefectLookup({ updated, onEdit }: { updated?: DefectReport; onEdit: (co
         setMatch(await api<DefectReport>('defects/' + encodeURIComponent(code)))
       })
     }}>
-      <label>Номер брака<input name="code" placeholder="Б-42 или Б-42-2" maxLength={34} autoCapitalize="characters" required /></label>
+      <label>Номер брака<input name="code" placeholder="Б-42" maxLength={34} autoCapitalize="characters" required /></label>
       <button className="secondary" disabled={form.busy}>Найти брак</button>
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
     </form>
