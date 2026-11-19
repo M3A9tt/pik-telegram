@@ -15,6 +15,8 @@ const id = z.uuid()
 const text = z.string().trim().min(1).max(80)
 const label = z.string().trim().max(80)
 const target = z.number().int().min(1).max(1_000_000)
+const mode = z.enum(['piece', 'set', 'batch'])
+const modeVersion = z.number().int().min(0).max(2_147_483_647)
 const quantity = z.number().int().min(0).max(2_147_483_647)
 const countValues = z.object({ label, target: target.nullable(), good: quantity, defects: quantity })
 const role = z.enum(['admin', 'operator', 'viewer'])
@@ -23,7 +25,7 @@ const tapTime = z.number().int().min(todayCutoff).max(8_640_000_000_000_000)
 const action = z.object({
   id, batchId: id, kind: z.enum(['unit', 'defect', 'close']),
   tappedAt: tapTime,
-  itemId: id.optional(),
+  itemId: id.optional(), modeVersion: modeVersion.optional(),
 }).refine(value => (value.kind === 'defect') === Boolean(value.itemId))
 
 function allow(user: Member | undefined, required?: Role) {
@@ -155,8 +157,11 @@ async function handle(request: NextRequest, context: Context) {
     if (path[0] === 'batches' && path.length === 2 && method === 'PATCH') {
       const batch = id.parse(path[1])
       const edit = z.object({
-        expected: countValues.extend({ closed: z.boolean() }),
-        values: countValues, reason: z.string().trim().min(3).max(300),
+        expected: countValues.extend({ closed: z.boolean(), mode: mode.optional(), modeVersion: modeVersion.optional() }),
+        values: countValues.optional(), mode: mode.optional(),
+        action: z.enum(['edit', 'mode', 'delete']).default('edit'),
+        reset: z.boolean().optional(), confirmed: z.boolean().optional(),
+        reason: z.string().trim().min(3).max(300),
       }).parse(await body(request))
       await transaction(async client => {
         const editor = allow(await member(client, identity.id, true))
@@ -170,13 +175,15 @@ async function handle(request: NextRequest, context: Context) {
 
     if (route === 'counters' && method === 'POST') {
       allow(user, 'admin')
-      const input = z.object({ name: text, target: target.nullable() }).parse(await body(request))
+      const input = z.object({ name: text, target: target.nullable(), mode: mode.optional() }).parse(await body(request))
+      const chosen = input.mode ?? (input.target === null ? 'piece' : 'batch')
+      if ((chosen === 'batch') !== (input.target !== null)) throw new HttpError(400, 'Проверьте тип и норму подсчёта.')
       return json(await transaction(async client => {
         allow(await member(client, identity.id, true), 'admin')
-        const counter = (await client.query('INSERT INTO counters (id,name,target) VALUES ($1,$2,$3) RETURNING *',
-          [randomUUID(), input.name, input.target])).rows[0]
-        await client.query('INSERT INTO batches (id,counter_id,number,target) VALUES ($1,$2,1,$3)',
-          [randomUUID(), counter.id, input.target])
+        const counter = (await client.query('INSERT INTO counters (id,name,target,mode) VALUES ($1,$2,$3,$4) RETURNING *',
+          [randomUUID(), input.name, input.target, chosen])).rows[0]
+        await client.query('INSERT INTO batches (id,counter_id,number,target,mode) VALUES ($1,$2,1,$3,$4)',
+          [randomUUID(), counter.id, input.target, chosen])
         return counter
       }), 201)
     }

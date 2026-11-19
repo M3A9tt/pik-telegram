@@ -446,3 +446,89 @@ test('во время перерыва тап и закрытие блокиру
   await expect(page.getByText('Партия №2', { exact: true })).toBeVisible()
   await admin.close()
 })
+
+test('на перерыве можно сменить тип с сохранением или обнулением и удалить партию с подтверждением', async ({ page }) => {
+  await open(page, 900100)
+  await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
+  const initial = await page.request.post('/api/counters', { data: { name: 'Тип ' + randomUUID().slice(0, 8), target: 4 } })
+  expect(initial.status()).toBe(201)
+  const counter: Counter = await initial.json()
+  await page.reload()
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await page.getByRole('button', { name: 'Начать смену' }).click()
+  await page.getByRole('button', { name: '1 штука' }).click()
+  await expect(page.locator('.score strong')).toHaveText('1')
+  await page.getByRole('button', { name: 'Начать перерыв' }).click()
+  await expect(page.getByRole('button', { name: 'Подсчёт на паузе' })).toBeDisabled()
+  await expect(page.getByRole('status')).toHaveCount(0)
+  const endpoint = '/api/counters/' + counter.id
+  const editButton = () => page.getByRole('button', { name: 'Редактировать партию', exact: true })
+  const load = async (): Promise<CountState> => (await (await page.request.get(endpoint)).json())
+  const getSummary = async (): Promise<Summary> =>
+    (await (await page.request.get('/api/summary?counter=' + counter.id)).json())
+  const original = (await load()).batch
+  const edit = page.getByRole('dialog')
+  await editButton().click()
+  await edit.getByLabel('Тип подсчёта').selectOption('set')
+  await expect(edit.getByText('Обнулить текущий подсчёт?')).toBeVisible()
+  await edit.getByLabel('Причина правки').fill('Перешли на комплекты')
+  await edit.getByRole('button', { name: 'Изменить тип подсчёта' }).click()
+  await expect(edit).toBeVisible()
+  await edit.getByLabel('Сохранить числа в новом типе').check()
+  await edit.getByRole('button', { name: 'Изменить тип подсчёта' }).click()
+  await expect(page.getByText('Подсчёт комплектов')).toBeVisible()
+  await expect(page.locator('.score strong')).toHaveText('1')
+  expect((await getSummary()).sets).toEqual({ total: 1, good: 1, defects: 0 })
+  expect((await getSummary()).total).toBe(0)
+
+  await page.getByRole('button', { name: 'Продолжить' }).click()
+  await expect(page.getByRole('status')).toHaveCount(0)
+  const stale = await page.request.post(endpoint + '/actions', {
+    data: { id: randomUUID(), batchId: original.id, modeVersion: original.modeVersion, kind: 'unit', tappedAt: Date.now() },
+  })
+  expect(stale.status()).toBe(409)
+  await page.getByRole('button', { name: '1 комплект' }).click()
+  await expect(page.locator('.score strong')).toHaveText('2')
+  await expect(page.getByRole('status')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Исправить подсчёт' }).click()
+  await edit.getByLabel('Тип подсчёта').selectOption('batch')
+  await edit.getByLabel('Норма партии').fill('1')
+  await edit.getByLabel('Обнулить годные и брак').check()
+  await edit.getByLabel('Причина правки').fill('Начинаем партию с нуля')
+  await edit.getByRole('button', { name: 'Изменить тип подсчёта' }).click()
+  await expect(page.locator('.score strong')).toHaveText('0')
+  await expect(page.getByRole('progressbar')).toBeVisible()
+  const reset = (await load()).batch
+  expect(reset.mode).toBe('batch')
+  expect((await getSummary()).sets.total).toBe(0)
+
+  await page.getByRole('button', { name: '1 штука' }).click()
+  await page.getByRole('button', { name: 'Закрыть партию' }).click()
+  await expect(page.getByText('Партия №2', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await page.getByLabel('Счётчик').selectOption(counter.id)
+  await page.getByRole('button', { name: 'Редактировать партию №1', exact: true }).click()
+  await expect(edit.getByLabel('Тип подсчёта')).toHaveCount(0)
+  await edit.getByRole('button', { name: 'Удалить партию', exact: true }).click()
+  await edit.getByLabel('Причина правки').fill('Ошибочная партия')
+  await edit.getByLabel('Подтверждаю удаление партии').check()
+  await edit.getByRole('button', { name: 'Удалить окончательно из сводки' }).click()
+  await expect(edit).toHaveCount(0)
+  expect((await getSummary()).batches).toEqual([])
+  expect((await getSummary()).closed).toBe(0)
+
+  await page.getByRole('button', { name: 'Подсчёт', exact: true }).click()
+  await editButton().click()
+  await edit.getByRole('button', { name: 'Удалить партию', exact: true }).click()
+  await edit.getByLabel('Причина правки').fill('Замена открытой партии')
+  await edit.getByLabel('Подтверждаю удаление партии').check()
+  await edit.getByRole('button', { name: 'Удалить окончательно из сводки' }).click()
+  await expect(page.getByText('Партия №3', { exact: true })).toBeVisible()
+  const audit = (await getSummary()).shifts.history.find(shift => shift.corrections.some(item => item.reason === 'Ошибочная партия'))!.corrections
+  expect(audit).toEqual(expect.arrayContaining([
+    expect.objectContaining({ action: 'mode', before: expect.objectContaining({ mode: 'batch', good: 1 }), after: expect.objectContaining({ mode: 'set', good: 1 }) }),
+    expect.objectContaining({ action: 'mode', before: expect.objectContaining({ mode: 'set', good: 2 }), after: expect.objectContaining({ mode: 'batch', good: 0 }) }),
+    expect.objectContaining({ action: 'delete', reason: 'Ошибочная партия', before: expect.objectContaining({ good: 1 }) }),
+  ]))
+})

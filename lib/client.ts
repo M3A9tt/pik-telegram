@@ -52,7 +52,7 @@ export function projectShift(base: ShiftState, queue: Queued[], member: Member):
 export function projected(base: CountState, queue: Queued[], counter: string) {
   const state = { ...base, batch: { ...base.batch }, unit: [...base.unit], close: [...base.close] }
   for (const event of queue) {
-    if (!('counter' in event) || event.counter !== counter || event.batchId !== state.batch.id) continue
+    if (!('counter' in event) || event.counter !== counter || event.batchId !== state.batch.id || (event.modeVersion ?? 0) !== state.batch.modeVersion) continue
     if (event.kind === 'unit') {
       state.batch.good++
       state.batch.lastItem = event.id

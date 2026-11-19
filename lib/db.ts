@@ -37,19 +37,19 @@ export async function member(db: Pool | PoolClient, id: string, lock = false) {
 
 export async function countState(db: Pool | PoolClient, counterId: string, actor: string): Promise<CountState> {
   const result = await db.query<Batch & { unit: string[]; close: string[] }>(`
-    SELECT b.id, b.number, b.label, b.target,
+    SELECT b.id, b.number, b.label, b.target, b.mode, b.mode_version AS "modeVersion",
       b.good, b.defects, CASE WHEN NOT last.removed THEN last.id END AS "lastItem",
       COALESCE(last.defect, false) AS "lastItemDefect",
       ARRAY(SELECT e.tapped_at FROM events e JOIN batches p ON p.id = e.batch_id
-        WHERE p.counter_id = b.counter_id AND e.actor = $2 AND e.kind = 'unit' ORDER BY e.seq DESC LIMIT 2) AS unit,
+        WHERE p.counter_id = b.counter_id AND p.deleted_at IS NULL AND e.actor = $2 AND e.kind = 'unit' ORDER BY e.seq DESC LIMIT 2) AS unit,
       ARRAY(SELECT e.tapped_at FROM events e JOIN batches p ON p.id = e.batch_id
-        WHERE p.counter_id = b.counter_id AND e.actor = $2 AND e.kind = 'close' ORDER BY e.seq DESC LIMIT 2) AS close
+        WHERE p.counter_id = b.counter_id AND p.deleted_at IS NULL AND e.actor = $2 AND e.kind = 'close' ORDER BY e.seq DESC LIMIT 2) AS close
     FROM batches b
     LEFT JOIN LATERAL (SELECT u.id, EXISTS (SELECT FROM events d WHERE d.item_id = u.id) AS defect,
       EXISTS (SELECT FROM count_correction_entries e WHERE e.source_id = u.id AND e.good_delta < 0) AS removed
       FROM events u WHERE u.batch_id = b.id AND u.actor = $2 AND u.kind = 'unit'
       ORDER BY u.seq DESC LIMIT 1) last ON true
-    WHERE b.counter_id = $1 AND b.closed_at IS NULL
+    WHERE b.counter_id = $1 AND b.closed_at IS NULL AND b.deleted_at IS NULL
   `, [counterId, actor])
   if (!result.rows[0]) throw new HttpError(404, 'Счётчик не найден')
   const { unit, close, ...batch } = result.rows[0]
@@ -59,7 +59,7 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
 export async function record(db: PoolClient, counterId: string, actor: Member, action: Action) {
   // A tap and a shift transition by the same operator must agree about the break boundary.
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor.id])
-  const counter = (await db.query<Pick<Counter, 'target'>>('SELECT target FROM counters WHERE id = $1 FOR UPDATE', [counterId])).rows[0]
+  const counter = (await db.query<Pick<Counter, 'target' | 'mode'>>('SELECT target, mode FROM counters WHERE id = $1 FOR UPDATE', [counterId])).rows[0]
   if (!counter) throw new HttpError(404, 'Счётчик не найден')
   const prior = (await db.query(`SELECT e.actor, e.batch_id, e.kind, e.item_id, b.counter_id
     FROM events e JOIN batches b ON b.id = e.batch_id WHERE e.id = $1`, [action.id])).rows[0]
@@ -76,6 +76,9 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
   if (paused.rowCount) throw new HttpError(409, 'Действие не учтено. Подсчёт на перерыве приостановлен.')
   const { batch } = await countState(db, counterId, actor.id)
   if (batch.id !== action.batchId) throw new HttpError(409, 'Подсчёт изменился. Действие не учтено.')
+  if (batch.modeVersion !== (action.modeVersion ?? 0)) {
+    throw new HttpError(409, 'Режим счётчика изменился. Действие не учтено.')
+  }
   if (action.kind === 'unit' && batch.target !== null && batch.good >= batch.target) {
     throw new HttpError(409, 'Норма уже набрана. Штука не учтена.')
   }
@@ -95,8 +98,8 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
   if (action.kind === 'close') {
     await db.query('UPDATE batches SET closed_at = clock_timestamp(), closed_by = $2, closer_name = $3, closer_job = $4 WHERE id = $1',
       [batch.id, actor.id, actor.name, actor.job])
-    await db.query('INSERT INTO batches (id,counter_id,number,target) VALUES (gen_random_uuid(),$1,$2,$3)',
-      [counterId, batch.number + 1, counter.target])
+    await db.query('INSERT INTO batches (id,counter_id,number,target,mode) VALUES (gen_random_uuid(),$1,$2,$3,$4)',
+      [counterId, batch.number + 1, counter.target, counter.mode])
   }
   return countState(db, counterId, actor.id)
 }

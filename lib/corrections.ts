@@ -1,49 +1,84 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { HttpError, member } from './db'
-import type { CountValues } from './types'
+import type { CounterMode, CountValues } from './types'
 
 export async function correctCount(db: PoolClient, actor: string, batchId: string, edit: {
-  expected: CountValues & { closed: boolean }
-  values: CountValues
+  expected: CountValues & { closed: boolean; mode?: CounterMode; modeVersion?: number }
+  values?: CountValues
+  mode?: CounterMode
+  action: 'edit' | 'mode' | 'delete'
+  reset?: boolean
+  confirmed?: boolean
   reason: string
 }) {
-  // Share the shift lock with start, break, and end so every edit belongs to an open shift.
+  // Serialize with shift start and end so every edit belongs to an open shift, including breaks.
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor])
-  const shift = (await db.query<{ id: string; onBreak: boolean }>(`
-    SELECT s.id, EXISTS (SELECT FROM shift_breaks b WHERE b.shift_id = s.id AND b.ended_at IS NULL) AS "onBreak"
-    FROM shifts s WHERE s.actor = $1 AND s.ended_at IS NULL`, [actor])).rows[0]
+  const shift = (await db.query<{ id: string }>('SELECT id FROM shifts WHERE actor=$1 AND ended_at IS NULL', [actor])).rows[0]
   if (!shift) throw new HttpError(409, 'Начните смену перед исправлением подсчёта.')
-  if (shift.onBreak) throw new HttpError(409, 'Продолжите смену перед исправлением подсчёта.')
-  const locked = await db.query<{ name: string }>('SELECT c.name FROM counters c JOIN batches b ON b.counter_id = c.id WHERE b.id = $1 FOR UPDATE OF c', [batchId])
-  if (!locked.rowCount) throw new HttpError(404, 'Запись подсчёта не найдена.')
-  if (!(await member(db, actor))?.can_edit_counts) throw new HttpError(403, 'Право исправлять подсчёт истекло.')
-  const current = (await db.query<CountValues & { closedAt: Date | null }>(
-    'SELECT label, target, good, defects, closed_at AS "closedAt" FROM batches WHERE id = $1', [batchId],
+  const counter = (await db.query<{ id: string; name: string; target: number | null; mode: CounterMode }>(
+    'SELECT c.id,c.name,c.target,c.mode FROM counters c JOIN batches b ON b.counter_id=c.id WHERE b.id=$1 FOR UPDATE OF c', [batchId],
   )).rows[0]
-  const values = edit.values
+  if (!counter) throw new HttpError(404, 'Запись подсчёта не найдена.')
+  if (!(await member(db, actor))?.can_edit_counts) throw new HttpError(403, 'Право исправлять подсчёт истекло.')
+  const current = (await db.query<CountValues & { number: number; mode: CounterMode; modeVersion: number; closedAt: Date | null; deletedAt: Date | null }>(
+    `SELECT label,target,good,defects,number,mode,mode_version AS "modeVersion",
+       closed_at AS "closedAt",deleted_at AS "deletedAt" FROM batches WHERE id=$1`, [batchId],
+  )).rows[0]
+  if (current.deletedAt) throw new HttpError(409, 'Эту партию уже удалили.')
   const expected = edit.expected
   if (Boolean(current.closedAt) !== expected.closed || current.good !== expected.good ||
-      current.defects !== expected.defects || current.target !== expected.target || current.label !== expected.label) {
+      current.defects !== expected.defects || current.target !== expected.target || current.label !== expected.label ||
+      current.modeVersion !== (expected.modeVersion ?? 0) || (expected.mode && current.mode !== expected.mode)) {
     throw new HttpError(409, 'Данные подсчёта изменились. Откройте редактирование снова.')
   }
-  if ((current.target === null) !== (values.target === null)) {
-    throw new HttpError(409, 'Режим счётчика можно выбрать при создании.')
+
+  const before = { label: current.label, target: current.target, good: current.good, defects: current.defects, mode: current.mode }
+  const after = { ...before }
+  if (edit.action === 'delete') {
+    if (current.mode !== 'batch') throw new HttpError(409, 'Удалить можно только партию.')
+    if (!edit.confirmed) throw new HttpError(400, 'Подтвердите удаление партии.')
+    after.good = 0
+    after.defects = 0
+  } else {
+    if (!edit.values) throw new HttpError(400, 'Укажите значения подсчёта.')
+    if (edit.action === 'mode') {
+      if (current.closedAt) throw new HttpError(409, 'Тип подсчёта меняется у текущего счётчика.')
+      if (!edit.mode || edit.mode === current.mode || edit.reset === undefined) {
+        throw new HttpError(400, 'Выберите новый тип и укажите, нужно ли обнулить подсчёт.')
+      }
+      after.mode = edit.mode
+      after.target = edit.values.target
+      after.label = edit.values.label
+      if (edit.reset) { after.good = 0; after.defects = 0 }
+    } else {
+      Object.assign(after, edit.values)
+      if ((before.good > 0 || before.defects > 0) && after.good === 0 && after.defects === 0 && !edit.reset) {
+        throw new HttpError(400, 'Подтвердите обнуление подсчёта.')
+      }
+    }
+    if ((after.mode === 'batch') !== (after.target !== null)) throw new HttpError(400, 'Проверьте тип и норму подсчёта.')
+    if (after.mode !== 'batch') after.label = ''
+    if (!current.closedAt && after.target !== null && after.good > after.target) {
+      throw new HttpError(409, 'Годных больше нормы. Увеличьте норму или укажите меньшее количество.')
+    }
   }
-  if (!current.closedAt && values.target !== null && values.good > values.target) {
-    throw new HttpError(409, 'Годных больше нормы. Увеличьте норму или укажите меньшее количество.')
-  }
-  const label = values.target === null ? '' : values.label
-  const before = { label: current.label, target: current.target, good: current.good, defects: current.defects }
-  const after = { ...values, label }
+
   const good = after.good - before.good
   const defects = after.defects - before.defects
-  if (!good && !defects && before.label === after.label && before.target === after.target) return
-
+  if (edit.action === 'edit' && !good && !defects && before.label === after.label && before.target === after.target) return
   const id = randomUUID()
-  await db.query(`INSERT INTO count_corrections (id,batch_id,editor,shift_id,counter_name,reason,before_values,after_values)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [id, batchId, actor, shift.id, locked.rows[0].name, edit.reason, before, after])
+  await db.query(`INSERT INTO count_corrections (id,batch_id,editor,shift_id,counter_name,reason,before_values,after_values,action)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+    [id, batchId, actor, shift.id, counter.name, edit.reason, before, after, edit.action])
+  if (edit.action === 'delete') {
+    await db.query('UPDATE batches SET deleted_at=clock_timestamp() WHERE id=$1', [batchId])
+    if (!current.closedAt) {
+      await db.query('INSERT INTO batches (id,counter_id,number,target,mode) VALUES (gen_random_uuid(),$1,$2,$3,$4)',
+        [counter.id, current.number + 1, counter.target, counter.mode])
+    }
+    return
+  }
   if (good < 0 || defects < 0) {
     // Remove the most recent eligible pieces, retaining each piece's employee and reporting date.
     await db.query(`
@@ -77,6 +112,11 @@ export async function correctCount(db: PoolClient, actor: string, batchId: strin
       VALUES ($1,$1,$2,COALESCE($3::timestamptz,clock_timestamp()),$4,$5)`,
     [id, actor, current.closedAt, Math.max(0, good), Math.max(0, defects)])
   }
-  await db.query('UPDATE batches SET label=$2, target=$3, good=$4, defects=$5 WHERE id=$1',
-    [batchId, after.label, after.target, after.good, after.defects])
+  const reset = (before.good > 0 || before.defects > 0) && after.good === 0 && after.defects === 0
+  await db.query(`UPDATE batches SET label=$2,target=$3,good=$4,defects=$5,mode=$6,
+    mode_version=mode_version + $7 WHERE id=$1`,
+    [batchId, after.label, after.target, after.good, after.defects, after.mode, edit.action === 'mode' || reset ? 1 : 0])
+  if (edit.action === 'mode') {
+    await db.query('UPDATE counters SET target=$2,mode=$3 WHERE id=$1', [counter.id, after.target, after.mode])
+  }
 }

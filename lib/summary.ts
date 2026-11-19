@@ -8,19 +8,23 @@ export async function summary(filters: {
   const result = await database().query<{ data: Omit<Summary, 'shifts'> }>(`
     WITH scoped_batches AS (
       SELECT b.*, c.name FROM batches b JOIN counters c ON c.id = b.counter_id
-      WHERE ($1::uuid IS NULL OR c.id = $1)
+      WHERE b.deleted_at IS NULL AND ($1::uuid IS NULL OR c.id = $1)
     ), contributions AS (
-      SELECT e.actor, COALESCE(source.recorded_at, e.recorded_at) AS source_at,
+      SELECT b.mode, e.actor, COALESCE(source.recorded_at, e.recorded_at) AS source_at,
         CASE e.kind WHEN 'unit' THEN 1 WHEN 'defect' THEN -1 ELSE 0 END AS good,
         (e.kind = 'defect')::int AS defects, (e.kind = 'close')::int AS closed
       FROM events e JOIN scoped_batches b ON b.id = e.batch_id
       LEFT JOIN events source ON source.id = e.item_id
       UNION ALL
-      SELECT e.actor, e.source_at, e.good_delta, e.defects_delta, 0
+      SELECT b.mode, e.actor, e.source_at, e.good_delta, e.defects_delta, 0
       FROM count_correction_entries e JOIN count_corrections c ON c.id = e.correction_id
       JOIN scoped_batches b ON b.id = c.batch_id
     ), totals AS (
-      SELECT COALESCE(sum(good), 0) AS good, COALESCE(sum(defects), 0) AS defects, COALESCE(sum(closed), 0) AS closed
+      SELECT COALESCE(sum(good) FILTER (WHERE mode <> 'set'), 0) AS good,
+        COALESCE(sum(defects) FILTER (WHERE mode <> 'set'), 0) AS defects,
+        COALESCE(sum(good) FILTER (WHERE mode = 'set'), 0) AS sets_good,
+        COALESCE(sum(defects) FILTER (WHERE mode = 'set'), 0) AS sets_defects,
+        COALESCE(sum(closed), 0) AS closed
       FROM contributions
       WHERE ($2::text IS NULL OR actor = $2)
         AND ($3::timestamptz IS NULL OR source_at >= $3)
@@ -28,19 +32,20 @@ export async function summary(filters: {
     ), history AS (
       SELECT b.id, b.number, b.label, b.target, b.name AS "counterName",
         b.closed_at AS "closedAt", b.closer_name AS "closerName", b.closer_job AS "closerJob",
-        b.good, b.defects
+        b.good, b.defects, b.mode_version AS "modeVersion"
       FROM scoped_batches b
       WHERE b.closed_at IS NOT NULL AND ($2::text IS NULL OR b.closed_by = $2)
         AND ($3::timestamptz IS NULL OR b.closed_at >= $3)
         AND ($4::timestamptz IS NULL OR b.closed_at < $4)
       ORDER BY b.closed_at DESC, b.id DESC LIMIT 31 OFFSET $5
     ), open_batches AS (
-      SELECT b.id, b.name, b.number, b.label, b.target, b.good, b.defects
+      SELECT b.id, b.name, b.number, b.label, b.target, b.good, b.defects, b.mode, b.mode_version AS "modeVersion"
       FROM scoped_batches b
       WHERE b.closed_at IS NULL AND b.target IS NOT NULL ORDER BY b.name, b.id
     )
     SELECT json_build_object(
       'total', good + defects, 'good', good, 'defects', defects, 'closed', closed,
+      'sets', json_build_object('total', sets_good + sets_defects, 'good', sets_good, 'defects', sets_defects),
       'batches', COALESCE((SELECT json_agg(h ORDER BY h."closedAt" DESC, h.id DESC) FROM (SELECT * FROM history LIMIT 30) h), '[]'::json),
       'open', COALESCE((SELECT json_agg(o ORDER BY o.name, o.id) FROM open_batches o), '[]'::json),
       'more', (SELECT count(*) > 30 FROM history)

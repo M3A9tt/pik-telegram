@@ -230,7 +230,7 @@ export default function Home() {
     const tappedAt = Date.now()
     version.current++
     setClock(tappedAt)
-    persist([...queueRef.current, { id: crypto.randomUUID(), counter: counterId, batchId, kind, tappedAt, itemId }])
+    persist([...queueRef.current, { id: crypto.randomUUID(), counter: counterId, batchId, kind, tappedAt, itemId, modeVersion: view.batch.modeVersion }])
     if (kind === 'unit') window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light')
     void drain()
   }
@@ -241,6 +241,7 @@ export default function Home() {
   const pendingClose = queue.some(item => 'counter' in item && item.batchId === batch?.id && item.kind === 'close')
   const pendingHere = queue.some(item => 'counter' in item && item.batchId === batch?.id)
   const target = batch?.target ?? null
+  const sets = batch?.mode === 'set'
   const full = batch && target !== null && batch.good >= target
   const shiftView = shift && user ? projectShift(shift, queue, user) : undefined
   const paused = onBreak(shiftView)
@@ -277,11 +278,11 @@ export default function Home() {
               {counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select><ChevronDown size={16} /></label>
             {user.role === 'admin' && <button className="icon-button" aria-label="Настройки счётчика" onClick={() => setModal({ edit: selected })}><Settings2 size={20} /></button>}
-          </div> : <div className="card empty"><h2>Пока нет счётчиков</h2><p>{user.role === 'admin' ? 'Создайте поштучный счётчик или счётчик по партиям.' : 'Администратор добавит счётчик, и здесь появится подсчёт.'}</p></div>}
+          </div> : <div className="card empty"><h2>Пока нет счётчиков</h2><p>{user.role === 'admin' ? 'Выберите подсчёт по штукам, комплектам или партиям.' : 'Администратор добавит счётчик, и здесь появится подсчёт.'}</p></div>}
           {batch && view && <><div className="count-card">
-            <div className="batch-top"><span><Layers3 size={16} /> {target === null ? 'Поштучный подсчёт' : `Партия №${batch.number}${batch.label ? ' · ' + batch.label : ''}`}</span><span className={'status ' + (full ? 'ready' : '')}>{full ? 'Норма набрана' : 'В работе'}</span></div>
+            <div className="batch-top"><span><Layers3 size={16} /> {target === null ? (sets ? 'Подсчёт комплектов' : 'Поштучный подсчёт') : `Партия №${batch.number}${batch.label ? ' · ' + batch.label : ''}`}</span><span className={'status ' + (full ? 'ready' : '')}>{full ? 'Норма набрана' : 'В работе'}</span></div>
             <div className="score"><strong>{batch.good.toLocaleString('ru-RU')}</strong>{target !== null && <span>/ {target.toLocaleString('ru-RU')}</span>}</div>
-            <div className="score-label">Годные штуки</div>
+            <div className="score-label">{sets ? 'Годные комплекты' : 'Годные штуки'}</div>
             {target !== null && <progress value={Math.min(batch.good, target)} max={target} aria-label="Готовность партии" />}
             <div className="count-details"><span>Всего <b>{batch.good + batch.defects}</b></span><span>Брак <b className="warning">{batch.defects}</b></span></div>
           </div>
@@ -289,14 +290,14 @@ export default function Home() {
             <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} />
             {target !== null && <Timer title="Партии" icon={<Clock3 size={16} />} stamps={view.close} clock={clock} />}
           </div></>}
-          {canEdit && selected && batch && <button className="link-button" disabled={pendingHere || countBlocked} onClick={() => setModal({
-            counterId: selected.id, correction: { id: batch.id, number: batch.number, closed: false,
+          {canEdit && selected && batch && <button className="link-button" disabled={pendingHere} onClick={() => setModal({
+            counterId: selected.id, correction: { id: batch.id, number: batch.number, closed: false, mode: batch.mode, modeVersion: batch.modeVersion,
               values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects } },
           })}><Pencil size={17} />{target === null ? 'Исправить подсчёт' : 'Редактировать партию'}</button>}
           {selected && !batch && <div className="card empty">Загружаем счётчик…</div>}
           {user.role === 'admin' && <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>}
         </section>}
-        {tab === 'summary' && <SummaryPanel counters={counters} canEdit={canEdit} onForbidden={setFatal} />}
+        {tab === 'summary' && <SummaryPanel counters={counters} canEdit={canEdit} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
         {tab === 'team' && user.role === 'admin' && <Team user={user} />}
       </main>
       <div className="dock">
@@ -307,7 +308,7 @@ export default function Home() {
             ? <button className="primary tap" disabled>Подсчёт на паузе</button>
             : full
             ? <button className="primary tap" disabled={countBlocked || pendingHere} onClick={() => add('close', batch.id)}><Layers3 size={24} />{pendingHere ? 'Сохраняем…' : 'Закрыть партию'}</button>
-            : <button className="primary tap" disabled={countBlocked || pendingClose} onClick={() => add('unit', batch.id)}><Plus size={26} />1 штука</button>}
+            : <button className="primary tap" disabled={countBlocked || pendingClose} onClick={() => add('unit', batch.id)}><Plus size={26} />{sets ? '1 комплект' : '1 штука'}</button>}
         </div>}
         <nav aria-label="Разделы">
           {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => setTab('count')}><ScanLine size={21} />Подсчёт</button>}
@@ -326,10 +327,12 @@ export default function Home() {
     {typeof modal === 'object' && 'correction' in modal && <CountEditor edit={modal.correction}
       onClose={() => setModal(undefined)} onSaved={() => {
         setModal(undefined)
-        void loadCounter(modal.counterId).catch(error => notify({ text: message(error), tone: 'error' }))
+        version.current++
+        void Promise.all([refresh(), loadCounter(modal.counterId)]).catch(error => notify({ text: message(error), tone: 'error' }))
       }} />}
     {typeof modal === 'object' && 'item' in modal && <Dialog title="Отметить брак?" onClose={() => setModal(undefined)}>
-      <p>Последняя штука, которую вы добавили, перейдёт из годных в брак. Общее количество штук сохранится.</p>
+      <p>{sets ? 'Последний добавленный комплект перейдёт из годных в брак. Общее количество комплектов сохранится.' :
+        'Последняя штука, которую вы добавили, перейдёт из годных в брак. Общее количество штук сохранится.'}</p>
       <div className="dialog-actions"><button className="secondary" onClick={() => setModal(undefined)}>Отмена</button>
         <button className="primary" onClick={() => { add('defect', modal.batch, modal.item); setModal(undefined) }}>Подтвердить</button></div>
     </Dialog>}

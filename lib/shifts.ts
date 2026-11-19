@@ -73,7 +73,7 @@ export async function shiftReport(db: Pool, filters: { actor?: string; from?: st
     SELECT json_build_object('workMs', elapsed - break, 'breakMs', break,
       'history', COALESCE((SELECT json_agg(to_jsonb(h) || jsonb_build_object('corrections', COALESCE((
         SELECT jsonb_agg(jsonb_build_object('id', c.id, 'number', b.number, 'counterName', c.counter_name,
-          'at', c.recorded_at, 'reason', c.reason, 'before', c.before_values, 'after', c.after_values)
+          'at', c.recorded_at, 'reason', c.reason, 'action', c.action, 'before', c.before_values, 'after', c.after_values)
           ORDER BY c.recorded_at DESC, c.id) FROM count_corrections c JOIN batches b ON b.id = c.batch_id
         WHERE c.shift_id = h.id AND ($5::text = '*' OR c.editor = $5)
       ), '[]'::jsonb)) ORDER BY h."startedAt" DESC, h.id DESC)

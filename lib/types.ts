@@ -1,20 +1,23 @@
 export const roles = { admin: 'Администратор', operator: 'Оператор', viewer: 'Наблюдатель' } as const
 export type Role = keyof typeof roles
 export type Member = { id: string; name: string; job: string; role: Role; active: boolean; count_edit_until: string | null; can_edit_counts: boolean; is_owner?: boolean }
-export type Counter = { id: string; name: string; target: number | null }
+export const counterModes = { piece: 'Штуки', set: 'Комплекты', batch: 'Партии' } as const
+export type CounterMode = keyof typeof counterModes
+export type Counter = { id: string; name: string; target: number | null; mode: CounterMode }
 export type Batch = {
-  id: string; number: number; label: string; target: number | null; good: number; defects: number
+  id: string; number: number; label: string; target: number | null; good: number; defects: number; mode: CounterMode; modeVersion: number
   lastItem: string | null; lastItemDefect: boolean
 }
 export type Kind = 'unit' | 'defect' | 'close'
-export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string }
+export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string; modeVersion?: number }
 export type CountState = { batch: Batch; unit: string[]; close: string[] }
 export type HistoryItem = {
   id: string; number: number; label: string; target: number; counterName: string
-  good: number; defects: number; closedAt: string; closerName: string; closerJob: string
+  good: number; defects: number; modeVersion: number; closedAt: string; closerName: string; closerJob: string
 }
-export type Summary = {
-  total: number; good: number; defects: number; closed: number
+export type CountTotals = { total: number; good: number; defects: number }
+export type Summary = CountTotals & {
+  sets: CountTotals; closed: number
   batches: HistoryItem[]; open: (Omit<Batch, 'lastItem' | 'lastItemDefect' | 'target'> & { name: string; target: number })[]; more: boolean; shifts: ShiftReport
 }
 
@@ -30,10 +33,10 @@ export type ShiftReport = { workMs: number; breakMs: number; history: (Shift & {
 
 export type CountValues = Pick<Batch, 'label' | 'target' | 'good' | 'defects'>
 export type CountEdit = {
-  id: string; number: number; closed: boolean; values: CountValues
+  id: string; number: number; closed: boolean; mode: CounterMode; modeVersion: number; values: CountValues
 }
 
 export type Correction = {
   id: string; number: number; counterName: string; at: string; reason: string
-  before: CountValues; after: CountValues
+  action: 'edit' | 'mode' | 'delete'; before: CountValues & { mode?: CounterMode }; after: CountValues & { mode?: CounterMode }
 }
