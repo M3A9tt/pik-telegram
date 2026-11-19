@@ -61,6 +61,7 @@ progress::-moz-progress-bar { background: var(--accent); }
 .time-grid.single { grid-template-columns: 1fr; }
 .timer, .stat { padding: 12px 13px; }
 .timer > div { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; font-weight: 650; }
+.timer .timer-pause { margin-left: auto; color: #885519; }
 .timer strong, .stat strong { display: block; margin: 4px 0 2px; font-size: 25px; line-height: 1.2; letter-spacing: -.035em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .timer small, .stat span, .stat small { color: var(--muted); font-size: 12px; }
 .link-button { border: 0; background: transparent; color: #263f78; display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding: 0 5px; margin-top: 4px; font-weight: 650; }

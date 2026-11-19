@@ -375,7 +375,8 @@ test('владелец выдаёт админку и доверенную пр�
   await expect(operator.getByText('Партия №2', { exact: true })).toBeVisible()
   await operator.getByRole('button', { name: 'Сводка', exact: true }).click()
   await operator.getByLabel('Счётчик').selectOption(batches.id)
-  await operator.getByRole('button', { name: 'Редактировать партию №1', exact: true }).click()
+  await operator.getByRole('article').filter({ hasText: batches.name })
+    .getByRole('button', { name: 'Редактировать партию №1', exact: true }).click()
   await form.getByLabel('Название партии').fill('Проверка после смены')
   await form.getByLabel('Годные').fill('3')
   await form.getByLabel('Причина правки').fill('Дополнительная штука')
@@ -508,7 +509,8 @@ test('на перерыве можно сменить тип с сохранен
   await expect(page.getByText('Партия №2', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Сводка', exact: true }).click()
   await page.getByLabel('Счётчик').selectOption(counter.id)
-  await page.getByRole('button', { name: 'Редактировать партию №1', exact: true }).click()
+  await page.getByRole('article').filter({ hasText: counter.name })
+    .getByRole('button', { name: 'Редактировать партию №1', exact: true }).click()
   await expect(edit.getByLabel('Тип подсчёта')).toHaveCount(0)
   await edit.getByRole('button', { name: 'Удалить партию', exact: true }).click()
   await edit.getByLabel('Причина правки').fill('Ошибочная партия')
@@ -531,4 +533,59 @@ test('на перерыве можно сменить тип с сохранен
     expect.objectContaining({ action: 'mode', before: expect.objectContaining({ mode: 'set', good: 2 }), after: expect.objectContaining({ mode: 'batch', good: 0 }) }),
     expect.objectContaining({ action: 'delete', reason: 'Ошибочная партия', before: expect.objectContaining({ good: 1 }) }),
   ]))
+})
+
+test('таймеры тапов и партий стоят на перерыве и вычитают его из интервалов', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Таймер перерыва')
+  const counter: Counter = await (await admin.request.post('/api/counters', {
+    data: { name: 'Таймер ' + actor, target: 1 },
+  })).json()
+  const endpoint = '/api/counters/' + counter.id
+  const state = async (): Promise<CountState> => (await (await page.request.get(endpoint)).json())
+  const now = Date.now()
+  const mark = async (kind: string, offset: number, expected: string | null) => {
+    const id = randomUUID()
+    const response = await page.request.post('/api/shift/actions', { data: { id, kind, expected, tappedAt: now + offset } })
+    expect(response.ok(), await response.text()).toBeTruthy()
+    return id
+  }
+  const act = async (kind: string, offset: number) => {
+    const { batch } = await state()
+    const response = await page.request.post(endpoint + '/actions', {
+      data: { kind, tappedAt: now + offset, batchId: batch.id, id: randomUUID() },
+    })
+    expect(response.ok(), await response.text()).toBeTruthy()
+  }
+  const shift = await mark('start', -60_000, null)
+  await act('unit', -50_000)
+  await act('close', -48_000)
+  const pause = await mark('pause', -45_000, shift)
+
+  await page.clock.install({ time: new Date(now) })
+  await page.goto('/')
+  await page.getByLabel('Счётчик').selectOption(counter.id)
+  const taps = page.locator('.timer').filter({ hasText: 'Тапы' })
+  const batches = page.locator('.timer').filter({ hasText: 'Партии' })
+  await expect(taps.getByText('На паузе')).toBeVisible()
+  await expect(batches.getByText('На паузе')).toBeVisible()
+  await expect(taps.locator('strong')).toHaveText('5 с')
+  await expect(batches.locator('strong')).toHaveText('3 с')
+  await page.clock.fastForward(5000)
+  await expect(taps.locator('strong')).toHaveText('5 с')
+  await expect(batches.locator('strong')).toHaveText('3 с')
+
+  await mark('resume', -15_000, pause)
+  await act('unit', -10_000)
+  await act('close', -8_000)
+  await page.reload()
+  await expect(taps.getByText('Между: 10 с')).toBeVisible()
+  await expect(batches.getByText('Между: 10 с')).toBeVisible()
+  await expect(taps.getByText('На паузе')).toHaveCount(0)
+  const before = await taps.locator('strong').textContent()
+  await page.clock.fastForward(5000)
+  await expect(taps.locator('strong')).not.toHaveText(before!)
+  await admin.close()
 })

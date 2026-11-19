@@ -147,7 +147,9 @@ export function SummaryPanel({ counters, canEdit, onChanged, onForbidden }: { co
   const [to, setTo] = useState('')
   const [offset, setOffset] = useState(0)
   const [people, setPeople] = useState<Person[]>([])
-  const [state, setState] = useState<Summary>()
+  const [report, setReport] = useState<{ key: string; stats: Summary }>()
+  const reportKey = JSON.stringify([view, counter, actor, period, from, to, offset, revision])
+  const state = report?.key === reportKey ? report.stats : undefined
   const [error, setError] = useState('')
   useEffect(() => { void api<Person[]>('members').then(setPeople).catch(() => {}) }, [])
   useEffect(() => {
@@ -165,7 +167,7 @@ export function SummaryPanel({ counters, canEdit, onChanged, onForbidden }: { co
       }
       if (period === 'custom') {
         if (from && to && from > to) {
-          setState(undefined)
+          setReport(undefined)
           setError('Начало периода должно быть раньше окончания.')
           return
         }
@@ -178,7 +180,7 @@ export function SummaryPanel({ counters, canEdit, onChanged, onForbidden }: { co
       }
       try {
         const result = await api<Summary>(`summary?${params}`)
-        if (active) { setState(result); setError('') }
+        if (active) { setReport({ key: reportKey, stats: result }); setError('') }
       } catch (problem) {
         if (!active) return
         if (problem instanceof ApiError && [401, 403].includes(problem.status)) onForbidden(message(problem))
@@ -188,7 +190,7 @@ export function SummaryPanel({ counters, canEdit, onChanged, onForbidden }: { co
     void load()
     const timer = window.setInterval(load, 3000)
     return () => { active = false; clearInterval(timer) }
-  }, [actor, counter, from, offset, onForbidden, period, revision, to, view])
+  }, [actor, counter, from, offset, onForbidden, period, reportKey, to, view])
 
   const selected = counters.find(item => item.id === counter)
   const showPieces = selected?.mode !== 'set' || Boolean(state?.total)

@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, BarChart3, ChevronDown, CircleAlert, Clock3, Layers3, Pencil, Plus, ScanLine, Settings2, UsersRound } from 'lucide-react'
-import { ApiError, api, duration, message, onBreak, projected, projectShift, type Queued } from '../lib/client'
-import type { CountEdit, CountState, Counter, Kind, Member, ShiftKind, ShiftState } from '../lib/types'
+import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, type Queued } from '../lib/client'
+import type { CountEdit, CountState, Counter, Kind, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
 import { CountEditor, CounterEditor, Join, SummaryPanel, Team } from './panels'
 import { Dialog } from './dialog'
 import { ShiftPanel } from './shifts'
@@ -245,6 +245,8 @@ export default function Home() {
   const full = batch && target !== null && batch.good >= target
   const shiftView = shift && user ? projectShift(shift, queue, user) : undefined
   const paused = onBreak(shiftView)
+  const shiftPending = queue.some(item => !('counter' in item))
+  const breaks = timerBreaks(view?.breaks ?? [], shiftView?.last?.breaks ?? [], shiftPending)
   const countBlocked = !shiftView || paused
   const canEdit = Boolean(user && (user.role === 'admin' ||
     (user.count_edit_until && Date.parse(user.count_edit_until) > clock)))
@@ -272,7 +274,7 @@ export default function Home() {
         {tab === 'count' && <section>
           <h1>Подсчёт</h1>
           <ShiftPanel state={shiftView} clock={clock}
-            error={shiftError} pending={queue.some(item => !('counter' in item))} onMark={markShift} />
+            error={shiftError} pending={shiftPending} onMark={markShift} />
           {selected ? <div className="counter-select">
             <label><span className="sr-only">Счётчик</span><Layers3 size={19} /><select value={selected.id} onChange={event => selectCounter(event.target.value)}>
               {counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -287,8 +289,8 @@ export default function Home() {
             <div className="count-details"><span>Всего <b>{batch.good + batch.defects}</b></span><span>Брак <b className="warning">{batch.defects}</b></span></div>
           </div>
           <div className={target === null ? "time-grid single" : "time-grid"}>
-            <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} />
-            {target !== null && <Timer title="Партии" icon={<Clock3 size={16} />} stamps={view.close} clock={clock} />}
+            <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} breaks={breaks} paused={paused} />
+            {target !== null && <Timer title="Партии" icon={<Clock3 size={16} />} stamps={view.close} clock={clock} breaks={breaks} paused={paused} />}
           </div></>}
           {canEdit && selected && batch && <button className="link-button" disabled={pendingHere} onClick={() => setModal({
             counterId: selected.id, correction: { id: batch.id, number: batch.number, closed: false, mode: batch.mode, modeVersion: batch.modeVersion,
@@ -339,8 +341,14 @@ export default function Home() {
   </div>
 }
 
-function Timer({ title, icon, stamps, clock }: { title: string; icon: React.ReactNode; stamps: string[]; clock: number }) {
+function Timer({ title, icon, stamps, clock, breaks, paused }: {
+  title: string; icon: React.ReactNode; stamps: string[]; clock: number; breaks: ShiftBreak[]; paused: boolean
+}) {
   const last = Date.parse(stamps[0])
-  return <div className="timer card"><div>{icon}{title}</div><strong>{duration(clock - last)}</strong>
-    <small>Между: {duration(last - Date.parse(stamps[1]), true)}</small><span className="sr-only">С последнего события</span></div>
+  return <div className="timer card">
+    <div>{icon}{title}{paused && <small className="timer-pause">На паузе</small>}</div>
+    <strong>{duration(workingElapsed(last, clock, breaks))}</strong>
+    <small>Между: {duration(workingElapsed(Date.parse(stamps[1]), last, breaks), true)}</small>
+    <span className="sr-only">С последнего события</span>
+  </div>
 }

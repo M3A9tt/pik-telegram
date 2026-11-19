@@ -1,4 +1,4 @@
-import type { Action, CountState, Member, ShiftAction, ShiftState } from './types'
+import type { Action, CountState, Member, ShiftAction, ShiftBreak, ShiftState } from './types'
 
 declare global {
   interface Window {
@@ -70,6 +70,25 @@ export function projected(base: CountState, queue: Queued[], counter: string) {
 
 export function message(error: unknown) {
   return error instanceof ApiError ? error.message : 'Нет связи. Попробуйте ещё раз.'
+}
+
+export function timerBreaks(saved: ShiftBreak[], current: ShiftBreak[], pending: boolean) {
+  const merged = new Map(saved.map(period => [period.id, period]))
+  for (const period of current) {
+    const previous = merged.get(period.id)
+    if (pending || !previous || previous.endedAt === null) merged.set(period.id, period)
+  }
+  return [...merged.values()]
+}
+
+export function workingElapsed(from: number, to: number, breaks: ShiftBreak[]) {
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return NaN
+  const resting = breaks.reduce((sum, period) => {
+    const start = Math.max(from, Date.parse(period.startedAt))
+    const end = Math.min(to, period.endedAt === null ? to : Date.parse(period.endedAt))
+    return sum + Math.max(0, end - start)
+  }, 0)
+  return Math.max(0, to - from - resting)
 }
 
 export function duration(ms: number, precise = false) {

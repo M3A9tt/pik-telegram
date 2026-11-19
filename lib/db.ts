@@ -1,5 +1,5 @@
 import { Pool, type PoolClient } from 'pg'
-import type { Action, Batch, CountState, Counter, Member } from './types'
+import type { Action, Batch, CountState, Counter, Member, ShiftBreak } from './types'
 
 const globalDatabase = globalThis as typeof globalThis & { pikPool?: Pool }
 
@@ -36,24 +36,32 @@ export async function member(db: Pool | PoolClient, id: string, lock = false) {
 }
 
 export async function countState(db: Pool | PoolClient, counterId: string, actor: string): Promise<CountState> {
-  const result = await db.query<Batch & { unit: string[]; close: string[] }>(`
-    SELECT b.id, b.number, b.label, b.target, b.mode, b.mode_version AS "modeVersion",
-      b.good, b.defects, CASE WHEN NOT last.removed THEN last.id END AS "lastItem",
-      COALESCE(last.defect, false) AS "lastItemDefect",
-      ARRAY(SELECT e.tapped_at FROM events e JOIN batches p ON p.id = e.batch_id
-        WHERE p.counter_id = b.counter_id AND p.deleted_at IS NULL AND e.actor = $2 AND e.kind = 'unit' ORDER BY e.seq DESC LIMIT 2) AS unit,
-      ARRAY(SELECT e.tapped_at FROM events e JOIN batches p ON p.id = e.batch_id
-        WHERE p.counter_id = b.counter_id AND p.deleted_at IS NULL AND e.actor = $2 AND e.kind = 'close' ORDER BY e.seq DESC LIMIT 2) AS close
-    FROM batches b
-    LEFT JOIN LATERAL (SELECT u.id, EXISTS (SELECT FROM events d WHERE d.item_id = u.id) AS defect,
-      EXISTS (SELECT FROM count_correction_entries e WHERE e.source_id = u.id AND e.good_delta < 0) AS removed
-      FROM events u WHERE u.batch_id = b.id AND u.actor = $2 AND u.kind = 'unit'
-      ORDER BY u.seq DESC LIMIT 1) last ON true
-    WHERE b.counter_id = $1 AND b.closed_at IS NULL AND b.deleted_at IS NULL
+  const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[] }>(`
+    WITH state AS (
+      SELECT b.id, b.number, b.label, b.target, b.mode, b.mode_version AS "modeVersion",
+        b.good, b.defects, CASE WHEN NOT last.removed THEN last.id END AS "lastItem",
+        COALESCE(last.defect, false) AS "lastItemDefect",
+        ARRAY(SELECT e.tapped_at FROM events e JOIN batches p ON p.id = e.batch_id
+          WHERE p.counter_id = b.counter_id AND p.deleted_at IS NULL AND e.actor = $2 AND e.kind = 'unit' ORDER BY e.seq DESC LIMIT 2) AS unit,
+        ARRAY(SELECT e.tapped_at FROM events e JOIN batches p ON p.id = e.batch_id
+          WHERE p.counter_id = b.counter_id AND p.deleted_at IS NULL AND e.actor = $2 AND e.kind = 'close' ORDER BY e.seq DESC LIMIT 2) AS close
+      FROM batches b
+      LEFT JOIN LATERAL (SELECT u.id, EXISTS (SELECT FROM events d WHERE d.item_id = u.id) AS defect,
+        EXISTS (SELECT FROM count_correction_entries e WHERE e.source_id = u.id AND e.good_delta < 0) AS removed
+        FROM events u WHERE u.batch_id = b.id AND u.actor = $2 AND u.kind = 'unit'
+        ORDER BY u.seq DESC LIMIT 1) last ON true
+      WHERE b.counter_id = $1 AND b.closed_at IS NULL AND b.deleted_at IS NULL
+    )
+    SELECT state.*, COALESCE((
+      SELECT json_agg(json_build_object('id', r.id, 'startedAt', r.started_at, 'endedAt', r.ended_at))
+      FROM shifts s JOIN shift_breaks r ON r.shift_id = s.id
+      WHERE s.actor = $2 AND (r.ended_at IS NULL OR r.ended_at > LEAST(state.unit[1], state.unit[2], state.close[1], state.close[2]))
+    ), '[]'::json) AS breaks
+    FROM state
   `, [counterId, actor])
   if (!result.rows[0]) throw new HttpError(404, 'Счётчик не найден')
-  const { unit, close, ...batch } = result.rows[0]
-  return { batch, unit, close }
+  const { unit, close, breaks, ...batch } = result.rows[0]
+  return { batch, unit, close, breaks }
 }
 
 export async function record(db: PoolClient, counterId: string, actor: Member, action: Action) {

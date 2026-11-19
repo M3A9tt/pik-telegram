@@ -10,7 +10,7 @@ export type Batch = {
 }
 export type Kind = 'unit' | 'defect' | 'close'
 export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string; modeVersion?: number }
-export type CountState = { batch: Batch; unit: string[]; close: string[] }
+export type CountState = { batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[] }
 export type HistoryItem = {
   id: string; number: number; label: string; target: number; counterName: string
   good: number; defects: number; modeVersion: number; closedAt: string; closerName: string; closerJob: string
