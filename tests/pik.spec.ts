@@ -1425,9 +1425,12 @@ test('камера считывает Code 128, номер сохраняетс�
     })
   }, pattern)
   await open(page, 900100)
-  const counter: Counter = await (await page.request.post('/api/counters', {
+  await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
+  const created = await page.request.post('/api/counters', {
     data: { name: 'Подсчёт с серийным номером', target: null },
-  })).json()
+  })
+  expect(created.ok(), await created.text()).toBeTruthy()
+  const counter: Counter = await created.json()
   await page.reload()
   await page.locator('.counter-select select').selectOption(counter.id)
   const path = '/api/counters/' + counter.id
