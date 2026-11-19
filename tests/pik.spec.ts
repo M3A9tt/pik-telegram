@@ -684,8 +684,8 @@ test('вход без загрузки SDK Telegram и внесение гото
     await route.abort().catch(() => {})
   })
   await page.addInitScript(() => {
-    window.TelegramWebviewProxy = { postEvent: name => {
-      if (name === 'web_app_ready') document.documentElement?.setAttribute('data-telegram-ready', 'yes')
+    window.TelegramWebviewProxy = { postEvent: (name, payload) => {
+      if (name === 'web_app_ready' && payload === JSON.stringify('')) document.documentElement?.setAttribute('data-telegram-ready', 'yes')
     } }
   })
   try {
@@ -731,4 +731,23 @@ test('вход без загрузки SDK Telegram и внесение гото
     releaseSdk()
     await owner.close()
   }
+})
+
+test('страница показывает диагностику через Telegram даже при недоступных файлах приложения', async ({ page }) => {
+  await page.clock.install()
+  await page.route(/\/_next\/static\/[^?]+\.js(?:\?|$)/, route => route.abort())
+  await page.route('https://telegram.org/**', route => route.abort())
+  await page.addInitScript(() => {
+    window.TelegramWebviewProxy = { postEvent: (name, data) => {
+      if (name === 'web_app_ready' && data === JSON.stringify('')) {
+        document.documentElement?.setAttribute('data-native-ready', 'yes')
+      }
+    } }
+  })
+  await page.goto('/', { waitUntil: 'domcontentloaded' })
+  await expect(page.locator('html')).toHaveAttribute('data-native-ready', 'yes')
+  await expect(page.getByText('«Пик» долго загружается')).toBeHidden()
+  await page.clock.fastForward(13000)
+  await expect(page.getByText('«Пик» долго загружается')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Проверить соединение' })).toHaveAttribute('href', '/api/health')
 })

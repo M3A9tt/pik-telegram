@@ -14,6 +14,7 @@ type Bootstrap = { user: Member | null; counters?: Counter[]; canJoin?: boolean 
 type Notice = { text: string; tone: 'error' | 'info' }
 
 export default function Home() {
+  const [loadTelegramSdk, setLoadTelegramSdk] = useState(false)
   const [boot, setBoot] = useState<Bootstrap>()
   const [name, setName] = useState('')
   const [fatal, setFatal] = useState('')
@@ -66,7 +67,15 @@ export default function Home() {
     }
   }, [refresh])
 
-  useEffect(() => { void connect() }, [connect])
+  useEffect(() => {
+    const notice = document.getElementById('pik-startup-help')
+    if (notice) {
+      notice.dataset.mounted = 'true'
+      notice.hidden = true
+    }
+    setLoadTelegramSdk(true)
+    void connect()
+  }, [connect])
   useEffect(() => {
     if (!storeKey) return
     try {
@@ -277,11 +286,11 @@ export default function Home() {
   const correction = typeof modal === 'object' && 'correction' in modal ? modal : undefined
   const CorrectionEditor = correction?.add ? AddCountEditor : CountEditor
   return <div className="shell">
-    <Script src="https://telegram.org/js/telegram-web-app.js" strategy="afterInteractive" onReady={() => {
+    {loadTelegramSdk && <Script src="https://telegram.org/js/telegram-web-app.js" strategy="afterInteractive" onReady={() => {
       const readyData = telegramLaunchData()
       if (readyData && readyData !== launchData.current) void connect()
       else notifyTelegramReady(readyData)
-    }} />
+    }} />}
     <header className="header">
       <div className="brand"><span className="brand-icon"><ScanLine size={21} /></span><span>Пик</span></div>
       {user && !fatal && <div className="operator"><span aria-hidden>{user.name[0]?.toUpperCase()}</span><div><b>{user.name}</b><small>{user.job}</small></div></div>}

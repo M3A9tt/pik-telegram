@@ -29,7 +29,7 @@ export function notifyTelegramReady(initData: string) {
       webApp.ready()
       webApp.expand()
     } else if (initData) {
-      window.TelegramWebviewProxy?.postEvent('web_app_ready', '')
+      window.TelegramWebviewProxy?.postEvent('web_app_ready', JSON.stringify(''))
     }
   } catch { /* Native interface signals are optional for sign-in. */ }
 }
