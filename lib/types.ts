@@ -1,6 +1,6 @@
 export const roles = { admin: 'Администратор', operator: 'Оператор', viewer: 'Наблюдатель' } as const
 export type Role = keyof typeof roles
-export type Member = { id: string; name: string; job: string; role: Role; active: boolean }
+export type Member = { id: string; name: string; job: string; role: Role; active: boolean; count_edit_until: string | null; can_edit_counts: boolean; is_owner?: boolean }
 export type Counter = { id: string; name: string; target: number | null }
 export type Batch = {
   id: string; number: number; label: string; target: number | null; good: number; defects: number
@@ -26,4 +26,14 @@ export type Shift = {
   id: string; name: string; job: string; startedAt: string; endedAt: string | null; breaks: ShiftBreak[]
 }
 export type ShiftState = { version: string | null; last: Shift | null }
-export type ShiftReport = { workMs: number; breakMs: number; history: Shift[]; more: boolean }
+export type ShiftReport = { workMs: number; breakMs: number; history: (Shift & { corrections: Correction[] })[]; more: boolean }
+
+export type CountValues = Pick<Batch, 'label' | 'target' | 'good' | 'defects'>
+export type CountEdit = {
+  id: string; number: number; closed: boolean; values: CountValues
+}
+
+export type Correction = {
+  id: string; number: number; counterName: string; at: string; reason: string
+  before: CountValues; after: CountValues
+}

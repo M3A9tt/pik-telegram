@@ -51,7 +51,7 @@ export async function recordShift(db: PoolClient, actor: Member, action: ShiftAc
   return shiftState(db, actor.id)
 }
 
-export async function shiftReport(db: Pool, filters: { actor?: string; from?: string; to?: string; shiftOffset: number }) {
+export async function shiftReport(db: Pool, filters: { actor?: string; from?: string; to?: string; shiftOffset: number }, auditScope: string | null) {
   const result = await db.query<{ report: ShiftReport }>(`
     WITH bounds AS (
       SELECT COALESCE($2::timestamptz, '-infinity') AS lo,
@@ -71,9 +71,14 @@ export async function shiftReport(db: Pool, filters: { actor?: string; from?: st
       ${details} JOIN scoped ON scoped.id = s.id ORDER BY s.started_at DESC, s.id DESC LIMIT 21 OFFSET $4
     )
     SELECT json_build_object('workMs', elapsed - break, 'breakMs', break,
-      'history', COALESCE((SELECT json_agg(h ORDER BY h."startedAt" DESC, h.id DESC)
+      'history', COALESCE((SELECT json_agg(to_jsonb(h) || jsonb_build_object('corrections', COALESCE((
+        SELECT jsonb_agg(jsonb_build_object('id', c.id, 'number', b.number, 'counterName', c.counter_name,
+          'at', c.recorded_at, 'reason', c.reason, 'before', c.before_values, 'after', c.after_values)
+          ORDER BY c.recorded_at DESC, c.id) FROM count_corrections c JOIN batches b ON b.id = c.batch_id
+        WHERE c.shift_id = h.id AND ($5::text = '*' OR c.editor = $5)
+      ), '[]'::jsonb)) ORDER BY h."startedAt" DESC, h.id DESC)
         FROM (SELECT * FROM history LIMIT 20) h), '[]'::json),
       'more', (SELECT count(*) > 20 FROM history)) AS report FROM totals
-  `, [filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.shiftOffset])
+  `, [filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.shiftOffset, auditScope])
   return result.rows[0].report
 }

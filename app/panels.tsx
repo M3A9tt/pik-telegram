@@ -1,9 +1,9 @@
 'use client'
 
 import { useEffect, useState, type FormEvent } from 'react'
-import { ArrowDown, Clipboard, Plus } from 'lucide-react'
+import { ArrowDown, Clipboard, Pencil, Plus } from 'lucide-react'
 import { ApiError, api, message } from '../lib/client'
-import { roles, type Batch, type Counter, type Member, type Role, type Summary } from '../lib/types'
+import { roles, type CountEdit, type Counter, type Member, type Role, type Summary } from '../lib/types'
 
 import { Dialog } from './dialog'
 import { ShiftHistory } from './shifts'
@@ -43,34 +43,71 @@ export function Join({ name, onJoined }: { name: string; onJoined: () => Promise
 }
 
 export function CounterEditor({ edit, onClose, onSaved }: {
-  edit?: { counter: Counter; batch: Batch }; onClose: () => void; onSaved: (counter: Counter) => Promise<void>
+  edit?: Counter; onClose: () => void; onSaved: (counter: Counter) => Promise<void>
 }) {
   const form = useSubmit()
-  const [piece, setPiece] = useState(edit?.counter.target === null)
+  const [piece, setPiece] = useState(edit?.target === null)
   return <Dialog title={edit ? 'Настройки счётчика' : 'Новый счётчик'} onClose={onClose}>
     <form className="form" onSubmit={event => {
       const values = new FormData(event.currentTarget)
       void form.run(event, async () => {
         const input = { name: values.get('name'), target: piece ? null : Number(values.get('target')) }
         const saved = edit
-          ? await api<Counter>(`counters/${edit.counter.id}`, 'PATCH', { ...input, label: values.get('label') ?? '', batchId: edit.batch.id })
+          ? await api<Counter>(`counters/${edit.id}`, 'PATCH', input)
           : await api<Counter>('counters', 'POST', input)
         await onSaved(saved)
       })
     }}>
-      <label>Название счётчика<input name="name" maxLength={80} defaultValue={edit?.counter.name} required /></label>
+      <label>Название счётчика<input name="name" maxLength={80} defaultValue={edit?.name} required /></label>
       {!edit && <label>Режим подсчёта<select value={piece ? 'piece' : 'batch'} onChange={event => setPiece(event.target.value === 'piece')}>
         <option value="batch">По партиям</option><option value="piece">Поштучно</option>
       </select></label>}
-      {!piece && <label>Годных штук в партии<input name="target" type="number" inputMode="numeric" min={Math.max(1, edit?.batch.good ?? 0)} max={1_000_000} defaultValue={edit?.batch.target ?? 100} required /></label>}
-      {edit && !piece && <label>Название открытой партии<input name="label" defaultValue={edit.batch.label} maxLength={80} placeholder="Например, утренняя смена" /></label>}
+      {!piece && <label>{edit ? 'Норма для следующих партий' : 'Годных штук в партии'}<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit?.target ?? 100} required /></label>}
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <button className="primary" disabled={form.busy}>{edit ? 'Сохранить' : 'Создать счётчик'}</button>
     </form>
   </Dialog>
 }
 
-export function SummaryPanel({ counters, onForbidden }: { counters: Counter[]; onForbidden: (text: string) => void }) {
+export function CountEditor({ edit, onClose, onSaved }: {
+  edit: CountEdit; onClose: () => void; onSaved: () => void
+}) {
+  const form = useSubmit()
+  const piece = edit.values.target === null
+  return <Dialog title={piece ? 'Исправить поштучный подсчёт' : `Редактировать партию №${edit.number}`} onClose={onClose}>
+    <p className="edit-hint">Правка сохранится в истории вашей смены.</p>
+    <form className="form" onSubmit={event => {
+      const fields = new FormData(event.currentTarget)
+      void form.run(event, async () => {
+        await api(`batches/${edit.id}`, 'PATCH', {
+          expected: { ...edit.values, closed: edit.closed },
+          values: {
+            good: Number(fields.get('good')), defects: Number(fields.get('defects')),
+            label: fields.get('label') ?? '', target: piece ? null : Number(fields.get('target')),
+          },
+          reason: fields.get('reason'),
+        })
+        onSaved()
+      })
+    }}>
+      {!piece && <>
+        <label>Название партии<input name="label" defaultValue={edit.values.label} maxLength={80} /></label>
+        <label>Норма партии<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit.values.target ?? 100} required /></label>
+      </>}
+      <div className="quantity-fields">
+        <label>Годные<input name="good" type="number" inputMode="numeric" min={0} max={2_147_483_647} defaultValue={edit.values.good} required /></label>
+        <label>Брак<input name="defects" type="number" inputMode="numeric" min={0} max={2_147_483_647} defaultValue={edit.values.defects} required /></label>
+      </div>
+      <label>Причина правки<textarea name="reason" rows={2} minLength={3} maxLength={300} required /></label>
+      {form.error && <p className="form-error" role="alert">{form.error}</p>}
+      <button className="primary" disabled={form.busy}>Сохранить правку</button>
+    </form>
+  </Dialog>
+}
+
+export function SummaryPanel({ counters, canEdit, onForbidden }: { counters: Counter[]; canEdit: boolean; onForbidden: (text: string) => void }) {
+  const [edit, setEdit] = useState<CountEdit>()
+  const [revision, setRevision] = useState(0)
   const [view, setView] = useState<'count' | 'shift'>('count')
   const [counter, setCounter] = useState('')
   const [actor, setActor] = useState('')
@@ -120,7 +157,7 @@ export function SummaryPanel({ counters, onForbidden }: { counters: Counter[]; o
     void load()
     const timer = window.setInterval(load, 3000)
     return () => { active = false; clearInterval(timer) }
-  }, [actor, counter, from, offset, onForbidden, period, to, view])
+  }, [actor, counter, from, offset, onForbidden, period, revision, to, view])
 
   const pieceOnly = counters.some(item => item.id === counter && item.target === null)
   const share = state?.total ? (state.defects / state.total * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) : '0'
@@ -160,14 +197,18 @@ export function SummaryPanel({ counters, onForbidden }: { counters: Counter[]; o
       {!state.open.length && <p className="empty card">Открытых партий пока нет.</p>}
       <div className="list">{state.open.map(batch => <article className="list-row card" key={batch.id}>
         <div><b>{batch.name} · №{batch.number}</b><small>{batch.label && batch.label + ' · '}Брак {batch.defects}</small></div>
-        <span className="number-tag">{batch.good} / {batch.target}</span>
+        <div className="history-total"><span className="number-tag">{batch.good} / {batch.target}</span>
+          {canEdit && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, number: batch.number, closed: false,
+            values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects } })} />}</div>
       </article>)}</div>
       <h2>История партий</h2>
       {!state.batches.length && <p className="empty card">Закрытых партий за этот период нет.</p>}
       <div className="list">{state.batches.map(batch => <article className="list-row card" key={batch.id}>
         <div><b>{batch.counterName} · №{batch.number}{batch.label && ' · ' + batch.label}</b>
           <small>{batch.closerName} · {batch.closerJob}</small><small>{new Date(batch.closedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</small></div>
-        <div className="history-total"><span className="number-tag">{batch.good} / {batch.target}</span><small>Брак {batch.defects}</small></div>
+        <div className="history-total"><span className="number-tag">{batch.good} / {batch.target}</span><small>Брак {batch.defects}</small>
+          {canEdit && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, number: batch.number, closed: true,
+            values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects } })} />}</div>
       </article>)}</div>
       {(offset > 0 || state.more) && <div className="pagination">
         <button className="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 30))}>Назад</button>
@@ -175,7 +216,12 @@ export function SummaryPanel({ counters, onForbidden }: { counters: Counter[]; o
       </div>}
       </>}
     </>}
+    {edit && <CountEditor edit={edit} onClose={() => setEdit(undefined)} onSaved={() => { setEdit(undefined); setRevision(current => current + 1) }} />}
   </section>
+}
+
+function CountEditButton({ number, onClick }: { number: number; onClick: () => void }) {
+  return <button className="secondary history-edit" aria-label={`Редактировать партию №${number}`} onClick={onClick}><Pencil size={15} /> Правка</button>
 }
 
 export function Team({ user }: { user: Member }) {
@@ -199,7 +245,7 @@ export function Team({ user }: { user: Member }) {
       })
     }}>
       <label>Роль по приглашению<select name="role" defaultValue="operator">
-        {Object.entries(roles).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+        {Object.entries(roles).filter(([key]) => key !== 'admin' || user.is_owner).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
       </select></label>
       <button className="primary" disabled={form.busy}><Plus size={17} /> Создать ссылку</button>
       {invite && <div className="invite-result">
@@ -212,8 +258,8 @@ export function Team({ user }: { user: Member }) {
     </form>
     <h2>Сотрудники</h2>
     {error && <p className="form-error" role="alert">{error}</p>}
-    <div className="list">{members.map(member => <button className="list-row card member" key={member.id} onClick={() => setEdit(member)}>
-      <div><b>{member.name}</b><small>{member.job}{member.id === user.id ? ' · Вы' : ''}</small></div>
+    <div className="list">{members.map(member => <button className="list-row card member" key={member.id} disabled={!user.is_owner && member.role === 'admin' && member.id !== user.id} onClick={() => setEdit(member)}>
+      <div><b>{member.name}</b><small>{member.job}{member.id === user.id ? ' · Вы' : ''}{member.role === 'operator' && member.can_edit_counts ? ' · Может править подсчёт' : ''}</small></div>
       <span className="number-tag">{member.active ? roles[member.role] : 'Доступ закрыт'}</span>
     </button>)}</div>
     {edit && <MemberEditor user={user} member={edit} onClose={() => setEdit(undefined)} onSaved={updated => {
@@ -226,23 +272,34 @@ export function Team({ user }: { user: Member }) {
 function MemberEditor({ user, member, onClose, onSaved }: { user: Member; member: Member; onClose: () => void; onSaved: (member: Member) => void }) {
   const form = useSubmit()
   const self = user.id === member.id
+  const [selectedRole, setSelectedRole] = useState(member.role)
+  const hadPermission = member.role === 'operator' && member.can_edit_counts
+  const [temporaryPermission, setTemporaryPermission] = useState(hadPermission)
   return <Dialog title="Профиль сотрудника" onClose={onClose}>
     <form className="form" onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
         const updated = await api<Member>(`members/${member.id}`, 'PATCH', {
           name: fields.get('name'), job: fields.get('job'),
-          role: self ? member.role : fields.get('role'), active: self || fields.has('active'),
+          role: selectedRole, active: self || fields.has('active'), canEditCounts: selectedRole === 'operator' && (temporaryPermission !== hadPermission || fields.has('renewCountEdit'))
+            ? temporaryPermission : undefined,
         })
         onSaved(updated)
       })
     }}>
       <label>Имя<input name="name" defaultValue={member.name} required maxLength={80} /></label>
       <label>Должность<input name="job" defaultValue={member.job} required maxLength={80} /></label>
-      <label>Роль<select name="role" defaultValue={member.role} disabled={self}>
-        {(Object.keys(roles) as Role[]).map(role => <option key={role} value={role}>{roles[role]}</option>)}
+      <label>Роль<select name="role" value={selectedRole} onChange={event => setSelectedRole(event.target.value as Role)} disabled={self}>
+        {(Object.keys(roles) as Role[]).filter(role => role !== 'admin' || user.is_owner || self).map(role => <option key={role} value={role}>{roles[role]}</option>)}
       </select></label>
       <label className="check"><input type="checkbox" name="active" defaultChecked={member.active} disabled={self} /> Доступ к команде</label>
+      {selectedRole === 'operator' && <>
+        <label className="check"><input type="checkbox" checked={temporaryPermission} onChange={event => setTemporaryPermission(event.target.checked)} /> Может исправлять подсчёт</label>
+        {temporaryPermission && hadPermission && member.count_edit_until ? <>
+          <small>Доступ до {new Date(member.count_edit_until).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</small>
+          <label className="check"><input type="checkbox" name="renewCountEdit" /> Продлить на 24 часа</label>
+        </> : <small>Разрешение действует 24 часа с момента выдачи.</small>}
+      </>}
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <button className="primary" disabled={form.busy}>Сохранить</button>
     </form>

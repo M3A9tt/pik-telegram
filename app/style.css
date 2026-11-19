@@ -130,3 +130,10 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
 .shift-history summary { cursor: pointer; min-height: 30px; color: #314977; font-weight: 650; }
 .shift-history ul { margin: 4px 0 8px; padding-inline-start: 16px; }
 .break-tag { background: #ffe3c7; color: #613a21; }
+.edit-hint { margin-bottom: 10px; }
+.quantity-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.form textarea { font: inherit; color: var(--ink); font-size: 16px; border: 1px solid #cdd9e6; border-radius: 10px; padding: 9px 10px; width: 100%; }
+.history-edit { display: flex; margin: 5px 0 0 auto; min-height: 44px; }
+.correction-history { padding: 0 0 0 18px; margin: 0; overflow-wrap: anywhere; }
+.correction-history li { margin: 0 0 10px; }
+.correction-history small { display: block; color: var(--muted); }

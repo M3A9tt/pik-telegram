@@ -29,21 +29,24 @@ export async function transaction<T>(run: (db: PoolClient) => Promise<T>): Promi
   }
 }
 
+export const countEditPermission = `(role = 'admin' OR COALESCE(count_edit_until > clock_timestamp(), false)) AS can_edit_counts`
+
 export async function member(db: Pool | PoolClient, id: string, lock = false) {
-  return (await db.query<Member>(`SELECT * FROM members WHERE id = $1${lock ? ' FOR SHARE' : ''}`, [id])).rows[0]
+  return (await db.query<Member>(`SELECT *, ${countEditPermission} FROM members WHERE id = $1${lock ? ' FOR SHARE' : ''}`, [id])).rows[0]
 }
 
 export async function countState(db: Pool | PoolClient, counterId: string, actor: string): Promise<CountState> {
   const result = await db.query<Batch & { unit: string[]; close: string[] }>(`
     SELECT b.id, b.number, b.label, b.target,
-      b.good, b.defects, last.id AS "lastItem",
+      b.good, b.defects, CASE WHEN NOT last.removed THEN last.id END AS "lastItem",
       COALESCE(last.defect, false) AS "lastItemDefect",
       ARRAY(SELECT e.tapped_at FROM events e JOIN batches p ON p.id = e.batch_id
         WHERE p.counter_id = b.counter_id AND e.actor = $2 AND e.kind = 'unit' ORDER BY e.seq DESC LIMIT 2) AS unit,
       ARRAY(SELECT e.tapped_at FROM events e JOIN batches p ON p.id = e.batch_id
         WHERE p.counter_id = b.counter_id AND e.actor = $2 AND e.kind = 'close' ORDER BY e.seq DESC LIMIT 2) AS close
     FROM batches b
-    LEFT JOIN LATERAL (SELECT u.id, EXISTS (SELECT FROM events d WHERE d.item_id = u.id) AS defect
+    LEFT JOIN LATERAL (SELECT u.id, EXISTS (SELECT FROM events d WHERE d.item_id = u.id) AS defect,
+      EXISTS (SELECT FROM count_correction_entries e WHERE e.source_id = u.id AND e.good_delta < 0) AS removed
       FROM events u WHERE u.batch_id = b.id AND u.actor = $2 AND u.kind = 'unit'
       ORDER BY u.seq DESC LIMIT 1) last ON true
     WHERE b.counter_id = $1 AND b.closed_at IS NULL
@@ -54,6 +57,8 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
 }
 
 export async function record(db: PoolClient, counterId: string, actor: Member, action: Action) {
+  // A tap and a shift transition by the same operator must agree about the break boundary.
+  await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor.id])
   const counter = (await db.query<Pick<Counter, 'target'>>('SELECT target FROM counters WHERE id = $1 FOR UPDATE', [counterId])).rows[0]
   if (!counter) throw new HttpError(404, 'Счётчик не найден')
   const prior = (await db.query(`SELECT e.actor, e.batch_id, e.kind, e.item_id, b.counter_id
@@ -65,6 +70,10 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     }
     return countState(db, counterId, actor.id)
   }
+  const tappedAt = new Date(Math.min(action.tappedAt, Date.now()))
+  const paused = await db.query(`SELECT 1 FROM shifts s JOIN shift_breaks b ON b.shift_id = s.id
+    WHERE s.actor=$1 AND (b.ended_at IS NULL OR (b.started_at <= $2 AND $2 < b.ended_at)) LIMIT 1`, [actor.id, tappedAt])
+  if (paused.rowCount) throw new HttpError(409, 'Действие не учтено. Подсчёт на перерыве приостановлен.')
   const { batch } = await countState(db, counterId, actor.id)
   if (batch.id !== action.batchId) throw new HttpError(409, 'Подсчёт изменился. Действие не учтено.')
   if (action.kind === 'unit' && batch.target !== null && batch.good >= batch.target) {
@@ -77,7 +86,6 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     if (batch.target === null) throw new HttpError(409, 'У поштучного счётчика нет партий.')
     if (batch.good !== batch.target) throw new HttpError(409, 'Норма ещё не набрана. Партия остаётся открытой.')
   }
-  const tappedAt = new Date(Math.min(action.tappedAt, Date.now()))
   await db.query('INSERT INTO events (id, batch_id, actor, kind, item_id, tapped_at) VALUES ($1,$2,$3,$4,$5,$6)',
     [action.id, batch.id, actor.id, action.kind, action.itemId ?? null, tappedAt])
   if (action.kind === 'unit') await db.query('UPDATE batches SET good = good + 1 WHERE id = $1', [batch.id])

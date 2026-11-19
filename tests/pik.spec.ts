@@ -1,4 +1,5 @@
 import { createHmac, randomUUID } from 'node:crypto'
+import { Pool } from 'pg'
 import { test, expect, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test'
 import { token } from '../playwright.config'
 import type { CountState, Counter, Member, Summary } from '../lib/types'
@@ -47,10 +48,7 @@ test('оператор считает, отмечает брак, восстан
   await page.getByLabel('Название счётчика').fill(title)
   await page.getByLabel('Годных штук в партии').fill('3')
   await page.getByRole('button', { name: 'Создать счётчик' }).click()
-  await page.getByRole('button', { name: 'Настройки счётчика' }).click()
-  await page.getByLabel('Название открытой партии').fill('Утренняя партия')
-  await page.getByRole('button', { name: 'Сохранить' }).click()
-  await expect(page.getByText('Партия №1 · Утренняя партия')).toBeVisible()
+  await expect(page.getByText('Партия №1', { exact: true })).toBeVisible()
 
   const watcher = await browser.newContext()
   const watcherPage = await watcher.newPage()
@@ -101,11 +99,11 @@ test('оператор считает, отмечает брак, восстан
   await expect(page.locator('.score strong')).toHaveText('0')
   await expect(page.locator('.timer').filter({ hasText: 'Партии' }).locator('strong')).not.toHaveText('—')
 
-  await expect(watcherPage.getByText(title + ' · №1 · Утренняя партия')).toBeVisible({ timeout: 10000 })
+  await expect(watcherPage.getByText(title + ' · №1')).toBeVisible({ timeout: 10000 })
   await expect(watcherPage.locator('.stat').filter({ hasText: 'Всего штук' }).locator('strong')).toHaveText('4')
   await expect(watcherPage.locator('.stat').filter({ hasText: 'Закрыто партий' }).locator('strong')).toHaveText('1')
   await watcherPage.getByLabel('Период').selectOption('today')
-  await expect(watcherPage.getByText(title + ' · №1 · Утренняя партия')).toBeVisible()
+  await expect(watcherPage.getByText(title + ' · №1')).toBeVisible()
   const counters = (await (await page.request.get('/api/bootstrap')).json()).counters as Counter[]
   const counter = counters.find(counter => counter.name === title)!
   const denied = await watcherPage.request.post(`/api/counters/${counter.id}/actions`, {
@@ -117,13 +115,12 @@ test('оператор считает, отмечает брак, восстан
   await watcherPage.getByLabel('Сотрудник').selectOption('900100')
   await expect(watcherPage.locator('.stat').filter({ hasText: 'Всего штук' }).locator('strong')).toHaveText('4')
 
-  const next: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
   expect((await page.request.patch('/api/counters/' + counter.id, {
-    data: { name: title + ' B', target: 5, label: 'Новая партия', batchId: next.batch.id },
+    data: { name: title + ' B', target: 5 },
   })).ok()).toBeTruthy()
   const history: Summary = await (await page.request.get('/api/summary?counter=' + counter.id)).json()
-  expect(history.batches[0]).toMatchObject({ target: 3, good: 3, defects: 1, label: 'Утренняя партия' })
-  expect(history.open[0]).toMatchObject({ target: 5, label: 'Новая партия' })
+  expect(history.batches[0]).toMatchObject({ target: 3, good: 3, defects: 1, label: '' })
+  expect(history.open[0]).toMatchObject({ target: 3, label: '' })
 
   const revoked = await page.request.patch('/api/members/' + watcherId, {
     data: { name: 'Наблюдатель Анна', job: 'Мастер', active: false, role: 'viewer' },
@@ -302,4 +299,150 @@ test('поштучный счётчик считает без нормы и не
   await page.getByLabel('Счётчик').selectOption(counter.id)
   await expect(page.locator('.stat').filter({ hasText: 'Всего штук' }).locator('strong')).toHaveText('5')
   await expect(page.getByRole('heading', { name: 'Открытые партии' })).toHaveCount(0)
+})
+
+test('владелец выдаёт админку и доверенную правку, каждая правка попадает в историю смены', async ({ page, browser }) => {
+  await open(page, 900100)
+  await expect(page.getByRole('button', { name: 'Команда' })).toBeVisible()
+  const trusted = await browser.newContext()
+  const delegate = await browser.newContext()
+  const id = Date.now()
+  const name = 'Доверенный ' + id
+  const adminName = 'Админ ' + id
+  await enroll(trusted, page.request, id, 'operator', name)
+  await enroll(delegate, page.request, id + 1, 'operator', adminName)
+  await page.getByRole('button', { name: 'Команда' }).click()
+  await page.getByRole('button', { name: new RegExp(adminName) }).click()
+  await page.getByRole('dialog').getByLabel('Роль').selectOption('admin')
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(page.getByRole('button', { name: new RegExp(adminName + '.*Администратор') })).toBeVisible()
+  expect((await delegate.request.post('/api/invites', { data: { role: 'admin' } })).status()).toBe(403)
+  expect((await delegate.request.patch('/api/members/' + id, {
+    data: { name, job: 'Смена 1', active: true, role: 'admin' },
+  })).status()).toBe(403)
+
+  const create = async (name: string, target: number | null): Promise<Counter> =>
+    (await page.request.post('/api/counters', { data: { name, target } })).json()
+  const pieces = await create('Детали ' + id, null)
+  const batches = await create('Партии ' + id, 2)
+  const count = async (counter: Counter): Promise<CountState> =>
+    (await (await trusted.request.get('/api/counters/' + counter.id)).json())
+  const postAction = (counter: Counter, batchId: string, kind: string, itemId?: string) =>
+    trusted.request.post('/api/counters/' + counter.id + '/actions',
+      { data: { id: randomUUID(), batchId, kind, itemId, tappedAt: Date.now() } })
+  const editPiece = () => {
+    const values = { good: 0, defects: 1, label: '', target: null }
+    return { expected: { ...values, good: 1, defects: 0, closed: false }, values, reason: 'Сверка остатков' }
+  }
+  const piece = (await count(pieces)).batch
+  expect((await postAction(pieces, piece.id, 'unit')).ok()).toBeTruthy()
+  const route = '/api/batches/' + piece.id
+  expect((await trusted.request.patch(route, { data: editPiece() })).status()).toBe(403)
+  expect((await page.request.patch(route, { data: editPiece() })).status()).toBe(409)
+  await page.getByRole('button', { name: new RegExp(name) }).click()
+  await page.getByLabel('Может исправлять подсчёт').check()
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(page.getByRole('button', { name: new RegExp(name + '.*Может править подсчёт') })).toBeVisible()
+  expect((await trusted.request.patch(route, { data: editPiece() })).status()).toBe(409)
+  const granted = (await (await trusted.request.get('/api/bootstrap')).json()).user as Member
+  expect(Math.abs(Date.parse(granted.count_edit_until!) - (Date.now() + 86_400_000))).toBeLessThan(10000)
+
+  const operator = await trusted.newPage()
+  await operator.goto('/')
+  await operator.getByRole('button', { name: 'Начать смену' }).click()
+  await expect(operator.getByText('Отметка ожидает сохранения')).toHaveCount(0)
+  await operator.getByLabel('Счётчик').selectOption(pieces.id)
+  const prior = await count(pieces)
+  await operator.getByRole('button', { name: 'Исправить подсчёт' }).click()
+  const form = operator.getByRole('dialog')
+  await form.getByLabel('Годные').fill('0')
+  await form.getByLabel('Брак').fill('1')
+  await form.getByLabel('Причина правки').fill('Сверка остатков')
+  await form.getByRole('button', { name: 'Сохранить правку' }).click()
+  await expect(form).toHaveCount(0)
+  await expect(operator.locator('.score strong')).toHaveText('0')
+  await expect(operator.getByRole('button', { name: 'Брак', exact: true })).toBeDisabled()
+  expect((await count(pieces)).unit).toEqual(prior.unit)
+  expect((await trusted.request.patch(route, { data: editPiece() })).status()).toBe(409)
+
+  await operator.getByLabel('Счётчик').selectOption(batches.id)
+  await operator.getByRole('button', { name: 'Редактировать партию', exact: true }).click()
+  await form.getByLabel('Название партии').fill('Проверка')
+  await form.getByLabel('Годные').fill('2')
+  await form.getByLabel('Причина правки').fill('Ручная сверка партии')
+  await form.getByRole('button', { name: 'Сохранить правку' }).click()
+  await operator.getByRole('button', { name: 'Закрыть партию' }).click()
+  await expect(operator.getByText('Партия №2', { exact: true })).toBeVisible()
+  await operator.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await operator.getByLabel('Счётчик').selectOption(batches.id)
+  await operator.getByRole('button', { name: 'Редактировать партию №1', exact: true }).click()
+  await form.getByLabel('Название партии').fill('Проверка после смены')
+  await form.getByLabel('Годные').fill('3')
+  await form.getByLabel('Причина правки').fill('Дополнительная штука')
+  await form.getByRole('button', { name: 'Сохранить правку' }).click()
+  await expect(operator.getByText(batches.name + ' · №1 · Проверка после смены')).toBeVisible()
+
+  const getSummary = async (query: string): Promise<Summary> =>
+    (await (await page.request.get('/api/summary?' + query)).json())
+  const batchSummary = await getSummary('counter=' + batches.id)
+  expect([batchSummary.good, batchSummary.closed, batchSummary.batches[0].target]).toEqual([3, 1, 2])
+  expect((await getSummary('counter=' + pieces.id + '&actor=' + id)).defects).toBe(1)
+  const audit = (await getSummary('actor=' + id)).shifts.history[0].corrections
+  expect(audit.map(item => item.reason)).toEqual(['Дополнительная штука', 'Ручная сверка партии', 'Сверка остатков'])
+  expect(audit[2]).toMatchObject({ before: { good: 1, defects: 0 }, after: { good: 0, defects: 1 } })
+
+  const expiry = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  try {
+    await expiry.query("UPDATE members SET count_edit_until=now() - interval '1 second' WHERE id=$1", [String(id)])
+    expect((await trusted.request.patch(route, { data: editPiece() })).status()).toBe(403)
+  } finally { await expiry.end() }
+  expect((await delegate.request.post('/api/shift/actions', {
+    data: { id: randomUUID(), kind: 'start', expected: null, tappedAt: Date.now() },
+  })).ok()).toBeTruthy()
+  const adminEdit = await delegate.request.patch(route, {
+    data: { expected: { good: 0, defects: 1, label: '', target: null, closed: false },
+      values: { good: 2, defects: 1, label: '', target: null }, reason: 'Административная сверка' },
+  })
+  expect(adminEdit.ok(), await adminEdit.text()).toBeTruthy()
+
+  await page.getByRole('button', { name: new RegExp(name) }).click()
+  await page.getByLabel('Может исправлять подсчёт').uncheck()
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect((await trusted.request.patch(route, { data: editPiece() })).status()).toBe(403)
+  await page.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await page.getByRole('button', { name: 'Смены', exact: true }).click()
+  await page.getByLabel('Сотрудник').selectOption(String(id))
+  await page.getByText('Правки подсчёта (3)').click()
+  await expect(page.getByText('Причина · Сверка остатков')).toBeVisible()
+  await Promise.all([trusted.close(), delegate.close()])
+})
+
+test('во время перерыва тап и закрытие блокируются лично, включая задержанный запрос', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const id = Date.now()
+  await enroll(page.context(), admin.request, id, 'operator', 'На перерыве')
+  const counter: Counter = await (await admin.request.post('/api/counters', { data: { name: 'Пауза ' + id, target: 1 } })).json()
+  const endpoint = '/api/counters/' + counter.id
+  const state: CountState = await (await page.request.get(endpoint)).json()
+  const act = (who: APIRequestContext, kind: string, tappedAt = Date.now()) => who.post(endpoint + '/actions', {
+    data: { kind, tappedAt, batchId: state.batch.id, id: randomUUID() },
+  })
+  await page.goto('/')
+  await page.getByLabel('Счётчик').selectOption(counter.id)
+  await page.getByRole('button', { name: 'Начать смену' }).click()
+  await page.getByRole('button', { name: 'Начать перерыв' }).click()
+  await expect(page.getByRole('button', { name: 'Подсчёт на паузе' })).toBeDisabled()
+  await expect(page.getByRole('status')).toHaveCount(0)
+  const during = Date.now()
+  expect((await act(page.request, 'unit', during)).status()).toBe(409)
+  expect((await act(admin.request, 'unit')).ok()).toBeTruthy()
+  expect((await act(page.request, 'close')).status()).toBe(409)
+  await page.getByRole('button', { name: 'Продолжить' }).click()
+  await expect(page.getByRole('status')).toHaveCount(0)
+  expect((await act(page.request, 'close', during)).status()).toBe(409)
+  await page.getByRole('button', { name: 'Закрыть партию' }).click()
+  await expect(page.getByText('Партия №2', { exact: true })).toBeVisible()
+  await admin.close()
 })

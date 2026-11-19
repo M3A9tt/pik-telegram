@@ -28,6 +28,10 @@ export async function api<T>(path: string, method = 'GET', data?: unknown): Prom
 type CounterEntry = Action & { counter: string }
 export type Queued = CounterEntry | ShiftAction
 
+export function onBreak(state: ShiftState | undefined) {
+  return state?.last?.endedAt === null && state.last.breaks.some(period => period.endedAt === null)
+}
+
 export function projectShift(base: ShiftState, queue: Queued[], member: Member): ShiftState {
   let state = base
   for (const event of queue) {

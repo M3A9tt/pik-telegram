@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { Clock3, Pause, Play, Square } from 'lucide-react'
 import { duration } from '../lib/client'
-import type { Shift, ShiftKind, ShiftReport, ShiftState } from '../lib/types'
+import type { CountValues, Shift, ShiftKind, ShiftReport, ShiftState } from '../lib/types'
 import { Dialog } from './dialog'
 
 const time = (date: string) => new Date(date).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
@@ -56,6 +56,12 @@ export function ShiftPanel({ state, clock, error, pending, onMark }: {
   </section>
 }
 
+function correctedValues(values: CountValues) {
+  const items = [`Годные ${values.good}`, `брак ${values.defects}`]
+  if (values.target !== null) items.unshift(values.label ? `«${values.label}», норма ${values.target}` : `Норма ${values.target}`)
+  return items.join(' · ')
+}
+
 export function ShiftHistory({ report, offset, setOffset }: { report: ShiftReport; offset: number; setOffset: (offset: number) => void }) {
   // Open intervals advance with the summary's refresh.
   const now = Date.now()
@@ -85,6 +91,16 @@ export function ShiftHistory({ report, offset, setOffset }: { report: ShiftRepor
           <ul>{shift.breaks.map(period => <li key={period.id}>
             {dateTime(period.startedAt)} — {period.endedAt ? dateTime(period.endedAt) : 'идёт'}
           </li>)}</ul>
+        </details>}
+        {shift.corrections.length > 0 && <details>
+          <summary>Правки подсчёта ({shift.corrections.length})</summary>
+          <ol className="correction-history">{shift.corrections.map(edit => <li key={edit.id}>
+            <b>{edit.counterName}{edit.after.target !== null ? ` · Партия №${edit.number}` : ''}</b>
+            <small>{dateTime(edit.at)}</small>
+            <div>Было · {correctedValues(edit.before)}</div>
+            <div>Стало · {correctedValues(edit.after)}</div>
+            <div>Причина · {edit.reason}</div>
+          </li>)}</ol>
         </details>}
       </article>
     })}</div>

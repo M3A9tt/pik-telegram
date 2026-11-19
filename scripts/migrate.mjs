@@ -8,7 +8,7 @@ try {
   await db.query('BEGIN')
   await db.query('SELECT pg_advisory_xact_lock(741060112)')
   await db.query('CREATE TABLE IF NOT EXISTS pik_migrations (version integer PRIMARY KEY)')
-  const migrations = ['schema.sql', 'batch-totals.sql', 'shifts.sql', 'piece-counters.sql']
+  const migrations = ['schema.sql', 'batch-totals.sql', 'shifts.sql', 'piece-counters.sql', 'count-corrections.sql']
   for (const [index, file] of migrations.entries()) {
     const version = index + 1
     if ((await db.query('SELECT FROM pik_migrations WHERE version = $1', [version])).rowCount) continue

@@ -2,7 +2,8 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { session, setSession, telegramIdentity } from '../../../lib/auth'
-import { countState, database, HttpError, member, record, transaction } from '../../../lib/db'
+import { correctCount } from '../../../lib/corrections'
+import { countEditPermission, countState, database, HttpError, member, record, transaction } from '../../../lib/db'
 import { summary } from '../../../lib/summary'
 import { recordShift, shiftReport, shiftState } from '../../../lib/shifts'
 import { shiftKinds, type Member, type Role } from '../../../lib/types'
@@ -14,6 +15,8 @@ const id = z.uuid()
 const text = z.string().trim().min(1).max(80)
 const label = z.string().trim().max(80)
 const target = z.number().int().min(1).max(1_000_000)
+const quantity = z.number().int().min(0).max(2_147_483_647)
+const countValues = z.object({ label, target: target.nullable(), good: quantity, defects: quantity })
 const role = z.enum(['admin', 'operator', 'viewer'])
 const todayCutoff = Date.UTC(2020, 0, 1)
 const tapTime = z.number().int().min(todayCutoff).max(8_640_000_000_000_000)
@@ -73,7 +76,7 @@ async function handle(request: NextRequest, context: Context) {
     if (route === 'bootstrap' && method === 'GET') {
       if (user?.active) {
         const counters = (await db.query('SELECT * FROM counters ORDER BY name, id')).rows
-        return json({ user, counters })
+        return json({ user: { ...user, is_owner: user.id === process.env.PIK_ADMIN_TELEGRAM_ID }, counters })
       }
       if (user) throw new HttpError(403, 'Доступ к команде закрыт. Обратитесь к администратору.')
       const valid = identity.invite && (await db.query(
@@ -96,7 +99,7 @@ async function handle(request: NextRequest, context: Context) {
           throw new HttpError(403, 'Приглашение недействительно или уже использовано.')
         }
         const result = await client.query<Member>(`INSERT INTO members (id,name,job,role)
-          VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING *`, [identity.id,input.name,input.job,invite.role])
+          VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING *, ${countEditPermission}`, [identity.id,input.name,input.job,invite.role])
         if (!result.rows[0]) return allow(await member(client, identity.id, true))
         await client.query('UPDATE invites SET used_by=$2 WHERE key=$1', [identity.invite, identity.id])
         return result.rows[0]
@@ -106,7 +109,7 @@ async function handle(request: NextRequest, context: Context) {
 
     allow(user)
     if (route === 'members' && method === 'GET') {
-      const statement = user.role === 'admin' ? 'SELECT * FROM members ORDER BY name, id' :
+      const statement = user.role === 'admin' ? `SELECT *, ${countEditPermission} FROM members ORDER BY name, id` :
         'SELECT id, name, job FROM members ORDER BY name, id'
       return json((await db.query(statement)).rows)
     }
@@ -131,7 +134,7 @@ async function handle(request: NextRequest, context: Context) {
         shiftOffset: z.coerce.number().int().min(0).max(100000).default(0),
         offset: z.coerce.number().int().min(0).max(100000).default(0),
       }).parse(Object.fromEntries(request.nextUrl.searchParams))
-      const [counts, shifts] = await Promise.all([summary(input), shiftReport(db, input)])
+      const [counts, shifts] = await Promise.all([summary(input), shiftReport(db, input, user.role === 'admin' ? '*' : user.role === 'operator' ? user.id : null)])
       return json({ ...counts, shifts })
     }
 
@@ -147,6 +150,22 @@ async function handle(request: NextRequest, context: Context) {
         const operator = allow(await member(client, identity.id, true), 'operator')
         return record(client, counter, operator, input)
       }))
+    }
+
+    if (path[0] === 'batches' && path.length === 2 && method === 'PATCH') {
+      const batch = id.parse(path[1])
+      const edit = z.object({
+        expected: countValues.extend({ closed: z.boolean() }),
+        values: countValues, reason: z.string().trim().min(3).max(300),
+      }).parse(await body(request))
+      await transaction(async client => {
+        const editor = allow(await member(client, identity.id, true))
+        if (!editor.can_edit_counts) {
+          throw new HttpError(403, 'Право исправлять подсчёт выдаёт администратор.')
+        }
+        await correctCount(client, editor.id, batch, edit)
+      })
+      return json({ ok: true })
     }
 
     if (route === 'counters' && method === 'POST') {
@@ -165,19 +184,14 @@ async function handle(request: NextRequest, context: Context) {
     if (path[0] === 'counters' && path.length === 2 && method === 'PATCH') {
       allow(user, 'admin')
       const counter = id.parse(path[1])
-      const input = z.object({ name: text, target: target.nullable(), label, batchId: id }).parse(await body(request))
+      const input = z.strictObject({ name: text, target: target.nullable() }).parse(await body(request))
       return json(await transaction(async client => {
         allow(await member(client, identity.id, true), 'admin')
-        if (!(await client.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [counter])).rowCount) {
-          throw new HttpError(404, 'Счётчик не найден.')
-        }
-        const { batch } = await countState(client, counter, identity.id)
-        if (batch.id !== input.batchId) throw new HttpError(409, 'Партию уже закрыли. Откройте настройки снова.')
-        if ((input.target === null) !== (batch.target === null)) {
+        const current = (await client.query('SELECT target FROM counters WHERE id=$1 FOR UPDATE', [counter])).rows[0]
+        if (!current) throw new HttpError(404, 'Счётчик не найден.')
+        if ((input.target === null) !== (current.target === null)) {
           throw new HttpError(409, 'Для другого режима создайте отдельный счётчик.')
         }
-        if (input.target !== null && input.target < batch.good) throw new HttpError(409, 'Норма ниже числа уже набранных годных.')
-        await client.query('UPDATE batches SET target=$2,label=$3 WHERE id=$1', [batch.id, input.target, input.target === null ? '' : input.label])
         return (await client.query('UPDATE counters SET name=$2,target=$3 WHERE id=$1 RETURNING *',
           [counter, input.name, input.target])).rows[0]
       }))
@@ -191,6 +205,9 @@ async function handle(request: NextRequest, context: Context) {
       const invite = randomBytes(24).toString('base64url')
       return json(await transaction(async client => {
         allow(await member(client, identity.id, true), 'admin')
+        if (inviteRole === 'admin' && identity.id !== process.env.PIK_ADMIN_TELEGRAM_ID) {
+          throw new HttpError(403, 'Приглашать администраторов может только владелец.')
+        }
         await client.query('INSERT INTO invites (key,role) VALUES ($1,$2)', [invite, inviteRole])
         return { url: `https://t.me/${bot}?startapp=${invite}` }
       }), 201)
@@ -199,18 +216,29 @@ async function handle(request: NextRequest, context: Context) {
     if (path[0] === 'members' && path.length === 2 && method === 'PATCH') {
       allow(user, 'admin')
       const targetId = z.string().regex(/^\d{1,20}$/).parse(path[1])
-      const input = z.object({ name: text, job: text, role, active: z.boolean() }).parse(await body(request))
+      const input = z.object({ name: text, job: text, role, active: z.boolean(), canEditCounts: z.boolean().optional() }).parse(await body(request))
       return json(await transaction(async client => {
         // Lock administrative changes in a consistent order before accessing member rows.
         await client.query('SELECT pg_advisory_xact_lock(741060113)')
         allow(await member(client, identity.id, true), 'admin')
+        const current = await member(client, targetId)
+        if (!current) throw new HttpError(404, 'Сотрудник не найден.')
+        const owner = identity.id === process.env.PIK_ADMIN_TELEGRAM_ID
+        if (!owner && targetId !== identity.id && (current.role === 'admin' || input.role === 'admin')) {
+          throw new HttpError(403, 'Назначать и отзывать администраторов может только владелец.')
+        }
         const protectedMember = targetId === identity.id || targetId === process.env.PIK_ADMIN_TELEGRAM_ID
         if (protectedMember && (!input.active || input.role !== 'admin')) {
           throw new HttpError(409, 'Этому администратору нужно сохранить доступ.')
         }
         const updated = (await client.query<Member>(
-          'UPDATE members SET name=$2,job=$3,role=$4,active=$5 WHERE id=$1 RETURNING *',
-          [targetId, input.name, input.job, input.role, input.active],
+          `UPDATE members SET name=$2,job=$3,role=$4,active=$5,
+            count_edit_until=CASE
+              WHEN $4 <> 'operator' OR NOT $5 OR $6::boolean IS FALSE THEN NULL
+              WHEN $6::boolean IS TRUE THEN clock_timestamp() + interval '24 hours'
+              ELSE count_edit_until END
+            WHERE id=$1 RETURNING *, ${countEditPermission}`,
+          [targetId, input.name, input.job, input.role, input.active, input.canEditCounts],
         )).rows[0]
         if (!updated) throw new HttpError(404, 'Сотрудник не найден.')
         return updated

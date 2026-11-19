@@ -1,10 +1,10 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, BarChart3, ChevronDown, CircleAlert, Clock3, Layers3, Plus, ScanLine, Settings2, UsersRound } from 'lucide-react'
-import { ApiError, api, duration, message, projected, projectShift, type Queued } from '../lib/client'
-import type { Batch, CountState, Counter, Kind, Member, ShiftKind, ShiftState } from '../lib/types'
-import { CounterEditor, Join, SummaryPanel, Team } from './panels'
+import { Activity, BarChart3, ChevronDown, CircleAlert, Clock3, Layers3, Pencil, Plus, ScanLine, Settings2, UsersRound } from 'lucide-react'
+import { ApiError, api, duration, message, onBreak, projected, projectShift, type Queued } from '../lib/client'
+import type { CountEdit, CountState, Counter, Kind, Member, ShiftKind, ShiftState } from '../lib/types'
+import { CountEditor, CounterEditor, Join, SummaryPanel, Team } from './panels'
 import { Dialog } from './dialog'
 import { ShiftPanel } from './shifts'
 
@@ -24,7 +24,7 @@ export default function Home() {
   const [shift, setShift] = useState<ShiftState>()
   const [shiftError, setShiftError] = useState('')
   const [retrying, setRetrying] = useState(false)
-  const [modal, setModal] = useState<'create' | { edit: { counter: Counter; batch: Batch } } | { item: string; batch: string }>()
+  const [modal, setModal] = useState<'create' | { edit: Counter } | { correction: CountEdit; counterId: string } | { item: string; batch: string }>()
   const [clock, setClock] = useState(() => Date.now())
   const queueRef = useRef<Queued[]>([])
   const worker = useRef(false)
@@ -217,7 +217,7 @@ export default function Home() {
   }
 
   function add(kind: Kind, batchId: string, itemId?: string) {
-    if (!counterId || !states[counterId]) return
+    if (!counterId || !states[counterId] || !shift || !user || onBreak(projectShift(shift, queueRef.current, user))) return
     const view = projected(states[counterId], queueRef.current, counterId)
     const pendingClose = queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId && entry.kind === 'close')
     if (pendingClose || view.batch.id !== batchId) return
@@ -242,6 +242,11 @@ export default function Home() {
   const pendingHere = queue.some(item => 'counter' in item && item.batchId === batch?.id)
   const target = batch?.target ?? null
   const full = batch && target !== null && batch.good >= target
+  const shiftView = shift && user ? projectShift(shift, queue, user) : undefined
+  const paused = onBreak(shiftView)
+  const countBlocked = !shiftView || paused
+  const canEdit = Boolean(user && (user.role === 'admin' ||
+    (user.count_edit_until && Date.parse(user.count_edit_until) > clock)))
 
   return <div className="shell">
     <header className="header">
@@ -265,13 +270,13 @@ export default function Home() {
         {queue.length > 0 && <div className="pending" role="status">{retrying ? 'Ожидают связи' : 'Сохраняются'} · {queue.length}</div>}
         {tab === 'count' && <section>
           <h1>Подсчёт</h1>
-          <ShiftPanel state={shift && projectShift(shift, queue, user)} clock={clock}
+          <ShiftPanel state={shiftView} clock={clock}
             error={shiftError} pending={queue.some(item => !('counter' in item))} onMark={markShift} />
           {selected ? <div className="counter-select">
             <label><span className="sr-only">Счётчик</span><Layers3 size={19} /><select value={selected.id} onChange={event => selectCounter(event.target.value)}>
               {counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select><ChevronDown size={16} /></label>
-            {user.role === 'admin' && <button className="icon-button" aria-label="Настройки счётчика" disabled={!batch} onClick={() => batch && setModal({ edit: { counter: selected, batch } })}><Settings2 size={20} /></button>}
+            {user.role === 'admin' && <button className="icon-button" aria-label="Настройки счётчика" onClick={() => setModal({ edit: selected })}><Settings2 size={20} /></button>}
           </div> : <div className="card empty"><h2>Пока нет счётчиков</h2><p>{user.role === 'admin' ? 'Создайте поштучный счётчик или счётчик по партиям.' : 'Администратор добавит счётчик, и здесь появится подсчёт.'}</p></div>}
           {batch && view && <><div className="count-card">
             <div className="batch-top"><span><Layers3 size={16} /> {target === null ? 'Поштучный подсчёт' : `Партия №${batch.number}${batch.label ? ' · ' + batch.label : ''}`}</span><span className={'status ' + (full ? 'ready' : '')}>{full ? 'Норма набрана' : 'В работе'}</span></div>
@@ -284,19 +289,25 @@ export default function Home() {
             <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} />
             {target !== null && <Timer title="Партии" icon={<Clock3 size={16} />} stamps={view.close} clock={clock} />}
           </div></>}
+          {canEdit && selected && batch && <button className="link-button" disabled={pendingHere || countBlocked} onClick={() => setModal({
+            counterId: selected.id, correction: { id: batch.id, number: batch.number, closed: false,
+              values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects } },
+          })}><Pencil size={17} />{target === null ? 'Исправить подсчёт' : 'Редактировать партию'}</button>}
           {selected && !batch && <div className="card empty">Загружаем счётчик…</div>}
           {user.role === 'admin' && <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>}
         </section>}
-        {tab === 'summary' && <SummaryPanel counters={counters} onForbidden={setFatal} />}
+        {tab === 'summary' && <SummaryPanel counters={counters} canEdit={canEdit} onForbidden={setFatal} />}
         {tab === 'team' && user.role === 'admin' && <Team user={user} />}
       </main>
       <div className="dock">
         {tab === 'count' && batch && <div className="actions">
-          <button className="defect-action" disabled={!batch.lastItem || batch.lastItemDefect || pendingClose}
+          <button className="defect-action" disabled={countBlocked || !batch.lastItem || batch.lastItemDefect || pendingClose}
             onClick={() => batch.lastItem && setModal({ item: batch.lastItem, batch: batch.id })}><CircleAlert size={19} /> Брак</button>
-          {full
-            ? <button className="primary tap" disabled={pendingHere} onClick={() => add('close', batch.id)}><Layers3 size={24} />{pendingHere ? 'Сохраняем…' : 'Закрыть партию'}</button>
-            : <button className="primary tap" disabled={pendingClose} onClick={() => add('unit', batch.id)}><Plus size={26} />1 штука</button>}
+          {paused
+            ? <button className="primary tap" disabled>Подсчёт на паузе</button>
+            : full
+            ? <button className="primary tap" disabled={countBlocked || pendingHere} onClick={() => add('close', batch.id)}><Layers3 size={24} />{pendingHere ? 'Сохраняем…' : 'Закрыть партию'}</button>
+            : <button className="primary tap" disabled={countBlocked || pendingClose} onClick={() => add('unit', batch.id)}><Plus size={26} />1 штука</button>}
         </div>}
         <nav aria-label="Разделы">
           {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => setTab('count')}><ScanLine size={21} />Подсчёт</button>}
@@ -311,6 +322,11 @@ export default function Home() {
         selectCounter(item.id)
         await loadCounter(item.id)
         setModal(undefined)
+      }} />}
+    {typeof modal === 'object' && 'correction' in modal && <CountEditor edit={modal.correction}
+      onClose={() => setModal(undefined)} onSaved={() => {
+        setModal(undefined)
+        void loadCounter(modal.counterId).catch(error => notify({ text: message(error), tone: 'error' }))
       }} />}
     {typeof modal === 'object' && 'item' in modal && <Dialog title="Отметить брак?" onClose={() => setModal(undefined)}>
       <p>Последняя штука, которую вы добавили, перейдёт из годных в брак. Общее количество штук сохранится.</p>
