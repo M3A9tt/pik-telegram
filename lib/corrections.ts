@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import type { PoolClient } from 'pg'
-import { HttpError, member } from './db'
-import type { CounterMode, CountValues, DefectDetails, Member } from './types'
+import type { Pool, PoolClient } from 'pg'
+import { HttpError } from './db'
+import type { CorrectionReport, CounterMode, CountValues, DefectDetails, Member, SharedCorrection } from './types'
 
 export async function correctCount(db: PoolClient, editor: Member, batchId: string, edit: {
   expected: CountValues & { closed: boolean; mode?: CounterMode; modeVersion?: number }
@@ -28,7 +28,7 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
     [batchId],
   )).rows[0]
   if (!counter) throw new HttpError(404, 'Запись подсчёта не найдена.')
-  const advanced = (await member(db, actor))?.can_edit_counts === true
+  const advanced = editor.can_edit_counts
   if (!advanced && (edit.action === 'mode' || edit.action === 'delete')) {
     throw new HttpError(403, 'Для этой правки нужно разрешение администратора.')
   }
@@ -53,7 +53,6 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
        closed_at AS "closedAt",deleted_at AS "deletedAt" FROM batches WHERE id=$1`, [batchId],
   )).rows[0]
   if (current.deletedAt) throw new HttpError(409, 'Эту партию уже удалили.')
-  if (!advanced && current.closedAt) throw new HttpError(403, 'Закрытую партию может исправить администратор или доверенный оператор.')
   const expected = edit.expected
   const changedValues = current.good !== expected.good || current.defects !== expected.defects ||
     current.target !== expected.target || current.label !== expected.label
@@ -155,7 +154,7 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
         WHERE c.batch_id = $2
       ), remaining AS (
         SELECT source_id, actor, source_at, sum(good) AS good, sum(defects) AS defects
-        FROM contributions WHERE $5::boolean OR actor = $6
+        FROM contributions
         GROUP BY source_id, actor, source_at
         HAVING sum(good) > 0 OR sum(defects) > 0
       ), allocations AS (
@@ -169,10 +168,9 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
         WHERE good_delta <> 0 OR defects_delta <> 0 RETURNING good_delta, defects_delta
       )
       SELECT COALESCE(sum(good_delta), 0)::int AS good, COALESCE(sum(defects_delta), 0)::int AS defects FROM inserted
-    `, [id, batchId, Math.max(0, -good), Math.max(0, -defects), advanced, actor])).rows[0]
+    `, [id, batchId, Math.max(0, -good), Math.max(0, -defects)])).rows[0]
     if (removed.good !== Math.min(good, 0) || removed.defects !== Math.min(defects, 0)) {
-      throw new HttpError(409, advanced ? 'Итог изменился. Откройте редактирование снова.' :
-        'Из общего подсчёта можно убрать только свои годные и брак.')
+      throw new HttpError(409, 'Итог изменился. Откройте редактирование снова.')
     }
   }
   if (good > 0 || defects > 0) {
@@ -190,4 +188,33 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
   if (scanChanged) {
     await db.query('UPDATE counters SET scan_reminder=$2 WHERE id=$1', [counter.id, edit.scanReminder])
   }
+}
+
+
+export async function countHistory(db: Pool, filters: {
+  counter?: string; actor?: string; from?: string; to?: string; offset: number
+}): Promise<CorrectionReport> {
+  const result = await db.query<SharedCorrection>(`
+    WITH recent AS (
+      SELECT c.*,b.number FROM count_corrections c JOIN batches b ON b.id=c.batch_id
+      WHERE ($1::uuid IS NULL OR b.counter_id=$1)
+        AND ($2::text IS NULL OR c.editor=$2)
+        AND ($3::timestamptz IS NULL OR c.recorded_at >= $3)
+        AND ($4::timestamptz IS NULL OR c.recorded_at < $4)
+      ORDER BY c.recorded_at DESC,c.id DESC LIMIT 31 OFFSET $5
+    )
+    SELECT c.id,c.number,c.counter_name AS "counterName",c.recorded_at AS at,c.reason,c.action,
+      c.before_values AS before,c.after_values AS after,m.name AS "editorName",ARRAY(
+        SELECT collaborator.name FROM members collaborator
+        JOIN (
+          SELECT e.actor AS id FROM events e WHERE e.batch_id=c.batch_id AND e.recorded_at <= c.recorded_at
+          UNION
+          SELECT earlier.editor FROM count_corrections earlier WHERE earlier.batch_id=c.batch_id
+            AND (earlier.recorded_at,earlier.id) < (c.recorded_at,c.id)
+        ) people ON people.id=collaborator.id
+        WHERE collaborator.id<>c.editor ORDER BY collaborator.name,collaborator.id
+      ) AS "otherParticipants"
+    FROM recent c JOIN members m ON m.id=c.editor ORDER BY c.recorded_at DESC,c.id DESC
+  `, [filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset])
+  return { history: result.rows.slice(0, 30), more: result.rows.length > 30 }
 }

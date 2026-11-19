@@ -20,7 +20,7 @@ export default function Home() {
   const [fatal, setFatal] = useState('')
   const [notice, notify] = useState<Notice>()
   const [tab, setTab] = useState<Tab>('count')
-  const [summaryDefects, setSummaryDefects] = useState(false)
+  const [summaryView, setSummaryView] = useState<'count' | 'defects' | 'corrections'>('count')
   const [recentDefect, setRecentDefect] = useState<{ counter: string; code: string }>()
   const [profileId, setProfileId] = useState('')
   const [profileBack, setProfileBack] = useState<Exclude<Tab, 'profile'>>('count')
@@ -409,14 +409,17 @@ export default function Home() {
               <Layers3 size={17} /> Массовый ввод партий
             </button>}
           </>}
+          {selected && <button className="link-button" onClick={() => { setSummaryView('corrections'); setTab('summary') }}>
+            <Clock3 size={17} /> История правок
+          </button>}
           {recentDefect && recentDefect.counter === counterId && <div className="card recent-defect" aria-live="polite">
             <strong>Брак записан · {recentDefect.code}</strong>
-            <button className="link-button" onClick={() => { setSummaryDefects(true); setTab('summary') }}>Отчёт о браке</button>
+            <button className="link-button" onClick={() => { setSummaryView('defects'); setTab('summary') }}>Отчёт о браке</button>
           </div>}
           {selected && !batch && <div className="card empty">Загружаем счётчик…</div>}
           <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>
         </section>}
-        {tab === 'summary' && <SummaryPanel counters={counters} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} openDefects={summaryDefects} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
+        {tab === 'summary' && <SummaryPanel counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
         {tab === 'team' && user.role === 'admin' && <Team user={user} onOpenProfile={openProfile} />}
         {tab === 'profile' && <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} />}
       </main>
@@ -440,7 +443,7 @@ export default function Home() {
         </div>}
         <nav aria-label="Разделы">
           {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => setTab('count')}><ScanLine size={21} />Подсчёт</button>}
-          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { if (tab !== 'summary') setSummaryDefects(false); setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><BarChart3 size={21} />Сводка</button>
+          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { if (tab !== 'summary') setSummaryView('count'); setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><BarChart3 size={21} />Сводка</button>
           {user.role === 'admin' && <button aria-current={tab === 'team' ? 'page' : undefined} onClick={() => setTab('team')}><UsersRound size={21} />Команда</button>}
           <button aria-current={tab === 'profile' && profileId === user.id ? 'page' : undefined} onClick={() => openProfile(user.id)}><UserRound size={21} />Профиль</button>
         </nav>

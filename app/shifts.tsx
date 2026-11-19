@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { Clock3, Pause, Play, Square } from 'lucide-react'
 import { duration } from '../lib/client'
-import { counterModes, type Correction, type CountValues, type Shift, type ShiftKind, type ShiftReport, type ShiftState } from '../lib/types'
+import { counterModes, type Correction, type CorrectionReport, type CountValues, type Shift, type ShiftKind, type ShiftReport, type ShiftState } from '../lib/types'
 import { Dialog } from './dialog'
 
 const time = (date: string) => new Date(date).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
@@ -64,6 +64,36 @@ function correctedValues(values: CountValues & Pick<Correction['after'], 'mode' 
   return items.join(' · ')
 }
 
+function CorrectionDetails({ edit }: { edit: Correction }) {
+  return <>
+    <b>{edit.counterName}{(edit.after.target ?? edit.before.target) !== null ? ` · Партия №${edit.number}` : ''}</b>
+    <small>{dateTime(edit.at)}{edit.action === 'add' ? ' · Внесён готовый подсчёт' : edit.action === 'delete' ? ' · Удаление партии' : edit.action === 'mode' ? ' · Смена типа подсчёта' : ''}</small>
+    <div>Было · {correctedValues(edit.before)}</div>
+    <div>Стало · {correctedValues(edit.after)}</div>
+    <div>Причина · {edit.reason}</div>
+  </>
+}
+
+export function CountHistory({ report, offset, setOffset }: {
+  report: CorrectionReport; offset: number; setOffset: (offset: number) => void
+}) {
+  return <>
+    <h2>История правок</h2>
+    {!report.history.length && <p className="empty card">За выбранный период правок нет.</p>}
+    <div className="list">{report.history.map(edit => <article className="list-row card" key={edit.id}>
+      <div className="correction-history">
+        <CorrectionDetails edit={edit} />
+        <div><b>Исправил · {edit.editorName}</b></div>
+        {edit.otherParticipants.length > 0 && <div>Также участвовали · {edit.otherParticipants.join(', ')}</div>}
+      </div>
+    </article>)}</div>
+    {(offset > 0 || report.more) && <div className="pagination">
+      <button className="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 30))}>Назад</button>
+      <button className="secondary" disabled={!report.more} onClick={() => setOffset(offset + 30)}>Ещё правки</button>
+    </div>}
+  </>
+}
+
 export function ShiftHistory({ report, offset, setOffset }: { report: ShiftReport; offset: number; setOffset: (offset: number) => void }) {
   // Open intervals advance with the summary's refresh.
   const now = Date.now()
@@ -97,11 +127,7 @@ export function ShiftHistory({ report, offset, setOffset }: { report: ShiftRepor
         {shift.corrections.length > 0 && <details>
           <summary>Правки подсчёта ({shift.corrections.length})</summary>
           <ol className="correction-history">{shift.corrections.map(edit => <li key={edit.id}>
-            <b>{edit.counterName}{edit.after.target !== null ? ` · Партия №${edit.number}` : ''}</b>
-            <small>{dateTime(edit.at)}{edit.action === 'add' ? ' · Внесён готовый подсчёт' : edit.action === 'delete' ? ' · Удаление партии' : edit.action === 'mode' ? ' · Смена типа подсчёта' : ''}</small>
-            <div>Было · {correctedValues(edit.before)}</div>
-            <div>Стало · {correctedValues(edit.after)}</div>
-            <div>Причина · {edit.reason}</div>
+            <CorrectionDetails edit={edit} />
           </li>)}</ol>
         </details>}
       </article>

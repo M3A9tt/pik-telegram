@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { session, setSession, telegramIdentity } from '../../../lib/auth'
 import { createCounters, fillBatches, once } from '../../../lib/bulk'
-import { correctCount } from '../../../lib/corrections'
+import { correctCount, countHistory } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, transaction } from '../../../lib/db'
 import { editDefect, findDefect } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
@@ -163,10 +163,14 @@ async function handle(request: NextRequest, context: Context) {
         from: z.iso.datetime({ offset: true }).optional(), to: z.iso.datetime({ offset: true }).optional(),
         shiftOffset: z.coerce.number().int().min(0).max(100000).default(0),
         offset: z.coerce.number().int().min(0).max(100000).default(0),
-        detail: z.enum(['defects']).optional(),
+        detail: z.enum(['defects', 'corrections']).optional(),
       }).parse(Object.fromEntries(request.nextUrl.searchParams))
-      const [counts, shifts] = await Promise.all([summary(input, user), shiftReport(db, input, user.role === 'admin' ? '*' : user.role === 'operator' ? user.id : null)])
-      return json({ ...counts, shifts })
+      const [counts, shifts, correctionReport] = await Promise.all([
+        summary(input, user),
+        shiftReport(db, input, user.role === 'admin' ? '*' : user.role === 'operator' ? user.id : null),
+        input.detail === 'corrections' ? countHistory(db, input) : undefined,
+      ])
+      return json({ ...counts, shifts, correctionReport })
     }
 
     if (path[0] === 'counters' && path.length === 2 && method === 'GET') {

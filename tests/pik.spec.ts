@@ -355,9 +355,9 @@ test('владелец выдаёт админку и доверенную пр�
   expect((await trusted.request.patch(route, { data: privilegedEdit() })).status()).toBe(403)
   expect((await page.request.patch(route, { data: editPiece() })).status()).toBe(409)
   await page.getByRole('button', { name: new RegExp(name) }).click()
-  await page.getByLabel('Может исправлять подсчёт').check()
+  await page.getByLabel('Расширенные права на партии').check()
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
-  await expect(page.getByRole('button', { name: new RegExp(name + '.*Может править подсчёт') })).toBeVisible()
+  await expect(page.getByRole('button', { name: new RegExp(name + '.*Расширенные права на партии') })).toBeVisible()
   expect((await trusted.request.patch(route, { data: editPiece() })).status()).toBe(409)
   const granted = (await (await trusted.request.get('/api/bootstrap')).json()).user as Member
   expect(Math.abs(Date.parse(granted.count_edit_until!) - (Date.now() + 86_400_000))).toBeLessThan(10000)
@@ -424,7 +424,7 @@ test('владелец выдаёт админку и доверенную пр�
   expect(adminEdit.ok(), await adminEdit.text()).toBeTruthy()
 
   await page.getByRole('button', { name: new RegExp(name) }).click()
-  await page.getByLabel('Может исправлять подсчёт').uncheck()
+  await page.getByLabel('Расширенные права на партии').uncheck()
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   expect((await trusted.request.patch(route, { data: privilegedEdit() })).status()).toBe(403)
@@ -664,11 +664,12 @@ test('счётчик оператора виден всей команде и д
     data: { id: randomUUID(), kind: 'start', expected: null, tappedAt: Date.now() },
   })).ok()).toBeTruthy()
   const values = { label: '', target: null, good: 3, defects: 0 }
-  const edit = (request: APIRequestContext, good: number) => request.patch('/api/batches/' + state.batch.id, {
-    data: { expected: { ...values, closed: false }, values: { ...values, good }, reason: 'Сверка общего подсчёта' },
+  const edit = (request: APIRequestContext, before: number, after: number) => request.patch('/api/batches/' + state.batch.id, {
+    data: { expected: { ...values, good: before, closed: false }, values: { ...values, good: after }, reason: 'Сверка общего подсчёта' },
   })
-  expect((await edit(page.request, 1)).status()).toBe(409)
-  expect((await edit(other.request, 4)).ok()).toBeTruthy()
+  expect((await edit(viewer.request, 3, 1)).status()).toBe(403)
+  expect((await edit(page.request, 3, 1)).ok()).toBeTruthy()
+  expect((await edit(other.request, 1, 4)).ok()).toBeTruthy()
 
   const stats = async (request: APIRequestContext): Promise<Summary> =>
     (await (await request.get('/api/summary?counter=' + own.id)).json())
@@ -779,7 +780,7 @@ test('страница показывает диагностику через Te
   await expect(page.getByRole('link', { name: 'Проверить соединение' })).toHaveAttribute('href', '/connection')
 })
 
-test('обычный оператор добавляет подсчитанное и исправляет свой вклад в общий счётчик', async ({ page, browser }) => {
+test('обычный оператор исправляет общий подсчёт, включая закрытую партию', async ({ page, browser }) => {
   const admin = await browser.newContext()
   expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
   const id = Date.now()
@@ -831,16 +832,42 @@ test('обычный оператор добавляет подсчитанно�
 
   await page.getByRole('button', { name: 'Исправить подсчёт' }).click()
   await form.getByLabel('Годные').fill('1')
-  await form.getByLabel('Причина правки').fill('Попытка убрать чужой тап')
+  await form.getByLabel('Причина правки').fill('Сверили подсчёт с коллегой')
   await form.getByRole('button', { name: 'Сохранить правку' }).click()
-  await expect(form.getByRole('alert')).toContainText('можно убрать только свои')
+  await expect(form).toHaveCount(0)
+  await expect(page.locator('.score strong')).toHaveText('2')
   const report = async (actor: number): Promise<Summary> =>
     (await (await admin.request.get('/api/summary?counter=' + counter.id + '&actor=' + actor)).json())
   const own = await report(id)
-  expect([own.good, own.defects, own.total]).toEqual([2, 1, 3])
-  expect((await report(900100)).good).toBe(2)
-  expect(own.shifts.history[0].corrections.map(item => item.action)).toEqual(['edit', 'add'])
-  await admin.close()
+  expect([own.good, own.defects, own.total]).toEqual([0, 1, 1])
+  expect((await report(900100)).good).toBe(1)
+  expect(own.shifts.history[0].corrections.map(item => item.action)).toEqual(['edit', 'edit', 'add'])
+
+  await page.getByRole('button', { name: 'Закрыть партию досрочно' }).click()
+  await form.getByLabel('Тип брака').fill('Царапина')
+  await form.getByRole('button', { name: 'Подтвердить закрытие' }).click()
+  await expect(page.getByText('Партия №2', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await page.getByRole('button', { name: 'Редактировать партию №1', exact: true }).click()
+  await expect(form.getByLabel('Норма партии')).toHaveCount(0)
+  await form.getByLabel('Годные').fill('2')
+  await form.getByLabel('Причина правки').fill('Сверка после закрытия')
+  await form.getByRole('button', { name: 'Сохранить правку' }).click()
+  await expect(form).toHaveCount(0)
+  await page.getByRole('button', { name: 'Правки подсчёта', exact: true }).click()
+  const last = page.getByRole('article').filter({ hasText: 'Сверка после закрытия' })
+  await expect(last).toContainText('Исправил · Оператор ручного подсчёта')
+  await expect(last).toContainText('Также участвовали · ' + adminMember.name)
+  await expect(last).toContainText('Стало · Партии · Норма 10 · Годные 2 · брак 1')
+
+  const viewer = await browser.newContext()
+  await enroll(viewer, admin.request, id + 1, 'viewer', 'Наблюдатель правок')
+  const history: Summary = await (await viewer.request.get('/api/summary?detail=corrections&counter=' + counter.id)).json()
+  expect(history.correctionReport?.history[0]).toMatchObject({
+    editorName: 'Оператор ручного подсчёта', otherParticipants: [adminMember.name],
+    reason: 'Сверка после закрытия', before: { good: 1 }, after: { good: 2 },
+  })
+  await Promise.all([admin.close(), viewer.close()])
 })
 
 test('оператор создаёт несколько счётчиков, заполняет партии и видит детали брака и сумму годных', async ({ page, browser }) => {

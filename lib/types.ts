@@ -24,7 +24,7 @@ export type CountTotals = { total: number; good: number; defects: number }
 export type Summary = CountTotals & {
   sets: CountTotals; closed: number
   batchTotals: { good: number; open: number; closed: number }
-  defectReports: DefectReport[]; defectMore: boolean
+  defectReports: DefectReport[]; defectMore: boolean; correctionReport?: CorrectionReport
   batches: HistoryItem[]; open: (Omit<Batch, 'lastItem' | 'lastItemDefect' | 'target'> & { name: string; target: number })[]; more: boolean; shifts: ShiftReport
 }
 
@@ -47,6 +47,9 @@ export type Correction = {
   id: string; number: number; counterName: string; at: string; reason: string
   action: 'edit' | 'mode' | 'delete' | 'add'; before: CountValues & { mode?: CounterMode; scanReminder?: boolean }; after: CountValues & { mode?: CounterMode; scanReminder?: boolean }
 }
+
+export type SharedCorrection = Correction & { editorName: string; otherParticipants: string[] }
+export type CorrectionReport = { history: SharedCorrection[]; more: boolean }
 
 export type DefectValues = { subject: string | null; detail: string | null; closed: boolean; code?: string }
 export type DefectTicketEdit = {

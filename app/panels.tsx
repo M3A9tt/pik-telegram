@@ -6,7 +6,7 @@ import { ApiError, api, message } from '../lib/client'
 import { counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type DefectTicket, type Counter, type JoinRequest, type Member, type Role, type Summary } from '../lib/types'
 
 import { Dialog } from './dialog'
-import { ShiftHistory } from './shifts'
+import { CountHistory, ShiftHistory } from './shifts'
 
 type Person = Pick<Member, 'id' | 'name' | 'job'>
 
@@ -217,8 +217,7 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
   const title = deleting ? `Удалить партию №${edit.number}?` :
     advanced && edit.mode === 'batch' ? `Редактировать партию №${edit.number}` : 'Исправить подсчёт'
   return <Dialog title={title} onClose={onClose}>
-    <p className="edit-hint">Правка сохранится в истории вашей смены.
-      {!advanced && ' В общем счётчике можно уменьшить только свой вклад.'}</p>
+    <p className="edit-hint">Автор и причина правки будут видны в общей истории.</p>
     <form className="form" onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
@@ -404,15 +403,15 @@ function DefectTicketEditor({ code, onClose, onSaved }: {
   </Dialog>
 }
 
-export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, onChanged, onForbidden }: {
-  counters: Counter[]; canEdit: boolean; initialCounter?: string; openDefects: boolean
+export function SummaryPanel({ counters, canAdjust, canEdit, initialCounter, initialView, onChanged, onForbidden }: {
+  counters: Counter[]; canAdjust: boolean; canEdit: boolean; initialCounter?: string; initialView: 'count' | 'defects' | 'corrections'
   onChanged: () => void; onForbidden: (text: string) => void
 }) {
   const [edit, setEdit] = useState<CountEdit>()
   const [defectCode, setDefectCode] = useState('')
   const [updatedDefect, setUpdatedDefect] = useState<DefectReport>()
   const [revision, setRevision] = useState(0)
-  const [view, setView] = useState<'count' | 'shift' | 'batch-total' | 'defects'>(openDefects ? 'defects' : 'count')
+  const [view, setView] = useState<'count' | 'shift' | 'batch-total' | 'defects' | 'corrections'>(initialView)
   const [counter, setCounter] = useState(initialCounter ?? '')
   const [actor, setActor] = useState('')
   const [period, setPeriod] = useState('all')
@@ -431,7 +430,7 @@ export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, o
       if (document.visibilityState === 'hidden') return
       const params = new URLSearchParams({ [view === 'shift' ? 'shiftOffset' : 'offset']: String(offset) })
       if (view !== 'shift' && counter) params.set('counter', counter)
-      if (view === 'defects') params.set('detail', 'defects')
+      if (view === 'defects' || view === 'corrections') params.set('detail', view)
       if (actor) params.set('actor', actor)
       if (period === 'today' || period === 'week') {
         const date = new Date()
@@ -479,6 +478,7 @@ export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, o
       <button className="secondary" aria-pressed={view === 'count'} onClick={() => { setView('count'); setOffset(0) }}>Подсчёт и партии</button>
       <button className="secondary" aria-pressed={view === 'batch-total'} onClick={() => { setView('batch-total'); setOffset(0) }}>Итоги партий</button>
       <button className="secondary" aria-pressed={view === 'defects'} onClick={() => { setView('defects'); setOffset(0) }}>Отчёт о браке</button>
+      <button className="secondary" aria-pressed={view === 'corrections'} onClick={() => { setView('corrections'); setOffset(0) }}>Правки подсчёта</button>
       <button className="secondary" aria-pressed={view === 'shift'} onClick={() => { setView('shift'); setOffset(0) }}>Смены</button>
     </div>
     <div className="filters card">
@@ -497,6 +497,7 @@ export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, o
     {view === 'defects' && <DefectLookup updated={updatedDefect} onEdit={setDefectCode} />}
     {error && <p role="alert" className="form-error">{error}</p>}
     {!state && !error && <p>Загружаем сводку…</p>}
+    {state?.correctionReport && view === 'corrections' && <CountHistory report={state.correctionReport} offset={offset} setOffset={setOffset} />}
     {state && view === 'shift' && <ShiftHistory report={state.shifts} offset={offset} setOffset={setOffset} />}
     {state && view === 'batch-total' && <>
       <div className="stat card batch-total"><span>Годные по всем партиям</span><strong>{state.batchTotals.good.toLocaleString('ru-RU')}</strong></div>
@@ -536,7 +537,7 @@ export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, o
       <div className="list">{state.open.map(batch => <article className="list-row card" key={batch.id}>
         <div><b>{batch.name} · №{batch.number}</b><small>{batch.label && batch.label + ' · '}Годные {batch.good} · Брак {batch.defects}</small></div>
         <div className="history-total"><span className="number-tag">{batch.good + batch.defects} / {batch.target}</span>
-          {canEdit && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, number: batch.number, closed: false, mode: batch.mode, modeVersion: batch.modeVersion,
+          {canAdjust && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, number: batch.number, closed: false, mode: batch.mode, modeVersion: batch.modeVersion,
             values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects } })} />}</div>
       </article>)}</div>
       <h2>История партий</h2>
@@ -551,7 +552,7 @@ export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, o
           {batch.closeDefectNote && <small className="batch-defect-note">Брак при закрытии · {batch.closeDefectNote}</small>}
         </div>
         <div className="history-total"><span className="number-tag">{batch.good + batch.defects} / {batch.target}</span><small>Годные {batch.good} · Брак {batch.defects}</small>
-          {canEdit && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, number: batch.number, closed: true, mode: 'batch', modeVersion: batch.modeVersion,
+          {canAdjust && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, number: batch.number, closed: true, mode: 'batch', modeVersion: batch.modeVersion,
             values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects } })} />}</div>
       </article>)}</div>
       {(offset > 0 || state.more) && <div className="pagination">
@@ -565,7 +566,7 @@ export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, o
       setDefectCode('')
       setRevision(current => current + 1)
     }} />}
-    {edit && <CountEditor edit={edit} onClose={() => setEdit(undefined)} onSaved={() => { setEdit(undefined); setRevision(current => current + 1); onChanged() }} />}
+    {edit && <CountEditor edit={edit} advanced={canEdit} onClose={() => setEdit(undefined)} onSaved={() => { setEdit(undefined); setRevision(current => current + 1); onChanged() }} />}
   </section>
 }
 
@@ -638,7 +639,7 @@ export function Team({ user, onOpenProfile }: { user: Member; onOpenProfile: (id
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="list">{members.map(member => <div className="team-person" key={member.id}>
       <button className="list-row card member" disabled={!user.is_owner && member.role === 'admin' && member.id !== user.id} onClick={() => setEdit(member)}>
-        <div><b>{member.name}</b><small>{member.job}{member.id === user.id ? ' · Вы' : ''}{member.role === 'operator' && member.can_edit_counts ? ' · Может править подсчёт' : ''}</small></div>
+        <div><b>{member.name}</b><small>{member.job}{member.id === user.id ? ' · Вы' : ''}{member.role === 'operator' && member.can_edit_counts ? ' · Расширенные права на партии' : ''}</small></div>
         <span className="number-tag">{member.active ? roles[member.role] : 'Доступ закрыт'}</span>
       </button>
       <button className="secondary team-profile-link" aria-label="Профиль сотрудника" onClick={() => onOpenProfile(member.id)}>Профиль</button>
@@ -705,7 +706,8 @@ function MemberEditor({ user, member, onClose, onSaved }: { user: Member; member
       </select></label>
       <label className="check"><input type="checkbox" name="active" defaultChecked={member.active} disabled={self} /> Доступ к команде</label>
       {selectedRole === 'operator' && <>
-        <label className="check"><input type="checkbox" checked={temporaryPermission} onChange={event => setTemporaryPermission(event.target.checked)} /> Может исправлять подсчёт</label>
+        <label className="check"><input type="checkbox" checked={temporaryPermission} onChange={event => setTemporaryPermission(event.target.checked)} /> Расширенные права на партии</label>
+        <small>Название, норма, смена типа и удаление партии.</small>
         {temporaryPermission && hadPermission && member.count_edit_until ? <>
           <small>Доступ до {new Date(member.count_edit_until).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</small>
           <label className="check"><input type="checkbox" name="renewCountEdit" /> Продлить на 24 часа</label>
