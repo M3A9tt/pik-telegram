@@ -2,6 +2,7 @@ import type { Action, CountState, Member, ShiftAction, ShiftBreak, ShiftState } 
 
 declare global {
   interface Window {
+    TelegramWebviewProxy?: { postEvent: (event: string, data: string) => void }
     Telegram?: { WebApp?: {
       initData: string
       ready: () => void
@@ -9,6 +10,28 @@ declare global {
       HapticFeedback?: { impactOccurred: (style: 'soft' | 'light') => void }
     } }
   }
+}
+
+export function telegramLaunchData() {
+  const webApp = window.Telegram?.WebApp
+  if (webApp?.initData) return webApp.initData
+
+  // Telegram delivers the signed payload in the launch fragment. The server still verifies it.
+  const hash = window.location.hash.slice(1)
+  const queryStart = hash.indexOf('?')
+  return new URLSearchParams(queryStart < 0 ? hash : hash.slice(queryStart + 1)).get('tgWebAppData') ?? ''
+}
+
+export function notifyTelegramReady(initData: string) {
+  try {
+    const webApp = window.Telegram?.WebApp
+    if (webApp) {
+      webApp.ready()
+      webApp.expand()
+    } else if (initData) {
+      window.TelegramWebviewProxy?.postEvent('web_app_ready', '')
+    }
+  } catch { /* Native interface signals are optional for sign-in. */ }
 }
 
 export class ApiError extends Error {

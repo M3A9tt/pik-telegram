@@ -162,8 +162,9 @@ async function handle(request: NextRequest, context: Context) {
       const edit = z.object({
         expected: countValues.extend({ closed: z.boolean(), mode: mode.optional(), modeVersion: modeVersion.optional() }),
         values: countValues.optional(), mode: mode.optional(),
-        action: z.enum(['edit', 'mode', 'delete']).default('edit'),
+        action: z.enum(['edit', 'mode', 'delete', 'add']).default('edit'),
         reset: z.boolean().optional(), confirmed: z.boolean().optional(),
+        requestId: id.optional(), amounts: countValues.pick({ good: true, defects: true }).optional(),
         reason: z.string().trim().min(3).max(300),
       }).parse(await body(request))
       await transaction(async client => {

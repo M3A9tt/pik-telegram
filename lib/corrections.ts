@@ -7,7 +7,9 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
   expected: CountValues & { closed: boolean; mode?: CounterMode; modeVersion?: number }
   values?: CountValues
   mode?: CounterMode
-  action: 'edit' | 'mode' | 'delete'
+  action: 'edit' | 'mode' | 'delete' | 'add'
+  requestId?: string
+  amounts?: Pick<CountValues, 'good' | 'defects'>
   reset?: boolean
   confirmed?: boolean
   reason: string
@@ -24,14 +26,29 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
   )).rows[0]
   if (!counter) throw new HttpError(404, 'Запись подсчёта не найдена.')
   if (!(await member(db, actor))?.can_edit_counts) throw new HttpError(403, 'Право исправлять подсчёт истекло.')
+  if (edit.action === 'add') {
+    if (!edit.requestId || !edit.amounts || (!edit.amounts.good && !edit.amounts.defects)) {
+      throw new HttpError(400, 'Укажите, сколько годных или брака нужно добавить.')
+    }
+    const saved = (await db.query<{ batchId: string; editor: string; action: string; reason: string; before: CountValues; after: CountValues }>(
+      'SELECT batch_id AS "batchId",editor,action,reason,before_values AS before,after_values AS after FROM count_corrections WHERE id=$1',
+      [edit.requestId],
+    )).rows[0]
+    if (saved) {
+      if (saved.editor === actor && saved.batchId === batchId && saved.action === 'add' && saved.reason === edit.reason &&
+          saved.after.good - saved.before.good === edit.amounts.good && saved.after.defects - saved.before.defects === edit.amounts.defects) return
+      throw new HttpError(409, 'Идентификатор записи уже использован.')
+    }
+  }
   const current = (await db.query<CountValues & { number: number; mode: CounterMode; modeVersion: number; closedAt: Date | null; deletedAt: Date | null }>(
     `SELECT label,target,good,defects,number,mode,mode_version AS "modeVersion",
        closed_at AS "closedAt",deleted_at AS "deletedAt" FROM batches WHERE id=$1`, [batchId],
   )).rows[0]
   if (current.deletedAt) throw new HttpError(409, 'Эту партию уже удалили.')
   const expected = edit.expected
-  if (Boolean(current.closedAt) !== expected.closed || current.good !== expected.good ||
-      current.defects !== expected.defects || current.target !== expected.target || current.label !== expected.label ||
+  const changedValues = current.good !== expected.good || current.defects !== expected.defects ||
+    current.target !== expected.target || current.label !== expected.label
+  if (Boolean(current.closedAt) !== expected.closed || (edit.action !== 'add' && changedValues) ||
       current.modeVersion !== (expected.modeVersion ?? 0) || (expected.mode && current.mode !== expected.mode)) {
     throw new HttpError(409, 'Данные подсчёта изменились. Откройте редактирование снова.')
   }
@@ -43,6 +60,15 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
     if (!edit.confirmed) throw new HttpError(400, 'Подтвердите удаление партии.')
     after.good = 0
     after.defects = 0
+  } else if (edit.action === 'add' && edit.amounts) {
+    after.good += edit.amounts.good
+    after.defects += edit.amounts.defects
+    if (after.good > 2_147_483_647 || after.defects > 2_147_483_647) {
+      throw new HttpError(400, 'Количество слишком большое.')
+    }
+    if (!current.closedAt && after.target !== null && after.good > after.target) {
+      throw new HttpError(409, `В этой партии можно добавить ещё ${after.target - before.good} годных. Остаток внесите в следующую партию.`)
+    }
   } else {
     if (!edit.values) throw new HttpError(400, 'Укажите значения подсчёта.')
     if (edit.action === 'mode') {
@@ -70,7 +96,7 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
   const good = after.good - before.good
   const defects = after.defects - before.defects
   if (edit.action === 'edit' && !good && !defects && before.label === after.label && before.target === after.target) return
-  const id = randomUUID()
+  const id = edit.action === 'add' && edit.requestId ? edit.requestId : randomUUID()
   await db.query(`INSERT INTO count_corrections (id,batch_id,editor,shift_id,counter_name,reason,before_values,after_values,action)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
     [id, batchId, actor, shift.id, counter.name, edit.reason, before, after, edit.action])

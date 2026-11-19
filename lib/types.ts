@@ -38,5 +38,5 @@ export type CountEdit = {
 
 export type Correction = {
   id: string; number: number; counterName: string; at: string; reason: string
-  action: 'edit' | 'mode' | 'delete'; before: CountValues & { mode?: CounterMode }; after: CountValues & { mode?: CounterMode }
+  action: 'edit' | 'mode' | 'delete' | 'add'; before: CountValues & { mode?: CounterMode }; after: CountValues & { mode?: CounterMode }
 }

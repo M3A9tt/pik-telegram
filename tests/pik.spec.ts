@@ -661,3 +661,74 @@ test('оператор создаёт личный счётчик, а досту
   await expect(page.locator('.counter-select select option:checked')).toHaveText(name + ' Б')
   await Promise.all([admin.close(), other.close(), viewer.close()])
 })
+
+test('вход без загрузки SDK Telegram и внесение готового подсчёта без дублей', async ({ page, browser }) => {
+  const owner = await browser.newContext()
+  const setup = await browser.newContext()
+  expect((await owner.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const adminId = Date.now()
+  await enroll(setup, owner.request, adminId, 'admin', 'Администратор подсчёта')
+  await setup.close()
+  const created = await owner.request.post('/api/counters', { data: { name: 'Готовый подсчёт ' + adminId, target: 8 } })
+  expect(created.status()).toBe(201)
+  const counter: Counter = await created.json()
+  const endpoint = '/api/counters/' + counter.id
+
+  let releaseSdk!: () => void
+  let requestedSdk!: () => void
+  const blocked = new Promise<void>(done => { releaseSdk = done })
+  const requested = new Promise<void>(done => { requestedSdk = done })
+  await page.route('https://telegram.org/**', async route => {
+    requestedSdk()
+    await blocked
+    await route.abort().catch(() => {})
+  })
+  await page.addInitScript(() => {
+    window.TelegramWebviewProxy = { postEvent: name => {
+      if (name === 'web_app_ready') document.documentElement?.setAttribute('data-telegram-ready', 'yes')
+    } }
+  })
+  try {
+    const fragment = new URLSearchParams({ tgWebAppData: telegram(adminId), tgWebAppPlatform: 'android' })
+    await page.goto('/#' + fragment, { waitUntil: 'domcontentloaded' })
+    await requested
+    await expect(page.getByText('Администратор подсчёта', { exact: true })).toBeVisible()
+    await expect(page.locator('html')).toHaveAttribute('data-telegram-ready', 'yes')
+    await page.locator('.counter-select select').selectOption(counter.id)
+    await page.getByRole('button', { name: 'Начать смену' }).click()
+    await expect(page.getByRole('status')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Добавить подсчитанное' }).click()
+    const form = page.getByRole('dialog')
+    await form.getByLabel('Годных добавить').fill('4')
+    await form.getByLabel('Брака добавить').fill('1')
+    await form.getByLabel('Причина записи').fill('Утренний пересчёт')
+    const current: CountState = await (await (await owner.request.get(endpoint)).json())
+    expect((await owner.request.post(endpoint + '/actions', {
+      data: { id: randomUUID(), batchId: current.batch.id, kind: 'unit', tappedAt: Date.now() },
+    })).ok()).toBeTruthy()
+    await page.route('**/api/batches/*', async route => {
+      expect((await route.fetch()).ok()).toBeTruthy()
+      await route.abort()
+    }, { times: 1 })
+    const submit = form.getByRole('button', { name: 'Добавить к итогу' })
+    await submit.click()
+    await expect(form.getByRole('alert')).toBeVisible()
+    await submit.click()
+    await expect(form).toHaveCount(0)
+    await expect(page.locator('.score strong')).toHaveText('5')
+
+    await page.getByRole('button', { name: 'Добавить подсчитанное' }).click()
+    await form.getByLabel('Годных добавить').fill('4')
+    await form.getByLabel('Причина записи').fill('Переполнение партии')
+    await submit.click()
+    await expect(form.getByRole('alert')).toContainText('можно добавить ещё 3 годных')
+    const summary: Summary = await (await owner.request.get('/api/summary?counter=' + counter.id + '&actor=' + adminId)).json()
+    expect([summary.good, summary.defects, summary.total]).toEqual([4, 1, 5])
+    expect(summary.shifts.history[0].corrections).toEqual([
+      expect.objectContaining({ action: 'add', reason: 'Утренний пересчёт', before: expect.objectContaining({ good: 1 }), after: expect.objectContaining({ good: 5, defects: 1 }) }),
+    ])
+  } finally {
+    releaseSdk()
+    await owner.close()
+  }
+})

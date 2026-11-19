@@ -97,7 +97,7 @@ export function ShiftHistory({ report, offset, setOffset }: { report: ShiftRepor
           <summary>Правки подсчёта ({shift.corrections.length})</summary>
           <ol className="correction-history">{shift.corrections.map(edit => <li key={edit.id}>
             <b>{edit.counterName}{edit.after.target !== null ? ` · Партия №${edit.number}` : ''}</b>
-            <small>{dateTime(edit.at)}{edit.action === 'delete' ? ' · Удаление партии' : edit.action === 'mode' ? ' · Смена типа подсчёта' : ''}</small>
+            <small>{dateTime(edit.at)}{edit.action === 'add' ? ' · Внесён готовый подсчёт' : edit.action === 'delete' ? ' · Удаление партии' : edit.action === 'mode' ? ' · Смена типа подсчёта' : ''}</small>
             <div>Было · {correctedValues(edit.before)}</div>
             <div>Стало · {correctedValues(edit.after)}</div>
             <div>Причина · {edit.reason}</div>

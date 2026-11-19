@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowDown, Clipboard, Pencil, Plus } from 'lucide-react'
 import { ApiError, api, message } from '../lib/client'
 import { counterModes, roles, type CounterMode, type CountEdit, type Counter, type Member, type Role, type Summary } from '../lib/types'
@@ -133,6 +133,38 @@ export function CountEditor({ edit, onClose, onSaved }: {
       </button>
       {deleting ? <button type="button" className="secondary" onClick={() => setDeleting(false)}>Отмена удаления</button> :
         edit.mode === 'batch' && <button type="button" className="danger-link" onClick={() => setDeleting(true)}>Удалить партию</button>}
+    </form>
+  </Dialog>
+}
+
+export function AddCountEditor({ edit, onClose, onSaved }: {
+  edit: CountEdit; onClose: () => void; onSaved: () => void
+}) {
+  const form = useSubmit()
+  const request = useRef<{ data: string; id: string } | null>(null)
+  return <Dialog title="Добавить подсчитанное" onClose={onClose}>
+    <p className="edit-hint">Количество прибавится к текущему итогу и сохранится в истории вашей смены.</p>
+    <form className="form" onSubmit={event => {
+      const fields = new FormData(event.currentTarget)
+      void form.run(event, async () => {
+        const amounts = { good: Number(fields.get('good')), defects: Number(fields.get('defects')) }
+        const reason = String(fields.get('reason')).trim()
+        const data = JSON.stringify({ amounts, reason })
+        if (request.current?.data !== data) request.current = { data, id: crypto.randomUUID() }
+        await api(`batches/${edit.id}`, 'PATCH', {
+          action: 'add', requestId: request.current.id, amounts, reason,
+          expected: { ...edit.values, closed: edit.closed, mode: edit.mode, modeVersion: edit.modeVersion },
+        })
+        onSaved()
+      })
+    }}>
+      <div className="quantity-fields">
+        <label>Годных добавить<input name="good" type="number" inputMode="numeric" min={0} max={2_147_483_647} defaultValue={0} required /></label>
+        <label>Брака добавить<input name="defects" type="number" inputMode="numeric" min={0} max={2_147_483_647} defaultValue={0} required /></label>
+      </div>
+      <label>Причина записи<textarea name="reason" rows={2} minLength={3} maxLength={300} required placeholder="Например, подсчитано до открытия приложения" /></label>
+      {form.error && <p className="form-error" role="alert">{form.error}</p>}
+      <button className="primary" disabled={form.busy}>Добавить к итогу</button>
     </form>
   </Dialog>
 }
