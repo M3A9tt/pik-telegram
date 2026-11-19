@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowDown, Clipboard, Pencil, Plus } from 'lucide-react'
 import { ApiError, api, message } from '../lib/client'
-import { counterModes, roles, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type Counter, type JoinRequest, type Member, type Role, type Summary } from '../lib/types'
+import { counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type Counter, type JoinRequest, type Member, type Role, type Summary } from '../lib/types'
 
 import { Dialog } from './dialog'
 import { ShiftHistory } from './shifts'
@@ -85,6 +85,36 @@ export function DefectEditor({ sets, onClose, onSave }: { sets: boolean; onClose
   </Dialog>
 }
 
+function DefectTypeField({ label = 'Тип брака' }: { label?: string }) {
+  return <label>{label}<textarea name="defectType" rows={2} maxLength={300}
+    placeholder="Например, трещина корпуса или царапина экрана" required /></label>
+}
+
+export function BatchCloseEditor({ batch, onClose, onSave }: {
+  batch: Batch; onClose: () => void; onSave: (closure: BatchClosure) => void
+}) {
+  const form = useSubmit()
+  const short = batch.target !== null && batch.good < batch.target
+  return <Dialog title={short ? 'Закрыть неполную партию?' : 'Закрыть партию с браком?'} onClose={onClose}>
+    <p>Партия №{batch.number} · Годные {batch.good} из {batch.target} · Брак {batch.defects}</p>
+    <form className="form" onSubmit={event => {
+      const fields = new FormData(event.currentTarget)
+      void form.run(event, async () => {
+        const defectType = String(fields.get('defectType') ?? '').trim()
+        if (batch.defects && !defectType) throw new ApiError(400, 'Укажите тип брака.')
+        onSave({ good: batch.good, defects: batch.defects, defectType: defectType || undefined })
+      })
+    }}>
+      {batch.defects > 0 && <DefectTypeField />}
+      {form.error && <p className="form-error" role="alert">{form.error}</p>}
+      <div className="dialog-actions">
+        <button type="button" className="secondary" onClick={onClose}>Отмена</button>
+        <button className="primary" disabled={form.busy}>Подтвердить закрытие</button>
+      </div>
+    </form>
+  </Dialog>
+}
+
 export function BatchFillEditor({ counter, edit, paused, onClose, onSaved }: {
   counter: string; edit: CountEdit; paused: boolean; onClose: () => void; onSaved: (state: CountState, closed: number) => void
 }) {
@@ -101,6 +131,7 @@ export function BatchFillEditor({ counter, edit, paused, onClose, onSaved }: {
         const payload = { batchId: edit.id, modeVersion: edit.modeVersion, close,
           count: close ? Number(fields.get('count')) : 1, defects: amount,
           reason: String(fields.get('reason')).trim(), report: amount ? defectDetails(fields) : undefined,
+          existingDefectType: String(fields.get('defectType') ?? '').trim() || undefined,
         }
         const result = await api<{ state: CountState; closed: number }>(
           `counters/${counter}/fill`, 'POST', { ...payload, id: requestId(payload) }, 25000)
@@ -114,6 +145,7 @@ export function BatchFillEditor({ counter, edit, paused, onClose, onSaved }: {
       {close && <>
         <label>Количество партий<input name="count" type="number" inputMode="numeric" min={1} max={20} defaultValue={2} required /></label>
         <small>Первая в списке — текущая партия. После закрытия откроется новая.</small>
+        {edit.values.defects > 0 && <DefectTypeField label="Тип уже записанного брака в текущей партии" />}
       </>}
       <label>{close ? 'Новых единиц брака на партию' : 'Новых единиц брака'}<input type="number" inputMode="numeric" min={0} max={2_147_483_647} value={defects} onChange={event => setDefects(event.target.value)} required /></label>
       {Number(defects) > 0 && <DefectFields />}
@@ -452,7 +484,13 @@ export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, o
       {!state.batches.length && <p className="empty card">Закрытых партий за этот период нет.</p>}
       <div className="list">{state.batches.map(batch => <article className="list-row card" key={batch.id}>
         <div><b>{batch.counterName} · №{batch.number}{batch.label && ' · ' + batch.label}</b>
-          <small>{batch.closerName} · {batch.closerJob}</small><small>{new Date(batch.closedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</small></div>
+          <small>{batch.closerName} · {batch.closerJob}</small><small>{new Date(batch.closedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</small>
+          {(batch.good < batch.target || batch.defects > 0) && <div className="batch-warnings">
+            {batch.good < batch.target && <span>Неполная партия</span>}
+            {batch.defects > 0 && <span>Есть брак</span>}
+          </div>}
+          {batch.closeDefectNote && <small className="batch-defect-note">Брак при закрытии · {batch.closeDefectNote}</small>}
+        </div>
         <div className="history-total"><span className="number-tag">{batch.good} / {batch.target}</span><small>Брак {batch.defects}</small>
           {canEdit && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, number: batch.number, closed: true, mode: 'batch', modeVersion: batch.modeVersion,
             values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects } })} />}</div>

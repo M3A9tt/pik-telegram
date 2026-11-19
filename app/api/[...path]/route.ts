@@ -26,12 +26,15 @@ const countValues = z.object({ label, target: target.nullable(), good: quantity,
 const role = z.enum(['admin', 'operator', 'viewer'])
 const todayCutoff = Date.UTC(2020, 0, 1)
 const tapTime = z.number().int().min(todayCutoff).max(8_640_000_000_000_000)
+const defectType = z.string().trim().min(1).max(300)
 const defectReport = z.object({ subject: text, detail: z.string().trim().min(1).max(300) })
 const action = z.object({
   id, batchId: id, kind: z.enum(['unit', 'defect', 'close']),
   tappedAt: tapTime,
   itemId: id.optional(), modeVersion: modeVersion.optional(), report: defectReport.optional(),
-}).refine(value => (value.kind === 'defect') === Boolean(value.itemId) && (value.kind === 'defect' || !value.report))
+  closure: z.object({ good: quantity, defects: quantity, defectType: defectType.optional() })
+    .refine(value => value.defects > 0 || !value.defectType).optional(),
+}).refine(value => (value.kind === 'defect') === Boolean(value.itemId) && (value.kind === 'defect' || !value.report) && (value.kind === 'close' || !value.closure))
 
 function allow(user: Member | undefined, required?: Role) {
   if (!user?.active) throw new HttpError(403, 'Доступ к команде закрыт.')
@@ -223,6 +226,7 @@ async function handle(request: NextRequest, context: Context) {
       const input = z.object({
         id, batchId: id, modeVersion, close: z.boolean(), count: z.number().int().min(1).max(20),
         defects: quantity, reason: z.string().trim().min(3).max(300), report: defectReport.optional(),
+        existingDefectType: defectType.optional(),
       }).refine(value => !value.defects || Boolean(value.report)).parse(await body(request))
       return json(await transaction(async client => {
         const creator = allow(await member(client, identity.id, true), 'operator')

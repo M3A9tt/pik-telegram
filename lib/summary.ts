@@ -36,7 +36,7 @@ export async function summary(filters: {
     ), history AS (
       SELECT b.id, b.number, b.label, b.target, b.name AS "counterName",
         b.closed_at AS "closedAt", b.closer_name AS "closerName", b.closer_job AS "closerJob",
-        b.good, b.defects, b.mode_version AS "modeVersion"
+        b.good, b.defects, b.mode_version AS "modeVersion", b.close_defect_note AS "closeDefectNote"
       FROM scoped_batches b
       WHERE b.closed_at IS NOT NULL AND ($2::text IS NULL OR b.closed_by = $2)
         AND ($3::timestamptz IS NULL OR b.closed_at >= $3)

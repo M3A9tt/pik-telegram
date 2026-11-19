@@ -93,11 +93,12 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     [counterId, actor.id],
   )).rows[0]
   if (!counter) throw new HttpError(404, 'Счётчик не найден')
-  const prior = (await db.query(`SELECT e.actor, e.batch_id, e.kind, e.item_id, e.defect_number, b.counter_id
+  const prior = (await db.query(`SELECT e.actor, e.batch_id, e.kind, e.item_id, e.defect_number, b.counter_id, b.close_defect_note
     FROM events e JOIN batches b ON b.id = e.batch_id WHERE e.id = $1`, [action.id])).rows[0]
   if (prior) {
     if (prior.counter_id !== counterId || prior.actor !== actor.id || prior.batch_id !== action.batchId ||
-        prior.kind !== action.kind || prior.item_id !== (action.itemId ?? null)) {
+        prior.kind !== action.kind || prior.item_id !== (action.itemId ?? null) ||
+        (action.kind === 'close' && prior.close_defect_note !== (action.closure?.defectType ?? null))) {
       throw new HttpError(409, 'Идентификатор действия уже использован')
     }
     const state = await countState(db, counterId, actor)
@@ -126,7 +127,15 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
   }
   if (action.kind === 'close') {
     if (batch.target === null) throw new HttpError(409, 'У поштучного счётчика нет партий.')
-    if (batch.good !== batch.target) throw new HttpError(409, 'Норма ещё не набрана. Партия остаётся открытой.')
+    if (!batch.good && !batch.defects) throw new HttpError(409, 'Пустую партию закрыть нельзя.')
+    const confirmation = action.closure
+    if ((confirmation && (confirmation.good !== batch.good || confirmation.defects !== batch.defects)) ||
+        (!confirmation && (batch.good < batch.target || batch.defects > 0))) {
+      throw new HttpError(409, 'Проверьте количество и подтвердите закрытие партии.')
+    }
+    if (batch.defects > 0 && !confirmation?.defectType) {
+      throw new HttpError(400, 'Укажите тип брака перед закрытием партии.')
+    }
   }
   if (action.kind === 'defect' && !action.report) throw new HttpError(400, 'Заполните отчёт о браке.')
   const event = (await db.query<{ defect_number: string | null }>(`INSERT INTO events
@@ -139,8 +148,8 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     await db.query('UPDATE batches SET good = good - 1, defects = defects + 1 WHERE id = $1', [batch.id])
   }
   if (action.kind === 'close') {
-    await db.query('UPDATE batches SET closed_at = clock_timestamp(), closed_by = $2, closer_name = $3, closer_job = $4 WHERE id = $1',
-      [batch.id, actor.id, actor.name, actor.job])
+    await db.query(`UPDATE batches SET closed_at=clock_timestamp(),closed_by=$2,closer_name=$3,closer_job=$4,close_defect_note=$5
+      WHERE id=$1`, [batch.id, actor.id, actor.name, actor.job, action.closure?.defectType ?? null])
     await db.query('INSERT INTO batches (id,counter_id,number,target,mode) VALUES (gen_random_uuid(),$1,$2,$3,$4)',
       [counterId, batch.number + 1, counter.target, counter.mode])
   }

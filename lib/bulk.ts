@@ -33,7 +33,7 @@ export async function createCounters(db: PoolClient, actor: Member, names: strin
 }
 
 export async function fillBatches(db: PoolClient, actor: Member, counterId: string, input: {
-  batchId: string; modeVersion: number; close: boolean; count: number; defects: number; reason: string; report?: DefectDetails
+  batchId: string; modeVersion: number; close: boolean; count: number; defects: number; reason: string; report?: DefectDetails; existingDefectType?: string
 }) {
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor.id])
   const counter = (await db.query<Pick<Counter, 'name' | 'target'>>(
@@ -56,6 +56,12 @@ export async function fillBatches(db: PoolClient, actor: Member, counterId: stri
   }
   if (batch.defects + input.defects > 2_147_483_647) throw new HttpError(400, 'Количество брака слишком большое.')
 
+  if (input.close && batch.defects > 0 && !input.existingDefectType) {
+    throw new HttpError(400, 'Укажите тип уже записанного брака в текущей партии.')
+  }
+  const newDefectNote = input.defects > 0 ? input.report?.detail : undefined
+  const firstDefectNote = [...new Set([batch.defects > 0 ? input.existingDefectType : undefined, newDefectNote].filter(Boolean))].join(' · ') || null
+
   const count = input.close ? input.count : 1
   const at = new Date()
   const firstTarget = batch.target
@@ -72,18 +78,19 @@ export async function fillBatches(db: PoolClient, actor: Member, counterId: stri
     closed_at=CASE WHEN $3 THEN $4 ELSE closed_at END,
     closed_by=CASE WHEN $3 THEN $5 ELSE closed_by END,
     closer_name=CASE WHEN $3 THEN $6 ELSE closer_name END,
-    closer_job=CASE WHEN $3 THEN $7 ELSE closer_job END WHERE id=$1`,
-  [batch.id, input.defects, input.close, at, actor.id, actor.name, actor.job])
+    closer_job=CASE WHEN $3 THEN $7 ELSE closer_job END,
+    close_defect_note=CASE WHEN $3 THEN $8 ELSE close_defect_note END WHERE id=$1`,
+  [batch.id, input.defects, input.close, at, actor.id, actor.name, actor.job, firstDefectNote])
 
   if (input.close) {
     const next = { id: randomUUID(), number: batch.number + count, target: counter.target, closed: false }
     const rows = [...planned.slice(1).map(item => ({ ...item, closed: true })), next]
-    await db.query(`INSERT INTO batches (id,counter_id,number,target,mode,good,defects,closed_at,closed_by,closer_name,closer_job)
+    await db.query(`INSERT INTO batches (id,counter_id,number,target,mode,good,defects,closed_at,closed_by,closer_name,closer_job,close_defect_note)
       SELECT id,$1,number,target,'batch', CASE WHEN closed THEN target ELSE 0 END, CASE WHEN closed THEN $2 ELSE 0 END,
         CASE WHEN closed THEN $3::timestamptz END, CASE WHEN closed THEN $4::text END,
-        CASE WHEN closed THEN $5::text END, CASE WHEN closed THEN $6::text END
+        CASE WHEN closed THEN $5::text END, CASE WHEN closed THEN $6::text END, CASE WHEN closed THEN $8::text END
       FROM jsonb_to_recordset($7::jsonb) AS r(id uuid,number int,target int,closed boolean)`,
-    [counterId, input.defects, at, actor.id, actor.name, actor.job, JSON.stringify(rows)])
+    [counterId, input.defects, at, actor.id, actor.name, actor.job, JSON.stringify(rows), newDefectNote ?? null])
 
     await db.query(`INSERT INTO events (id,batch_id,actor,kind,tapped_at)
       SELECT gen_random_uuid(),id,$2,'close',$3 FROM unnest($1::uuid[]) WITH ORDINALITY AS r(id,position)

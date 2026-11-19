@@ -4,8 +4,8 @@ import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, BarChart3, Barcode, ChevronDown, CircleAlert, Clock3, Layers3, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
-import type { CountEdit, CountState, Counter, DefectDetails, JoinForm, Kind, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
-import { AddCountEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
+import type { Batch, BatchClosure, CountEdit, CountState, Counter, DefectDetails, JoinForm, Kind, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
+import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
 import { Profile } from './profile'
 import { ShiftPanel } from './shifts'
 
@@ -30,7 +30,7 @@ export default function Home() {
   const [shift, setShift] = useState<ShiftState>()
   const [shiftError, setShiftError] = useState('')
   const [retrying, setRetrying] = useState(false)
-  const [modal, setModal] = useState<'create' | { edit: Counter } | { correction: CountEdit; counterId: string; kind: 'edit' | 'add' | 'fill' } | { item: string; batch: string }>()
+  const [modal, setModal] = useState<'create' | { edit: Counter } | { correction: CountEdit; counterId: string; kind: 'edit' | 'add' | 'fill' } | { item: string; batch: string } | { closing: Batch }>()
   const [scanPulse, setScanPulse] = useState<{ id: string; counterId: string; good: number }>()
   const [clock, setClock] = useState(() => Date.now())
   const launchData = useRef('')
@@ -260,7 +260,7 @@ export default function Home() {
     try { if (storeKey) localStorage.setItem(storeKey + 'selected', id) } catch {}
   }
 
-  function add(kind: Kind, batchId: string, itemId?: string, report?: DefectDetails) {
+  function add(kind: Kind, batchId: string, itemId?: string, report?: DefectDetails, closure?: BatchClosure) {
     if (!counterId || !states[counterId] || !mayTap || !shift || !user || onBreak(projectShift(shift, queueRef.current, user))) return
     const view = projected(states[counterId], queueRef.current, counterId)
     const pendingClose = queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId && entry.kind === 'close')
@@ -274,12 +274,18 @@ export default function Home() {
     const tappedAt = Date.now()
     version.current++
     setClock(tappedAt)
-    persist([...queueRef.current, { id: crypto.randomUUID(), counter: counterId, batchId, kind, tappedAt, itemId, report, modeVersion: view.batch.modeVersion }])
+    persist([...queueRef.current, { id: crypto.randomUUID(), counter: counterId, batchId, kind, tappedAt, itemId, report, closure, modeVersion: view.batch.modeVersion }])
     if (kind === 'unit') {
       if (view.scanReminder) setScanPulse({ id: crypto.randomUUID(), counterId, good: view.batch.good + 1 })
       window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light')
     }
     void drain()
+  }
+
+  function requestClose(batch: Batch) {
+    if (batch.target === null) return
+    if (batch.good < batch.target || batch.defects > 0) setModal({ closing: batch })
+    else add('close', batch.id)
   }
 
   const base = counterId ? states[counterId] : undefined
@@ -425,13 +431,17 @@ export default function Home() {
           <Barcode size={20} /> Считайте штрихкод сканером
         </div>}
         <span className="sr-only" aria-live="polite">{activeScan && showScan && `Годных ${activeScan.good}. Считайте штрихкод сканером.`}</span>
+        {tab === 'count' && batch && mayTap && !paused && !full && target !== null && (batch.good > 0 || batch.defects > 0) &&
+          <button className="close-partial" disabled={countBlocked || pendingHere} onClick={() => requestClose(batch)}>
+            <Layers3 size={17} /> Закрыть партию досрочно
+          </button>}
         {tab === 'count' && batch && mayTap && <div className="actions">
           <button className="defect-action" disabled={countBlocked || !batch.lastItem || batch.lastItemDefect || pendingClose}
             onClick={() => batch.lastItem && setModal({ item: batch.lastItem, batch: batch.id })}><CircleAlert size={19} /> Брак</button>
           {paused
             ? <button className="primary tap" disabled>Подсчёт на паузе</button>
             : full
-            ? <button className="primary tap" disabled={countBlocked || pendingHere} onClick={() => add('close', batch.id)}><Layers3 size={24} />{pendingHere ? 'Сохраняем…' : 'Закрыть партию'}</button>
+            ? <button className="primary tap" disabled={countBlocked || pendingHere} onClick={() => requestClose(batch)}><Layers3 size={24} />{pendingHere ? 'Сохраняем…' : 'Закрыть партию'}</button>
             : <button className="primary tap" disabled={countBlocked || pendingClose} onClick={() => add('unit', batch.id)}><Plus size={26} />{sets ? '1 комплект' : '1 штука'}</button>}
         </div>}
         <nav aria-label="Разделы">
@@ -458,6 +468,15 @@ export default function Home() {
       }} />}
     {correction && correction.kind !== 'fill' && <CorrectionEditor edit={correction.correction} advanced={canEdit} mayConfigureScan={mayConfigure}
       onClose={() => setModal(undefined)} onSaved={() => finishCountEdit(correction.counterId)} />}
+    {typeof modal === 'object' && 'closing' in modal && <BatchCloseEditor batch={modal.closing}
+      onClose={() => setModal(undefined)} onSave={closure => {
+        if (!batch || batch.id !== modal.closing.id || batch.good !== closure.good || batch.defects !== closure.defects) {
+          notify({ text: 'Партия изменилась. Проверьте количество и откройте закрытие снова.', tone: 'error' })
+        } else {
+          add('close', modal.closing.id, undefined, undefined, closure)
+        }
+        setModal(undefined)
+      }} />}
     {typeof modal === 'object' && 'item' in modal && <DefectEditor sets={sets}
       onClose={() => setModal(undefined)} onSave={report => {
         add('defect', modal.batch, modal.item, report)

@@ -10,14 +10,15 @@ export type Batch = {
 }
 export type Kind = 'unit' | 'defect' | 'close'
 export type DefectDetails = { subject: string; detail: string }
-export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string; modeVersion?: number; report?: DefectDetails }
+export type BatchClosure = { good: number; defects: number; defectType?: string }
+export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string; modeVersion?: number; report?: DefectDetails; closure?: BatchClosure }
 export type LastAddition = Pick<Member, 'name' | 'job'> & { at: string }
 export type CountState = {
   batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null
 }
 export type HistoryItem = {
   id: string; number: number; label: string; target: number; counterName: string
-  good: number; defects: number; modeVersion: number; closedAt: string; closerName: string; closerJob: string
+  good: number; defects: number; modeVersion: number; closedAt: string; closerName: string; closerJob: string; closeDefectNote: string | null
 }
 export type CountTotals = { total: number; good: number; defects: number }
 export type Summary = CountTotals & {

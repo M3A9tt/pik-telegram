@@ -182,3 +182,8 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
 .profile-action p { margin: 4px 0 0; }
 .team-person { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
 .team-profile-link { flex: none; padding: 6px 9px; }
+
+.close-partial { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 42px; border: 0; border-top: 1px solid var(--line); background: var(--light); color: #203a65; font-weight: 700; }
+.batch-warnings { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.batch-warnings span { border-radius: 8px; padding: 3px 7px; background: #ffe28a; color: #5c3b00; font-size: 12px; font-weight: 750; }
+.batch-defect-note { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
