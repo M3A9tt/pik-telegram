@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { HttpError, member } from './db'
-import type { CounterMode, CountValues, Member } from './types'
+import type { CounterMode, CountValues, DefectDetails, Member } from './types'
 
 export async function correctCount(db: PoolClient, editor: Member, batchId: string, edit: {
   expected: CountValues & { closed: boolean; mode?: CounterMode; modeVersion?: number }
@@ -13,6 +13,7 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
   reset?: boolean
   confirmed?: boolean
   reason: string
+  report?: DefectDetails
 }) {
   const actor = editor.id
   // Serialize with shift start and end so every edit belongs to an open shift, including breaks.
@@ -33,12 +34,14 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
     if (!edit.requestId || !edit.amounts || (!edit.amounts.good && !edit.amounts.defects)) {
       throw new HttpError(400, 'Укажите, сколько годных или брака нужно добавить.')
     }
-    const saved = (await db.query<{ batchId: string; editor: string; action: string; reason: string; before: CountValues; after: CountValues }>(
-      'SELECT batch_id AS "batchId",editor,action,reason,before_values AS before,after_values AS after FROM count_corrections WHERE id=$1',
+    const saved = (await db.query<{ batchId: string; editor: string; action: string; reason: string; before: CountValues; after: CountValues; subject: string | null; detail: string | null }>(
+      'SELECT batch_id AS "batchId",editor,action,reason,before_values AS before,after_values AS after,defect_subject AS subject,defect_detail AS detail FROM count_corrections WHERE id=$1',
       [edit.requestId],
     )).rows[0]
     if (saved) {
       if (saved.editor === actor && saved.batchId === batchId && saved.action === 'add' && saved.reason === edit.reason &&
+          saved.subject === (edit.amounts.defects > 0 ? edit.report?.subject ?? null : null) &&
+          saved.detail === (edit.amounts.defects > 0 ? edit.report?.detail ?? null : null) &&
           saved.after.good - saved.before.good === edit.amounts.good && saved.after.defects - saved.before.defects === edit.amounts.defects) return
       throw new HttpError(409, 'Идентификатор записи уже использован.')
     }
@@ -104,9 +107,11 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
   const defects = after.defects - before.defects
   if (edit.action === 'edit' && !good && !defects && before.label === after.label && before.target === after.target) return
   const id = edit.action === 'add' && edit.requestId ? edit.requestId : randomUUID()
-  await db.query(`INSERT INTO count_corrections (id,batch_id,editor,shift_id,counter_name,reason,before_values,after_values,action)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-    [id, batchId, actor, shift.id, counter.name, edit.reason, before, after, edit.action])
+  await db.query(`INSERT INTO count_corrections
+    (id,batch_id,editor,shift_id,counter_name,reason,before_values,after_values,action,defect_subject,defect_detail)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+    [id, batchId, actor, shift.id, counter.name, edit.reason, before, after, edit.action,
+      defects > 0 ? edit.report?.subject : null, defects > 0 ? edit.report?.detail : null])
   if (edit.action === 'delete') {
     await db.query('UPDATE batches SET deleted_at=clock_timestamp() WHERE id=$1', [batchId])
     if (!current.closedAt) {

@@ -101,8 +101,9 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     if (batch.target === null) throw new HttpError(409, 'У поштучного счётчика нет партий.')
     if (batch.good !== batch.target) throw new HttpError(409, 'Норма ещё не набрана. Партия остаётся открытой.')
   }
-  await db.query('INSERT INTO events (id, batch_id, actor, kind, item_id, tapped_at) VALUES ($1,$2,$3,$4,$5,$6)',
-    [action.id, batch.id, actor.id, action.kind, action.itemId ?? null, tappedAt])
+  await db.query(`INSERT INTO events (id,batch_id,actor,kind,item_id,tapped_at,defect_subject,defect_detail)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [action.id, batch.id, actor.id, action.kind, action.itemId ?? null, tappedAt, action.report?.subject, action.report?.detail])
   if (action.kind === 'unit') await db.query('UPDATE batches SET good = good + 1 WHERE id = $1', [batch.id])
   if (action.kind === 'defect') {
     await db.query('UPDATE batches SET good = good - 1, defects = defects + 1 WHERE id = $1', [batch.id])

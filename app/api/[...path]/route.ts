@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { session, setSession, telegramIdentity } from '../../../lib/auth'
+import { createCounters, fillBatches, once } from '../../../lib/bulk'
 import { correctCount } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, transaction } from '../../../lib/db'
 import { summary } from '../../../lib/summary'
@@ -22,11 +23,12 @@ const countValues = z.object({ label, target: target.nullable(), good: quantity,
 const role = z.enum(['admin', 'operator', 'viewer'])
 const todayCutoff = Date.UTC(2020, 0, 1)
 const tapTime = z.number().int().min(todayCutoff).max(8_640_000_000_000_000)
+const defectReport = z.object({ subject: text, detail: z.string().trim().min(1).max(300) })
 const action = z.object({
   id, batchId: id, kind: z.enum(['unit', 'defect', 'close']),
   tappedAt: tapTime,
-  itemId: id.optional(), modeVersion: modeVersion.optional(),
-}).refine(value => (value.kind === 'defect') === Boolean(value.itemId))
+  itemId: id.optional(), modeVersion: modeVersion.optional(), report: defectReport.optional(),
+}).refine(value => (value.kind === 'defect') === Boolean(value.itemId) && (value.kind === 'defect' || !value.report))
 
 function allow(user: Member | undefined, required?: Role) {
   if (!user?.active) throw new HttpError(403, 'Доступ к команде закрыт.')
@@ -138,6 +140,7 @@ async function handle(request: NextRequest, context: Context) {
         from: z.iso.datetime({ offset: true }).optional(), to: z.iso.datetime({ offset: true }).optional(),
         shiftOffset: z.coerce.number().int().min(0).max(100000).default(0),
         offset: z.coerce.number().int().min(0).max(100000).default(0),
+        detail: z.enum(['defects']).optional(),
       }).parse(Object.fromEntries(request.nextUrl.searchParams))
       const [counts, shifts] = await Promise.all([summary(input, user), shiftReport(db, input, user.role === 'admin' ? '*' : user.role === 'operator' ? user.id : null)])
       return json({ ...counts, shifts })
@@ -165,7 +168,7 @@ async function handle(request: NextRequest, context: Context) {
         action: z.enum(['edit', 'mode', 'delete', 'add']).default('edit'),
         reset: z.boolean().optional(), confirmed: z.boolean().optional(),
         requestId: id.optional(), amounts: countValues.pick({ good: true, defects: true }).optional(),
-        reason: z.string().trim().min(3).max(300),
+        reason: z.string().trim().min(3).max(300), report: defectReport.optional(),
       }).parse(await body(request))
       await transaction(async client => {
         const editor = allow(await member(client, identity.id, true), 'operator')
@@ -184,12 +187,34 @@ async function handle(request: NextRequest, context: Context) {
       if ((chosen === 'batch') !== (input.target !== null)) throw new HttpError(400, 'Проверьте тип и норму подсчёта.')
       return json(await transaction(async client => {
         const creator = allow(await member(client, identity.id, true), 'operator')
-        const counter = (await client.query('INSERT INTO counters (id,name,target,mode,owner_id) VALUES ($1,$2,$3,$4,$5) RETURNING *',
-          [randomUUID(), input.name, input.target, chosen, creator.role === 'operator' ? creator.id : null])).rows[0]
-        await client.query('INSERT INTO batches (id,counter_id,number,target,mode) VALUES ($1,$2,1,$3,$4)',
-          [randomUUID(), counter.id, input.target, chosen])
-        return counter
+        return (await createCounters(client, creator, [input.name], chosen, input.target))[0]
       }), 201)
+    }
+
+    if (route === 'counters/bulk' && method === 'POST') {
+      const input = z.object({ id, names: z.array(text).min(2).max(25), mode, target: target.nullable() }).parse(await body(request))
+      if ((input.mode === 'batch') !== (input.target !== null)) throw new HttpError(400, 'Проверьте тип и норму подсчёта.')
+      if (new Set(input.names.map(name => name.toLowerCase())).size !== input.names.length) {
+        throw new HttpError(400, 'Укажите разные названия счётчиков.')
+      }
+      return json(await transaction(async client => {
+        const creator = allow(await member(client, identity.id, true), 'operator')
+        return once(client, creator.id, input.id, 'counters', input,
+          () => createCounters(client, creator, input.names, input.mode, input.target))
+      }), 201)
+    }
+
+    if (path[0] === 'counters' && path[2] === 'fill' && path.length === 3 && method === 'POST') {
+      const counterId = id.parse(path[1])
+      const input = z.object({
+        id, batchId: id, modeVersion, close: z.boolean(), count: z.number().int().min(1).max(20),
+        defects: quantity, reason: z.string().trim().min(3).max(300), report: defectReport.optional(),
+      }).refine(value => !value.defects || Boolean(value.report)).parse(await body(request))
+      return json(await transaction(async client => {
+        const creator = allow(await member(client, identity.id, true), 'operator')
+        return once(client, creator.id, input.id, 'batches', { ...input, counterId },
+          () => fillBatches(client, creator, counterId, input))
+      }))
     }
 
     if (path[0] === 'counters' && path.length === 2 && method === 'PATCH') {

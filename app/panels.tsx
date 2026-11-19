@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowDown, Clipboard, Pencil, Plus } from 'lucide-react'
 import { ApiError, api, message } from '../lib/client'
-import { counterModes, roles, type CounterMode, type CountEdit, type Counter, type Member, type Role, type Summary } from '../lib/types'
+import { counterModes, roles, type CounterMode, type CountEdit, type DefectDetails, type Counter, type Member, type Role, type Summary } from '../lib/types'
 
 import { Dialog } from './dialog'
 import { ShiftHistory } from './shifts'
@@ -42,31 +42,123 @@ export function Join({ name, onJoined }: { name: string; onJoined: () => Promise
   </>
 }
 
+function useRequestId() {
+  const request = useRef<{ data: string; id: string } | null>(null)
+  return (payload: object) => {
+    const data = JSON.stringify(payload)
+    if (request.current?.data !== data) request.current = { data, id: crypto.randomUUID() }
+    return request.current.id
+  }
+}
+
+function DefectFields() {
+  return <>
+    <label>Что забраковано<input name="subject" maxLength={80} placeholder="Деталь, артикул или серийный номер" required /></label>
+    <label>Что не так<textarea name="detail" rows={2} maxLength={300} required /></label>
+  </>
+}
+
+function defectDetails(fields: FormData): DefectDetails {
+  return { subject: String(fields.get('subject') ?? '').trim(), detail: String(fields.get('detail') ?? '').trim() }
+}
+
+export function DefectEditor({ sets, onClose, onSave }: { sets: boolean; onClose: () => void; onSave: (report: DefectDetails) => void }) {
+  const form = useSubmit()
+  return <Dialog title="Отметить брак?" onClose={onClose}>
+    <p>{sets ? 'Последний добавленный комплект перейдёт в брак.' : 'Последняя добавленная штука перейдёт в брак.'}</p>
+    <form className="form" onSubmit={event => {
+      const fields = new FormData(event.currentTarget)
+      void form.run(event, async () => {
+        const report = defectDetails(fields)
+        if (!report.subject || !report.detail) throw new ApiError(400, 'Укажите, что забраковано и почему.')
+        onSave(report)
+      })
+    }}>
+      <DefectFields />
+      {form.error && <p className="form-error" role="alert">{form.error}</p>}
+      <div className="dialog-actions">
+        <button type="button" className="secondary" onClick={onClose}>Отмена</button>
+        <button className="primary" disabled={form.busy}>Подтвердить</button>
+      </div>
+    </form>
+  </Dialog>
+}
+
+export function BatchFillEditor({ counter, edit, paused, onClose, onSaved }: {
+  counter: string; edit: CountEdit; paused: boolean; onClose: () => void; onSaved: () => void
+}) {
+  const form = useSubmit()
+  const requestId = useRequestId()
+  const [close, setClose] = useState(false)
+  const [defects, setDefects] = useState('0')
+  return <Dialog title="Массовый ввод партий" onClose={onClose}>
+    <p className="edit-hint">До нормы текущей партии осталось {(edit.values.target ?? 0) - edit.values.good} годных.</p>
+    <form className="form" onSubmit={event => {
+      const fields = new FormData(event.currentTarget)
+      void form.run(event, async () => {
+        const amount = Number(defects)
+        const payload = { batchId: edit.id, modeVersion: edit.modeVersion, close,
+          count: close ? Number(fields.get('count')) : 1, defects: amount,
+          reason: String(fields.get('reason')).trim(), report: amount ? defectDetails(fields) : undefined,
+        }
+        await api(`counters/${counter}/fill`, 'POST', { ...payload, id: requestId(payload) })
+        onSaved()
+      })
+    }}>
+      <label>Что сделать<select value={close ? 'close' : 'fill'} onChange={event => setClose(event.target.value === 'close')}>
+        <option value="fill">Заполнить текущую партию</option>
+        <option value="close" disabled={paused}>Заполнить и закрыть партии</option>
+      </select></label>
+      {close && <>
+        <label>Количество партий<input name="count" type="number" inputMode="numeric" min={1} max={20} defaultValue={2} required /></label>
+        <small>Первая в списке — текущая партия. После закрытия откроется новая.</small>
+      </>}
+      <label>{close ? 'Новых единиц брака на партию' : 'Новых единиц брака'}<input type="number" inputMode="numeric" min={0} max={2_147_483_647} value={defects} onChange={event => setDefects(event.target.value)} required /></label>
+      {Number(defects) > 0 && <DefectFields />}
+      <label>Причина записи<input name="reason" maxLength={300} minLength={3} defaultValue="Внесён готовый подсчёт" required /></label>
+      {form.error && <p className="form-error" role="alert">{form.error}</p>}
+      <button className="primary" disabled={form.busy || (close && paused)}>{close ? 'Заполнить и закрыть' : 'Заполнить до нормы'}</button>
+    </form>
+  </Dialog>
+}
+
 export function CounterEditor({ edit, personal, onClose, onSaved }: {
   edit?: Counter; personal: boolean; onClose: () => void; onSaved: (counter: Counter) => Promise<void>
 }) {
   const form = useSubmit()
   const [mode, setMode] = useState<CounterMode>(edit?.mode ?? 'batch')
   const byBatch = mode === 'batch'
+  const [bulk, setBulk] = useState(false)
+  const requestId = useRequestId()
   return <Dialog title={edit ? 'Настройки счётчика' : personal ? 'Новый личный счётчик' : 'Новый счётчик'} onClose={onClose}>
     {!edit && personal && <p className="edit-hint">Личный счётчик виден вам и администраторам.</p>}
     <form className="form" onSubmit={event => {
       const values = new FormData(event.currentTarget)
       void form.run(event, async () => {
         const input = { name: values.get('name'), target: byBatch ? Number(values.get('target')) : null }
-        const saved = edit
-          ? await api<Counter>(`counters/${edit.id}`, 'PATCH', input)
-          : await api<Counter>('counters', 'POST', { ...input, mode })
-        await onSaved(saved)
+        if (bulk) {
+          const names = String(values.get('names')).split(/\r?\n/).map(name => name.trim()).filter(Boolean)
+          if (names.length < 2 || names.length > 25) throw new ApiError(400, 'Укажите от 2 до 25 названий, каждое с новой строки.')
+          const payload = { names, mode, target: input.target }
+          const saved = await api<Counter[]>('counters/bulk', 'POST', { ...payload, id: requestId(payload) })
+          await onSaved(saved[0])
+        } else {
+          const saved = edit
+            ? await api<Counter>(`counters/${edit.id}`, 'PATCH', input)
+            : await api<Counter>('counters', 'POST', { ...input, mode })
+          await onSaved(saved)
+        }
       })
     }}>
-      <label>Название счётчика<input name="name" maxLength={80} defaultValue={edit?.name} required /></label>
+      {!edit && <label className="check"><input type="checkbox" checked={bulk} onChange={event => setBulk(event.target.checked)} /> Создать несколько счётчиков</label>}
+      {bulk ? <label>Названия счётчиков<textarea name="names" rows={4} maxLength={2025} placeholder="Одно название на строку" required /></label>
+        : <label>Название счётчика<input name="name" maxLength={80} defaultValue={edit?.name} required /></label>}
       {!edit && <label>Режим подсчёта<select value={mode} onChange={event => setMode(event.target.value as CounterMode)}>
         <option value="batch">По партиям</option><option value="piece">Поштучно</option><option value="set">Комплектами</option>
       </select></label>}
       {byBatch && <label>{edit ? 'Норма для следующих партий' : 'Годных штук в партии'}<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit?.target ?? 100} required /></label>}
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
-      <button className="primary" disabled={form.busy}>{edit ? 'Сохранить' : 'Создать счётчик'}</button>
+      <button className="primary" disabled={form.busy}>{edit ? 'Сохранить' : bulk ? 'Создать счётчики' : 'Создать счётчик'}</button>
     </form>
   </Dialog>
 }
@@ -102,6 +194,7 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true }: {
             target: advanced ? (mode === 'batch' ? Number(fields.get('target')) : null) : edit.values.target,
           },
           reason: fields.get('reason'),
+          report: action === 'edit' && Number(defects) > edit.values.defects ? defectDetails(fields) : undefined,
         })
         onSaved()
       })
@@ -126,6 +219,7 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true }: {
           <label>Годные<input name="good" type="number" inputMode="numeric" min={0} max={2_147_483_647} value={good} onChange={event => setGood(event.target.value)} required /></label>
           <label>Брак<input name="defects" type="number" inputMode="numeric" min={0} max={2_147_483_647} value={defects} onChange={event => setDefects(event.target.value)} required /></label>
         </div>}
+        {action === 'edit' && Number(defects) > edit.values.defects && <DefectFields />}
         {confirmZero && <label className="check"><input type="checkbox" name="confirmZero" required />Подтверждаю обнуление подсчёта</label>}
       </>}
       <label>Причина правки<textarea name="reason" rows={2} minLength={3} maxLength={300} required /></label>
@@ -143,7 +237,8 @@ export function AddCountEditor({ edit, onClose, onSaved }: {
   edit: CountEdit; onClose: () => void; onSaved: () => void
 }) {
   const form = useSubmit()
-  const request = useRef<{ data: string; id: string } | null>(null)
+  const requestId = useRequestId()
+  const [defects, setDefects] = useState('0')
   return <Dialog title="Добавить подсчитанное" onClose={onClose}>
     <p className="edit-hint">Количество прибавится к текущему итогу и сохранится в истории вашей смены.</p>
     <form className="form" onSubmit={event => {
@@ -151,10 +246,9 @@ export function AddCountEditor({ edit, onClose, onSaved }: {
       void form.run(event, async () => {
         const amounts = { good: Number(fields.get('good')), defects: Number(fields.get('defects')) }
         const reason = String(fields.get('reason')).trim()
-        const data = JSON.stringify({ amounts, reason })
-        if (request.current?.data !== data) request.current = { data, id: crypto.randomUUID() }
+        const report = amounts.defects ? defectDetails(fields) : undefined
         await api(`batches/${edit.id}`, 'PATCH', {
-          action: 'add', requestId: request.current.id, amounts, reason,
+          action: 'add', requestId: requestId({ amounts, reason, report }), amounts, reason, report,
           expected: { ...edit.values, closed: edit.closed, mode: edit.mode, modeVersion: edit.modeVersion },
         })
         onSaved()
@@ -162,8 +256,9 @@ export function AddCountEditor({ edit, onClose, onSaved }: {
     }}>
       <div className="quantity-fields">
         <label>Годных добавить<input name="good" type="number" inputMode="numeric" min={0} max={2_147_483_647} defaultValue={0} required /></label>
-        <label>Брака добавить<input name="defects" type="number" inputMode="numeric" min={0} max={2_147_483_647} defaultValue={0} required /></label>
+        <label>Брака добавить<input name="defects" type="number" inputMode="numeric" min={0} max={2_147_483_647} value={defects} onChange={event => setDefects(event.target.value)} required /></label>
       </div>
+      {Number(defects) > 0 && <DefectFields />}
       <label>Причина записи<textarea name="reason" rows={2} minLength={3} maxLength={300} required placeholder="Например, подсчитано до открытия приложения" /></label>
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <button className="primary" disabled={form.busy}>Добавить к итогу</button>
@@ -174,7 +269,7 @@ export function AddCountEditor({ edit, onClose, onSaved }: {
 export function SummaryPanel({ counters, canEdit, onChanged, onForbidden }: { counters: Counter[]; canEdit: boolean; onChanged: () => void; onForbidden: (text: string) => void }) {
   const [edit, setEdit] = useState<CountEdit>()
   const [revision, setRevision] = useState(0)
-  const [view, setView] = useState<'count' | 'shift'>('count')
+  const [view, setView] = useState<'count' | 'shift' | 'batch-total' | 'defects'>('count')
   const [counter, setCounter] = useState('')
   const [actor, setActor] = useState('')
   const [period, setPeriod] = useState('all')
@@ -192,7 +287,8 @@ export function SummaryPanel({ counters, canEdit, onChanged, onForbidden }: { co
     const load = async () => {
       if (document.visibilityState === 'hidden') return
       const params = new URLSearchParams({ [view === 'shift' ? 'shiftOffset' : 'offset']: String(offset) })
-      if (view === 'count' && counter) params.set('counter', counter)
+      if (view !== 'shift' && counter) params.set('counter', counter)
+      if (view === 'defects') params.set('detail', 'defects')
       if (actor) params.set('actor', actor)
       if (period === 'today' || period === 'week') {
         const date = new Date()
@@ -238,13 +334,15 @@ export function SummaryPanel({ counters, canEdit, onChanged, onForbidden }: { co
     <h1>Сводка</h1>
     <div className="summary-switch" role="group" aria-label="Вид сводки">
       <button className="secondary" aria-pressed={view === 'count'} onClick={() => { setView('count'); setOffset(0) }}>Подсчёт и партии</button>
+      <button className="secondary" aria-pressed={view === 'batch-total'} onClick={() => { setView('batch-total'); setOffset(0) }}>Итоги партий</button>
+      <button className="secondary" aria-pressed={view === 'defects'} onClick={() => { setView('defects'); setOffset(0) }}>Отчёт о браке</button>
       <button className="secondary" aria-pressed={view === 'shift'} onClick={() => { setView('shift'); setOffset(0) }}>Смены</button>
     </div>
     <div className="filters card">
-      {view === 'count' && <label>Счётчик<select value={counter} onChange={event => { setCounter(event.target.value); setOffset(0) }}>
+      {view !== 'shift' && <label>Счётчик<select aria-label="Счётчик" value={counter} onChange={event => { setCounter(event.target.value); setOffset(0) }}>
         <option value="">Все счётчики</option>{counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>}
-      <label>Сотрудник<select value={actor} onChange={event => { setActor(event.target.value); setOffset(0) }}>
+      <label>Сотрудник<select aria-label="Сотрудник" value={actor} onChange={event => { setActor(event.target.value); setOffset(0) }}>
         <option value="">Вся команда</option>{people.map(person => <option key={person.id} value={person.id}>{person.name} · {person.job}</option>)}
       </select></label>
       <label>Период<select value={period} onChange={event => { setPeriod(event.target.value); setOffset(0) }}>
@@ -256,6 +354,30 @@ export function SummaryPanel({ counters, canEdit, onChanged, onForbidden }: { co
     {error && <p role="alert" className="form-error">{error}</p>}
     {!state && !error && <p>Загружаем сводку…</p>}
     {state && view === 'shift' && <ShiftHistory report={state.shifts} offset={offset} setOffset={setOffset} />}
+    {state && view === 'batch-total' && <>
+      <div className="stat card batch-total"><span>Годные по всем партиям</span><strong>{state.batchTotals.good.toLocaleString('ru-RU')}</strong></div>
+      <div className="stats-grid">
+        <div className="stat card"><span>Годные в закрытых партиях</span><strong>{state.batchTotals.closed.toLocaleString('ru-RU')}</strong></div>
+        <div className="stat card"><span>Годные в открытых партиях</span><strong>{state.batchTotals.open.toLocaleString('ru-RU')}</strong></div>
+      </div>
+    </>}
+    {state && view === 'defects' && <>
+      <h2>Записи о браке</h2>
+      {!state.defectReports.length && <p className="empty card">За выбранный период брака нет.</p>}
+      <div className="list">{state.defectReports.map(item => <article className="list-row card defect-report" key={item.id}>
+        <div>
+          <b>{item.subject || 'Предмет брака не указан'}</b>
+          {item.detail && <p>{item.detail}</p>}
+          <small>{item.counterName}{item.mode === 'batch' ? ` · Партия №${item.number}${item.label ? ' · ' + item.label : ''}` : ''}</small>
+          <small>{item.memberName} · {new Date(item.at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</small>
+        </div>
+        <span className="number-tag">× {item.quantity.toLocaleString('ru-RU')}</span>
+      </article>)}</div>
+      {(offset > 0 || state.defectMore) && <div className="pagination">
+        <button className="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 30))}>Назад</button>
+        <button className="secondary" disabled={!state.defectMore} onClick={() => setOffset(offset + 30)}>Ещё записи</button>
+      </div>}
+    </>}
     {state && view === 'count' && <>
       {showPieces && <div className="stats-grid">
         {[

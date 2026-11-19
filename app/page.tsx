@@ -4,9 +4,8 @@ import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, BarChart3, ChevronDown, CircleAlert, Clock3, Layers3, Pencil, Plus, ScanLine, Settings2, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
-import type { CountEdit, CountState, Counter, Kind, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
-import { AddCountEditor, CountEditor, CounterEditor, Join, SummaryPanel, Team } from './panels'
-import { Dialog } from './dialog'
+import type { CountEdit, CountState, Counter, DefectDetails, Kind, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
+import { AddCountEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
 import { ShiftPanel } from './shifts'
 
 type Tab = 'count' | 'summary' | 'team'
@@ -26,7 +25,7 @@ export default function Home() {
   const [shift, setShift] = useState<ShiftState>()
   const [shiftError, setShiftError] = useState('')
   const [retrying, setRetrying] = useState(false)
-  const [modal, setModal] = useState<'create' | { edit: Counter } | { correction: CountEdit; counterId: string; add?: boolean } | { item: string; batch: string }>()
+  const [modal, setModal] = useState<'create' | { edit: Counter } | { correction: CountEdit; counterId: string; kind: 'edit' | 'add' | 'fill' } | { item: string; batch: string }>()
   const [clock, setClock] = useState(() => Date.now())
   const launchData = useRef('')
   const connectAttempt = useRef(0)
@@ -234,7 +233,7 @@ export default function Home() {
     try { if (storeKey) localStorage.setItem(storeKey + 'selected', id) } catch {}
   }
 
-  function add(kind: Kind, batchId: string, itemId?: string) {
+  function add(kind: Kind, batchId: string, itemId?: string, report?: DefectDetails) {
     if (!counterId || !states[counterId] || !mayTap || !shift || !user || onBreak(projectShift(shift, queueRef.current, user))) return
     const view = projected(states[counterId], queueRef.current, counterId)
     const pendingClose = queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId && entry.kind === 'close')
@@ -248,7 +247,7 @@ export default function Home() {
     const tappedAt = Date.now()
     version.current++
     setClock(tappedAt)
-    persist([...queueRef.current, { id: crypto.randomUUID(), counter: counterId, batchId, kind, tappedAt, itemId, modeVersion: view.batch.modeVersion }])
+    persist([...queueRef.current, { id: crypto.randomUUID(), counter: counterId, batchId, kind, tappedAt, itemId, report, modeVersion: view.batch.modeVersion }])
     if (kind === 'unit') window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light')
     void drain()
   }
@@ -270,9 +269,9 @@ export default function Home() {
   const canEdit = Boolean(user && (user.role === 'admin' ||
     (user.count_edit_until && Date.parse(user.count_edit_until) > clock)))
 
-  function editCount(add: boolean) {
+  function editCount(kind: 'edit' | 'add' | 'fill') {
     if (!selected || !batch) return
-    setModal({ add, counterId: selected.id, correction: { id: batch.id, number: batch.number,
+    setModal({ kind, counterId: selected.id, correction: { id: batch.id, number: batch.number,
       closed: false, mode: batch.mode, modeVersion: batch.modeVersion,
       values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects },
     } })
@@ -285,7 +284,7 @@ export default function Home() {
   }
 
   const correction = typeof modal === 'object' && 'correction' in modal ? modal : undefined
-  const CorrectionEditor = correction?.add ? AddCountEditor : CountEditor
+  const CorrectionEditor = correction?.kind === 'add' ? AddCountEditor : CountEditor
   return <div className="shell">
     {loadTelegramSdk && <Script src="https://telegram.org/js/telegram-web-app.js" strategy="afterInteractive" onReady={() => {
       const readyData = telegramLaunchData()
@@ -338,12 +337,15 @@ export default function Home() {
             {target !== null && <Timer title="Партии" icon={<Clock3 size={16} />} stamps={view.close} clock={clock} breaks={breaks} paused={paused} />}
           </div></>}
           {(canAdjust || canEdit) && selected && batch && <>
-            <button className="link-button" disabled={pendingHere} onClick={() => editCount(false)}>
+            <button className="link-button" disabled={pendingHere} onClick={() => editCount("edit")}>
               <Pencil size={17} />{target === null || !canEdit ? 'Исправить подсчёт' : 'Редактировать партию'}
             </button>
-            <button className="link-button" disabled={pendingHere} onClick={() => editCount(true)}>
+            <button className="link-button" disabled={pendingHere} onClick={() => editCount("add")}>
               <Plus size={17} /> Добавить подсчитанное
             </button>
+            {batch.mode === 'batch' && mayTap && <button className="link-button" disabled={pendingHere || shiftPending} onClick={() => editCount('fill')}>
+              <Layers3 size={17} /> Массовый ввод партий
+            </button>}
           </>}
           {selected && !batch && <div className="card empty">Загружаем счётчик…</div>}
           <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>
@@ -376,14 +378,15 @@ export default function Home() {
         await loadCounter(item.id)
         setModal(undefined)
       }} />}
-    {correction && <CorrectionEditor edit={correction.correction} advanced={canEdit}
+    {correction?.kind === 'fill' && <BatchFillEditor counter={correction.counterId} edit={correction.correction}
+      paused={paused} onClose={() => setModal(undefined)} onSaved={() => finishCountEdit(correction.counterId)} />}
+    {correction && correction.kind !== 'fill' && <CorrectionEditor edit={correction.correction} advanced={canEdit}
       onClose={() => setModal(undefined)} onSaved={() => finishCountEdit(correction.counterId)} />}
-    {typeof modal === 'object' && 'item' in modal && <Dialog title="Отметить брак?" onClose={() => setModal(undefined)}>
-      <p>{sets ? 'Последний добавленный комплект перейдёт из годных в брак. Общее количество комплектов сохранится.' :
-        'Последняя штука, которую вы добавили, перейдёт из годных в брак. Общее количество штук сохранится.'}</p>
-      <div className="dialog-actions"><button className="secondary" onClick={() => setModal(undefined)}>Отмена</button>
-        <button className="primary" onClick={() => { add('defect', modal.batch, modal.item); setModal(undefined) }}>Подтвердить</button></div>
-    </Dialog>}
+    {typeof modal === 'object' && 'item' in modal && <DefectEditor sets={sets}
+      onClose={() => setModal(undefined)} onSave={report => {
+        add('defect', modal.batch, modal.item, report)
+        setModal(undefined)
+      }} />}
   </div>
 }
 

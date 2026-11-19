@@ -9,7 +9,8 @@ export type Batch = {
   lastItem: string | null; lastItemDefect: boolean
 }
 export type Kind = 'unit' | 'defect' | 'close'
-export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string; modeVersion?: number }
+export type DefectDetails = { subject: string; detail: string }
+export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string; modeVersion?: number; report?: DefectDetails }
 export type CountState = { batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[] }
 export type HistoryItem = {
   id: string; number: number; label: string; target: number; counterName: string
@@ -18,6 +19,8 @@ export type HistoryItem = {
 export type CountTotals = { total: number; good: number; defects: number }
 export type Summary = CountTotals & {
   sets: CountTotals; closed: number
+  batchTotals: { good: number; open: number; closed: number }
+  defectReports: DefectReport[]; defectMore: boolean
   batches: HistoryItem[]; open: (Omit<Batch, 'lastItem' | 'lastItemDefect' | 'target'> & { name: string; target: number })[]; more: boolean; shifts: ShiftReport
 }
 
@@ -39,4 +42,9 @@ export type CountEdit = {
 export type Correction = {
   id: string; number: number; counterName: string; at: string; reason: string
   action: 'edit' | 'mode' | 'delete' | 'add'; before: CountValues & { mode?: CounterMode }; after: CountValues & { mode?: CounterMode }
+}
+
+export type DefectReport = {
+  id: string; counterName: string; number: number; label: string; mode: CounterMode
+  subject: string | null; detail: string | null; memberName: string; quantity: number; at: string
 }
