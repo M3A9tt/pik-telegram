@@ -26,13 +26,8 @@ export function ShiftPanel({ state, clock, error, pending, onMark }: {
   const active = last?.endedAt === null
   const resting = last?.breaks.find(period => period.endedAt === null)
   const title = active ? (resting ? 'Перерыв' : 'Смена идёт') : (last ? 'Смена завершена' : 'Смена не начата')
-  return <section className={'card shift-panel' + (resting ? ' on-break' : '')} aria-label="Моя смена">
-    <div className="shift-header">
-      <div className="shift-title"><Clock3 size={17} /><b>{state ? title : 'Моя смена'}</b></div>
-      {active && state && <button className="secondary shift-end" onClick={() => setConfirmation({ version: state.version, onBreak: Boolean(resting) })}>
-        <Square size={15} /> Завершить смену
-      </button>}
-    </div>
+  return <section className={'card shift-panel' + (resting ? ' on-break' : state && !active ? ' shift-inactive' : '')} aria-label="Моя смена">
+    <div className="shift-title"><Clock3 size={22} /><b>{state ? title : 'Моя смена'}</b></div>
     {error && <small className="shift-note">{error}</small>}
     {!state && !error && <small className="shift-note">Загружаем смену…</small>}
     {last && <small className="shift-note">
@@ -41,11 +36,16 @@ export function ShiftPanel({ state, clock, error, pending, onMark }: {
           `Начало ${time(last.startedAt)} · Конец ${time(last.endedAt!)}`}
     </small>}
     {pending && <small className="shift-note">Отметка ожидает сохранения</small>}
-    {state && <button className={active && !resting ? 'secondary' : 'primary'} onClick={() =>
-      onMark(active ? (resting ? 'resume' : 'pause') : 'start', state.version)}>
-      {active && !resting ? <Pause size={16} /> : <Play size={16} />}
-      {active ? (resting ? 'Продолжить' : 'Начать перерыв') : 'Начать смену'}
-    </button>}
+    {state && <div className={active ? 'shift-actions shift-actions-active' : 'shift-actions'}>
+      <button className={active ? 'secondary shift-control' : 'primary shift-control shift-start'} onClick={() =>
+        onMark(active ? (resting ? 'resume' : 'pause') : 'start', state.version)}>
+        {active && !resting ? <Pause size={18} /> : <Play size={18} />}
+        {active ? (resting ? 'Продолжить' : 'Начать перерыв') : 'Начать смену'}
+      </button>
+      {active && <button className="shift-control shift-end" onClick={() => setConfirmation({ version: state.version, onBreak: Boolean(resting) })}>
+        <Square size={17} /> Завершить смену
+      </button>}
+    </div>}
     {confirmation && <Dialog title="Завершить смену?" onClose={() => setConfirmation(undefined)}>
       <p>{confirmation.onBreak ? 'Текущий перерыв закончится вместе со сменой.' : 'Время окончания появится в сводке.'}</p>
       <div className="dialog-actions">

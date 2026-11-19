@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowDown, Clipboard, Pencil, Plus } from 'lucide-react'
 import { ApiError, api, message } from '../lib/client'
-import { counterModes, roles, type CounterMode, type CountEdit, type DefectDetails, type Counter, type Member, type Role, type Summary } from '../lib/types'
+import { counterModes, roles, type CounterMode, type CountEdit, type CountState, type DefectDetails, type Counter, type JoinRequest, type Member, type Role, type Summary } from '../lib/types'
 
 import { Dialog } from './dialog'
 import { ShiftHistory } from './shifts'
@@ -24,9 +24,10 @@ function useSubmit() {
   return { run, busy, error }
 }
 
-export function Join({ name, onJoined }: { name: string; onJoined: () => Promise<void> }) {
+export function Join({ name, approvalRequired, onJoined }: { name: string; approvalRequired?: boolean; onJoined: () => Promise<void> }) {
   const form = useSubmit()
-  return <><h1>Вход в команду</h1><p>Укажите, как вас увидят в статистике.</p>
+  return <><h1>{approvalRequired ? 'Заявка в команду' : 'Вход в команду'}</h1>
+    <p>{approvalRequired ? 'Укажите имя и должность. Администратор проверит их и назначит роль.' : 'Укажите, как вас увидят в статистике.'}</p>
     <form className="form" onSubmit={event => {
       const values = new FormData(event.currentTarget)
       void form.run(event, async () => {
@@ -37,7 +38,7 @@ export function Join({ name, onJoined }: { name: string; onJoined: () => Promise
       <label>Имя<input name="name" defaultValue={name} maxLength={80} required autoComplete="name" /></label>
       <label>Должность<input name="job" maxLength={80} required autoComplete="organization-title" /></label>
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
-      <button className="primary" disabled={form.busy}>Войти в команду</button>
+      <button className="primary" disabled={form.busy}>{approvalRequired ? 'Отправить заявку' : 'Войти в команду'}</button>
     </form>
   </>
 }
@@ -85,7 +86,7 @@ export function DefectEditor({ sets, onClose, onSave }: { sets: boolean; onClose
 }
 
 export function BatchFillEditor({ counter, edit, paused, onClose, onSaved }: {
-  counter: string; edit: CountEdit; paused: boolean; onClose: () => void; onSaved: () => void
+  counter: string; edit: CountEdit; paused: boolean; onClose: () => void; onSaved: (state: CountState, closed: number) => void
 }) {
   const form = useSubmit()
   const requestId = useRequestId()
@@ -101,8 +102,9 @@ export function BatchFillEditor({ counter, edit, paused, onClose, onSaved }: {
           count: close ? Number(fields.get('count')) : 1, defects: amount,
           reason: String(fields.get('reason')).trim(), report: amount ? defectDetails(fields) : undefined,
         }
-        await api(`counters/${counter}/fill`, 'POST', { ...payload, id: requestId(payload) })
-        onSaved()
+        const result = await api<{ state: CountState; closed: number }>(
+          `counters/${counter}/fill`, 'POST', { ...payload, id: requestId(payload) }, 25000)
+        onSaved(result.state, result.closed)
       })
     }}>
       <label>Что сделать<select value={close ? 'close' : 'fill'} onChange={event => setClose(event.target.value === 'close')}>
@@ -430,34 +432,63 @@ export function Team({ user }: { user: Member }) {
   const form = useSubmit()
   const [members, setMembers] = useState<Member[]>([])
   const [error, setError] = useState('')
-  const [invite, setInvite] = useState('')
+  const [inviteKind, setInviteKind] = useState<'single' | 'mass'>('single')
+  const [invite, setInvite] = useState<{ url: string; kind: typeof inviteKind }>()
+  const [requests, setRequests] = useState<JoinRequest[]>([])
+  const [application, setApplication] = useState<JoinRequest>()
   const [copied, setCopied] = useState(false)
   const [edit, setEdit] = useState<Member>()
   useEffect(() => {
     void api<Member[]>('members').then(setMembers).catch(problem => setError(message(problem)))
+    const loadRequests = () => {
+      if (document.visibilityState !== 'hidden') {
+        void api<JoinRequest[]>('join-requests').then(setRequests).catch(problem => setError(message(problem)))
+      }
+    }
+    loadRequests()
+    const timer = window.setInterval(loadRequests, 5000)
+    return () => clearInterval(timer)
   }, [])
 
   return <section><h1>Команда</h1>
     <form className="card form team-invite" onSubmit={event => {
       const values = new FormData(event.currentTarget)
       void form.run(event, async () => {
-        const result = await api<{ url: string }>('invites', 'POST', { role: values.get('role') })
-        setInvite(result.url)
+        const result = await api<{ url: string }>('invites', 'POST',
+          { kind: inviteKind, role: inviteKind === 'single' ? values.get('role') : undefined })
+        setInvite({ url: result.url, kind: inviteKind })
         setCopied(false)
       })
     }}>
+      <label>Тип ссылки<select value={inviteKind} onChange={event => setInviteKind(event.target.value as typeof inviteKind)}>
+        <option value="single">Одноразовая</option><option value="mass">Общая · с одобрением</option>
+      </select></label>
+      {inviteKind === 'mass' ? <p className="edit-hint">Эту ссылку можно отправить нескольким людям. Роль назначается при одобрении заявки.</p> :
       <label>Роль по приглашению<select name="role" defaultValue="operator">
         {Object.entries(roles).filter(([key]) => key !== 'admin' || user.is_owner).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
-      </select></label>
+      </select></label>}
       <button className="primary" disabled={form.busy}><Plus size={17} /> Создать ссылку</button>
       {invite && <div className="invite-result">
-        <label>Одноразовая ссылка · 7 дней<input readOnly value={invite} onFocus={event => event.target.select()} /></label>
+        <label>{invite.kind === 'mass' ? 'Общая ссылка · 7 дней' : 'Одноразовая ссылка · 7 дней'}<input readOnly value={invite.url} onFocus={event => event.target.select()} /></label>
         <button type="button" className="secondary" onClick={() => {
-          void navigator.clipboard.writeText(invite).then(() => setCopied(true)).catch(() => setCopied(false))
+          void navigator.clipboard.writeText(invite.url).then(() => setCopied(true)).catch(() => setCopied(false))
         }}><Clipboard size={16} /> {copied ? 'Скопировано' : 'Копировать'}</button>
       </div>}
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
     </form>
+    <h2>Заявки на доступ{requests.length > 0 && ` · ${requests.length}`}</h2>
+    {requests.length === 0 && <p className="empty card">Новых заявок пока нет.</p>}
+    <div className="list">{requests.map(request => <button className="list-row card member" key={request.id} onClick={() => setApplication(request)}>
+      <div><b>{request.name}</b><small>{request.job}</small></div>
+      <span className="number-tag">Рассмотреть</span>
+    </button>)}</div>
+    {application && <ApplicationReview user={user} application={application} onClose={() => setApplication(undefined)}
+      onSaved={approved => {
+        setRequests(current => current.filter(item => item.id !== application.id))
+        if (approved) setMembers(current => [...current.filter(item => item.id !== approved.id), approved]
+          .sort((a, b) => a.name.localeCompare(b.name, 'ru')))
+        setApplication(undefined)
+      }} />}
     <h2>Сотрудники</h2>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="list">{members.map(member => <button className="list-row card member" key={member.id} disabled={!user.is_owner && member.role === 'admin' && member.id !== user.id} onClick={() => setEdit(member)}>
@@ -469,6 +500,36 @@ export function Team({ user }: { user: Member }) {
       setEdit(undefined)
     }} />}
   </section>
+}
+
+function ApplicationReview({ user, application, onClose, onSaved }: {
+  user: Member; application: JoinRequest; onClose: () => void; onSaved: (approved: Member | null) => void
+}) {
+  const form = useSubmit()
+  return <Dialog title="Рассмотреть заявку" onClose={onClose}>
+    {application.telegram_name && <p>Имя в Telegram · {application.telegram_name}</p>}
+    <form className="form" onSubmit={event => {
+      const button = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
+      const values = new FormData(event.currentTarget)
+      void form.run(event, async () => {
+        const data = button?.value === 'reject' ? { decision: 'reject' } :
+          { decision: 'approve', name: values.get('name'), job: values.get('job'), role: values.get('role') }
+        const result = await api<{ member: Member | null }>(`join-requests/${application.id}`, 'PATCH', data)
+        onSaved(result.member)
+      })
+    }}>
+      <label>Имя в команде<input name="name" defaultValue={application.name} required maxLength={80} /></label>
+      <label>Должность<input name="job" defaultValue={application.job} required maxLength={80} /></label>
+      <label>Роль сотрудника<select name="role" defaultValue="" required>
+        <option value="" disabled>Выберите роль</option>
+        {Object.entries(roles).filter(([key]) => key !== 'admin' || user.is_owner).map(([key, label]) =>
+          <option key={key} value={key}>{label}</option>)}
+      </select></label>
+      {form.error && <p className="form-error" role="alert">{form.error}</p>}
+      <button className="primary" disabled={form.busy}>Одобрить заявку</button>
+      <button className="secondary" value="reject" formNoValidate disabled={form.busy}>Отклонить</button>
+    </form>
+  </Dialog>
 }
 
 function MemberEditor({ user, member, onClose, onSaved }: { user: Member; member: Member; onClose: () => void; onSaved: (member: Member) => void }) {

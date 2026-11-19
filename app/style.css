@@ -113,13 +113,15 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
 @media (max-width: 540px) {
   .dialog { margin: auto auto max(12px, env(safe-area-inset-bottom)); }
 }
-.shift-panel { display: grid; gap: 5px; padding: 8px 10px; margin-bottom: 12px; }
-.shift-panel.on-break { background: #fff6e7; border-color: #edca9a; }
-.shift-header, .shift-title { display: flex; align-items: center; gap: 7px; }
-.shift-header { justify-content: space-between; flex-wrap: wrap; }
-.shift-title { min-height: 29px; }
-.shift-panel button { min-height: 42px; font-size: 13px; }
-.shift-panel .shift-end { background: transparent; color: #42536e; min-height: 38px; padding: 4px 6px; }
+.shift-panel { position: sticky; top: 6px; z-index: 2; display: grid; gap: 7px; padding: 10px 12px; margin-bottom: 12px; border: 2px solid #8595b2; box-shadow: 0 3px 10px #14254416; }
+.shift-panel.shift-inactive { background: #eff9d7; border-color: #789635; }
+.shift-panel.on-break { background: #fff6e7; border-color: #d79952; }
+.shift-title { display: flex; align-items: center; gap: 8px; font-size: 20px; }
+.shift-actions { display: grid; gap: 8px; }
+.shift-actions-active { grid-template-columns: 1fr 1.25fr; }
+.shift-panel .shift-control { min-height: 54px; font-weight: 800; line-height: 1.2; font-size: 15px; padding: 8px; }
+.shift-panel .shift-start { font-size: 18px; }
+.shift-end { display: flex; justify-content: center; align-items: center; gap: 7px; border: 0; border-radius: 12px; background: #96382f; color: white; }
 .shift-note { color: var(--muted); }
 .summary-switch { display: flex; gap: 8px; margin-bottom: 10px; }
 .summary-switch button { flex: 1; }
@@ -154,3 +156,5 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
 .batch-total { margin-top: 12px; }
 .defect-report { align-items: flex-start; }
 .defect-report p { margin: 2px 0 6px; }
+
+.entry-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }

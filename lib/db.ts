@@ -87,7 +87,13 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     WHERE s.actor=$1 AND (b.ended_at IS NULL OR (b.started_at <= $2 AND $2 < b.ended_at)) LIMIT 1`, [actor.id, tappedAt])
   if (paused.rowCount) throw new HttpError(409, 'Действие не учтено. Подсчёт на перерыве приостановлен.')
   const { batch } = await countState(db, counterId, actor)
-  if (batch.id !== action.batchId) throw new HttpError(409, 'Подсчёт изменился. Действие не учтено.')
+  if (batch.id !== action.batchId) {
+    if (action.kind === 'close' && (await db.query(
+      'SELECT 1 FROM batches WHERE id=$1 AND counter_id=$2 AND closed_at IS NOT NULL AND deleted_at IS NULL',
+      [action.batchId, counterId],
+    )).rowCount) throw new HttpError(409, 'Эту партию уже закрыли. Открыта следующая.')
+    throw new HttpError(409, 'Подсчёт изменился. Действие не учтено.')
+  }
   if (batch.modeVersion !== (action.modeVersion ?? 0)) {
     throw new HttpError(409, 'Режим счётчика изменился. Действие не учтено.')
   }

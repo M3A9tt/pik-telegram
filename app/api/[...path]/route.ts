@@ -5,6 +5,7 @@ import { session, setSession, telegramIdentity } from '../../../lib/auth'
 import { createCounters, fillBatches, once } from '../../../lib/bulk'
 import { correctCount } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, transaction } from '../../../lib/db'
+import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
 import { summary } from '../../../lib/summary'
 import { recordShift, shiftReport, shiftState } from '../../../lib/shifts'
 import { shiftKinds, type Member, type Role } from '../../../lib/types'
@@ -68,7 +69,7 @@ async function handle(request: NextRequest, context: Context) {
           ON CONFLICT (id) DO NOTHING`, [identity.id, identity.name])
       }
       const response = json({ name: identity.name })
-      setSession(response, identity.id, identity.invite)
+      setSession(response, identity)
       return response
     }
 
@@ -86,35 +87,34 @@ async function handle(request: NextRequest, context: Context) {
         return json({ user: { ...user, is_owner: user.id === process.env.PIK_ADMIN_TELEGRAM_ID }, counters })
       }
       if (user) throw new HttpError(403, 'Доступ к команде закрыт. Обратитесь к администратору.')
-      const valid = identity.invite && (await db.query(
-        'SELECT 1 FROM invites WHERE key=$1 AND used_by IS NULL AND expires_at > now()', [identity.invite],
-      )).rowCount
-      return json({ user: null, canJoin: Boolean(valid) })
+      return json(await joinStatus(db, identity))
     }
 
     if (route === 'join' && method === 'POST') {
       const input = z.object({ name: text, job: text }).parse(await body(request))
-      const joined = await transaction(async client => {
-        const existing = await member(client, identity.id, true)
-        if (existing) return allow(existing)
-        const invite = (await client.query(
-          'SELECT role FROM invites WHERE key=$1 AND used_by IS NULL AND expires_at > now() FOR UPDATE', [identity.invite],
-        )).rows[0]
-        if (!invite) {
-          const current = await member(client, identity.id, true)
-          if (current) return allow(current)
-          throw new HttpError(403, 'Приглашение недействительно или уже использовано.')
-        }
-        const result = await client.query<Member>(`INSERT INTO members (id,name,job,role)
-          VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING *, ${countEditPermission}`, [identity.id,input.name,input.job,invite.role])
-        if (!result.rows[0]) return allow(await member(client, identity.id, true))
-        await client.query('UPDATE invites SET used_by=$2 WHERE key=$1', [identity.invite, identity.id])
-        return result.rows[0]
-      })
-      return json(joined)
+      return json(await transaction(client => joinTeam(client, identity, input)))
     }
 
     allow(user)
+    if (route === 'join-requests' && method === 'GET') {
+      allow(user, 'admin')
+      return json((await db.query(`SELECT id,name,job,telegram_name,submitted_at FROM join_requests
+        WHERE status='pending' ORDER BY submitted_at,id LIMIT 100`)).rows)
+    }
+
+    if (path[0] === 'join-requests' && path.length === 2 && method === 'PATCH') {
+      allow(user, 'admin')
+      const applicant = z.string().regex(/^\d{1,20}$/).parse(path[1])
+      const decision = z.discriminatedUnion('decision', [
+        z.object({ decision: z.literal('approve'), name: text, job: text, role }),
+        z.object({ decision: z.literal('reject') }),
+      ]).parse(await body(request))
+      return json(await transaction(async client => {
+        const editor = allow(await member(client, identity.id, true), 'admin')
+        return decideRequest(client, editor, applicant, decision)
+      }))
+    }
+
     if (route === 'members' && method === 'GET') {
       const statement = user.role === 'admin' ? `SELECT *, ${countEditPermission} FROM members ORDER BY name, id` :
         'SELECT id, name, job FROM members ORDER BY name, id'
@@ -212,8 +212,9 @@ async function handle(request: NextRequest, context: Context) {
       }).refine(value => !value.defects || Boolean(value.report)).parse(await body(request))
       return json(await transaction(async client => {
         const creator = allow(await member(client, identity.id, true), 'operator')
-        return once(client, creator.id, input.id, 'batches', { ...input, counterId },
+        const result = await once(client, creator.id, input.id, 'batches', { ...input, counterId },
           () => fillBatches(client, creator, counterId, input))
+        return { ...result, state: await countState(client, counterId, creator) }
       }))
     }
 
@@ -238,7 +239,10 @@ async function handle(request: NextRequest, context: Context) {
 
     if (route === 'invites' && method === 'POST') {
       allow(user, 'admin')
-      const { role: inviteRole } = z.object({ role }).parse(await body(request))
+      const input = z.object({
+        kind: z.enum(['single', 'mass']).default('single'), role: role.optional(),
+      }).refine(value => value.kind === 'mass' || Boolean(value.role)).parse(await body(request))
+      const inviteRole = input.kind === 'mass' ? null : input.role
       const bot = process.env.TELEGRAM_BOT_USERNAME?.replace(/^@/, '')
       if (!bot || !/^[A-Za-z0-9_]+$/.test(bot)) throw new HttpError(503, 'Администратор ещё не настроил имя бота.')
       const invite = randomBytes(24).toString('base64url')
@@ -247,7 +251,8 @@ async function handle(request: NextRequest, context: Context) {
         if (inviteRole === 'admin' && identity.id !== process.env.PIK_ADMIN_TELEGRAM_ID) {
           throw new HttpError(403, 'Приглашать администраторов может только владелец.')
         }
-        await client.query('INSERT INTO invites (key,role) VALUES ($1,$2)', [invite, inviteRole])
+        await client.query('INSERT INTO invites (key,role,approval_required) VALUES ($1,$2,$3)',
+          [invite, inviteRole, input.kind === 'mass'])
         return { url: `https://t.me/${bot}?startapp=${invite}` }
       }), 201)
     }

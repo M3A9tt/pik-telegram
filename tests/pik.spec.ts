@@ -758,7 +758,7 @@ test('страница показывает диагностику через Te
   await expect(page.getByText('«Пик» долго загружается')).toBeHidden()
   await page.clock.fastForward(13000)
   await expect(page.getByText('«Пик» долго загружается')).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Проверить соединение' })).toHaveAttribute('href', '/api/health')
+  await expect(page.getByRole('link', { name: 'Проверить соединение' })).toHaveAttribute('href', '/connection')
 })
 
 test('обычный оператор добавляет подсчитанное и исправляет свой вклад в общий счётчик', async ({ page, browser }) => {
@@ -842,7 +842,7 @@ test('оператор создаёт несколько счётчиков, з�
   await dialog.getByLabel('Что забраковано').fill('Кожух KP-01')
   await dialog.getByLabel('Что не так').fill('Трещина у крепления')
   await dialog.getByRole('button', { name: 'Подтвердить' }).click()
-  await expect(page.getByRole('status')).toHaveCount(0)
+  await expect(page.locator('.pending')).toHaveCount(0)
   await expect(page.locator('.score strong')).toHaveText('0')
 
   const openBulk = () => page.getByRole('button', { name: 'Массовый ввод партий' }).click()
@@ -863,7 +863,7 @@ test('оператор создаёт несколько счётчиков, з�
   await expect(page.getByText('Партия №3', { exact: true })).toBeVisible()
   expect((await page.request.post(request.url(), { data: request.postDataJSON() })).status()).toBe(200)
   await tap.click()
-  await expect(page.getByRole('status')).toHaveCount(0)
+  await expect(page.locator('.pending')).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Сводка', exact: true }).click()
   await page.getByRole('button', { name: 'Итоги партий' }).click()
@@ -878,4 +878,93 @@ test('оператор создаёт несколько счётчиков, з�
   expect(report.batchTotals).toEqual({ good: 7, open: 1, closed: 6 })
   expect([report.closed, report.defects, report.defectReports.length]).toEqual([2, 3, 3])
   await admin.close()
+})
+
+test('общая ссылка принимает несколько заявок, доступ и имя подтверждает администратор', async ({ page, browser }) => {
+  await open(page, 900100)
+  await page.getByRole('button', { name: 'Команда' }).click()
+  await page.getByLabel('Тип ссылки').selectOption('mass')
+  await page.getByRole('button', { name: 'Создать ссылку' }).click()
+  const link = await page.getByLabel('Общая ссылка').inputValue()
+  const code = new URL(link).searchParams.get('startapp')!
+  const first = await browser.newContext()
+  const second = await browser.newContext()
+  const delegated = await browser.newContext()
+  const firstPage = await first.newPage()
+  const secondPage = await second.newPage()
+  const actor = Date.now()
+  await enroll(delegated, page.request, actor + 2, 'admin', 'Делегированный администратор')
+  const apply = async (applicant: Page, id: number, name: string) => {
+    await open(applicant, id, code)
+    await applicant.getByLabel('Имя', { exact: true }).fill(name)
+    await applicant.getByLabel('Должность').fill('Сборщик')
+    await applicant.getByRole('button', { name: 'Отправить заявку' }).click()
+    await expect(applicant.getByRole('heading', { name: 'Заявка отправлена' })).toBeVisible()
+  }
+  await Promise.all([apply(firstPage, actor, 'Имя до проверки'), apply(secondPage, actor + 1, 'Другая заявка')])
+  expect((await first.request.get('/api/summary')).status()).toBe(403)
+  expect((await second.request.get('/api/join-requests')).status()).toBe(403)
+  expect((await delegated.request.patch('/api/join-requests/' + actor, {
+    data: { decision: 'approve', name: 'Попытка назначить', job: 'Сотрудник', role: 'admin' },
+  })).status()).toBe(403)
+
+  expect((await first.request.post('/api/auth', { data: { initData: telegram(actor) } })).ok()).toBeTruthy()
+  expect(await (await first.request.get('/api/bootstrap')).json()).toEqual({ user: null, requestStatus: 'pending' })
+  await page.getByRole('button', { name: /Имя до проверки/ }).click()
+  const review = page.getByRole('dialog', { name: 'Рассмотреть заявку' })
+  await expect(review.getByText('Имя в Telegram · Тест')).toBeVisible()
+  await review.getByLabel('Имя в команде').fill('Анна Проверенная')
+  await review.getByLabel('Роль сотрудника').selectOption('viewer')
+  await review.getByRole('button', { name: 'Одобрить заявку' }).click()
+  await expect(review).toHaveCount(0)
+  await firstPage.getByRole('button', { name: 'Проверить статус' }).click()
+  await expect(firstPage.getByRole('heading', { name: 'Сводка' })).toBeVisible()
+  await expect(firstPage.getByText('Анна Проверенная', { exact: true })).toBeVisible()
+  expect((await first.request.get('/api/summary')).ok()).toBeTruthy()
+
+  await page.getByRole('button', { name: /Другая заявка/ }).click()
+  await review.getByRole('button', { name: 'Отклонить' }).click()
+  await expect(review).toHaveCount(0)
+  await secondPage.getByRole('button', { name: 'Проверить статус' }).click()
+  await expect(secondPage.getByRole('heading', { name: 'Заявку отклонили' })).toBeVisible()
+  expect((await second.request.get('/api/summary')).status()).toBe(403)
+  expect((await second.request.post('/api/join', { data: { name: 'Повтор', job: 'Сборщик' } })).status()).toBe(403)
+  await Promise.all([first.close(), second.close(), delegated.close()])
+})
+
+test('диагностика различает доступ к API и блокировку файлов приложения', async ({ page }) => {
+  await page.route(/\/_next\/static\/[^?]+\.js(?:\?|$)/, route => route.abort())
+  await page.route('https://telegram.org/**', route => route.abort())
+  await page.goto('/connection')
+  await expect(page.locator('#home')).toHaveText('Открывается')
+  await expect(page.locator('#api')).toHaveText('Работают')
+  await expect(page.locator('#files')).toContainText('Не загрузились')
+  await expect(page.locator('#telegram')).toHaveText('Соединение не установлено')
+  await expect(page.locator('#reference')).toContainText('Время проверки UTC')
+})
+
+test('массовое закрытие 20 партий записывает один раз и сразу возвращает следующую', async ({ browser }) => {
+  const admin = await browser.newContext()
+  const operator = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  await enroll(operator, admin.request, Date.now(), 'operator', 'Проверка двадцати партий')
+  const request = operator.request
+  const created = await request.post('/api/counters', { data: { name: 'Большой ввод', mode: 'batch', target: 5 } })
+  expect(created.status()).toBe(201)
+  const counter: Counter = await created.json()
+  expect((await request.post('/api/shift/actions', {
+    data: { id: randomUUID(), kind: 'start', expected: null, tappedAt: Date.now() },
+  })).ok()).toBeTruthy()
+  const current: CountState = await (await request.get('/api/counters/' + counter.id)).json()
+  const payload = { id: randomUUID(), batchId: current.batch.id, modeVersion: current.batch.modeVersion,
+    close: true, count: 20, defects: 1, reason: 'Массовая сверка', report: { subject: 'Кожух', detail: 'Трещина' } }
+  const path = '/api/counters/' + counter.id + '/fill'
+  for (const result of await Promise.all([request.post(path, { data: payload }), request.post(path, { data: payload })])) {
+    expect(result.ok(), await result.text()).toBeTruthy()
+    expect(await result.json()).toMatchObject({ closed: 20, state: { batch: { number: 21, good: 0 } } })
+  }
+  const stats: Summary = await (await request.get('/api/summary?detail=defects&counter=' + counter.id)).json()
+  expect(stats.batchTotals).toEqual({ good: 100, open: 0, closed: 100 })
+  expect([stats.closed, stats.defects, stats.defectReports.length]).toEqual([20, 20, 20])
+  await Promise.all([admin.close(), operator.close()])
 })

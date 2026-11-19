@@ -30,7 +30,7 @@ export default function Layout({ children }: Readonly<{ children: React.ReactNod
     <aside id="pik-startup-help" className="entry card" hidden suppressHydrationWarning>
       <h2>«Пик» долго загружается</h2>
       <p>Закройте окно и откройте приложение снова. Если загрузка повторится, проверьте доступ к адресу «Пика» в браузере телефона.</p>
-      <a href="/api/health">Проверить соединение</a>
+      <a href="/connection">Проверить соединение</a>
     </aside>
   </body></html>
 }

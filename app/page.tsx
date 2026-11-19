@@ -4,12 +4,12 @@ import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, BarChart3, ChevronDown, CircleAlert, Clock3, Layers3, Pencil, Plus, ScanLine, Settings2, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
-import type { CountEdit, CountState, Counter, DefectDetails, Kind, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
+import type { CountEdit, CountState, Counter, DefectDetails, JoinForm, Kind, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
 import { AddCountEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
 import { ShiftPanel } from './shifts'
 
 type Tab = 'count' | 'summary' | 'team'
-type Bootstrap = { user: Member | null; counters?: Counter[]; canJoin?: boolean }
+type Bootstrap = { user: Member; counters: Counter[] } | JoinForm
 type Notice = { text: string; tone: 'error' | 'info' }
 
 export default function Home() {
@@ -34,7 +34,7 @@ export default function Home() {
   const version = useRef(0)
   const shiftVersion = useRef(0)
   const user = boot?.user
-  const counters = boot?.counters ?? []
+  const counters = boot?.user ? boot.counters : []
   const selected = counters.find(item => item.id === counter) ?? counters[0]
   const counterId = selected?.id
   const mayTap = !selected?.owner_id || selected.owner_id === user?.id
@@ -42,9 +42,9 @@ export default function Home() {
   const storeKey = user && 'pik-taps:v1:' + user.id + ':'
 
   const refresh = useCallback(async () => {
-    const { user, counters, canJoin } = await api<Bootstrap>('bootstrap')
-    setBoot({ user, counters, canJoin })
-    return user
+    const next = await api<Bootstrap>('bootstrap')
+    setBoot(next)
+    return next.user
   }, [])
 
   const connect = useCallback(async () => {
@@ -75,6 +75,20 @@ export default function Home() {
     setLoadTelegramSdk(true)
     void connect()
   }, [connect])
+  const refreshApplication = useCallback(async () => {
+    const member = await refresh()
+    if (member?.role === 'viewer') setTab('summary')
+  }, [refresh])
+
+  const awaitingApproval = boot?.user === null && boot.requestStatus === 'pending'
+  useEffect(() => {
+    if (!awaitingApproval) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') void refreshApplication().catch(() => {})
+    }, 5000)
+    return () => clearInterval(timer)
+  }, [awaitingApproval, refreshApplication])
+
   useEffect(() => {
     if (!storeKey) return
     try {
@@ -298,12 +312,17 @@ export default function Home() {
     {fatal || !boot ? <main className="entry card">
       <h1>{fatal ? 'Откройте «Пик»' : 'Загрузка'}</h1>
       <p>{fatal || 'Подключаемся к счётчику.'}</p>
-      {fatal && <button className="primary" onClick={connect}>Повторить</button>}
+      {fatal && <div className="entry-actions"><button className="primary" onClick={connect}>Повторить</button>
+        <a href="/connection" target="_blank" rel="noreferrer">Проверить соединение</a></div>}
     </main> : !user ? <main className="entry card">
-      {boot.canJoin ? <Join name={name} onJoined={async () => {
-        const member = await refresh()
-        if (member?.role === 'viewer') setTab('summary')
-      }} /> : <><h1>Доступ по приглашению</h1><p>Попросите администратора прислать ссылку, чтобы присоединиться к команде.</p></>}
+      {boot.user === null && (boot.requestStatus === 'pending'
+        ? <><h1>Заявка отправлена</h1><p>Администратор проверит имя, должность и назначит роль.</p>
+          <button className="secondary" onClick={() => void refreshApplication().catch(error => setFatal(message(error)))}>Проверить статус</button></>
+        : boot.requestStatus === 'rejected'
+          ? <><h1>Заявку отклонили</h1><p>Обратитесь к администратору команды за новой ссылкой.</p></>
+          : boot.canJoin
+            ? <Join name={name} approvalRequired={boot.approvalRequired} onJoined={refreshApplication} />
+            : <><h1>Доступ по приглашению</h1><p>Попросите администратора прислать ссылку, чтобы присоединиться к команде.</p></>)}
     </main> : <>
       <main className="content">
         {notice && <div className={'notice ' + notice.tone} role={notice.tone === 'error' ? 'alert' : 'status'}>
@@ -379,7 +398,12 @@ export default function Home() {
         setModal(undefined)
       }} />}
     {correction?.kind === 'fill' && <BatchFillEditor counter={correction.counterId} edit={correction.correction}
-      paused={paused} onClose={() => setModal(undefined)} onSaved={() => finishCountEdit(correction.counterId)} />}
+      paused={paused} onClose={() => setModal(undefined)} onSaved={(state, closed) => {
+        version.current++
+        setStates(current => ({ ...current, [correction.counterId]: state }))
+        setModal(undefined)
+        notify({ text: closed ? `Закрыто партий · ${closed}` : 'Партия заполнена до нормы', tone: 'info' })
+      }} />}
     {correction && correction.kind !== 'fill' && <CorrectionEditor edit={correction.correction} advanced={canEdit}
       onClose={() => setModal(undefined)} onSaved={() => finishCountEdit(correction.counterId)} />}
     {typeof modal === 'object' && 'item' in modal && <DefectEditor sets={sets}

@@ -48,3 +48,6 @@ export type DefectReport = {
   id: string; counterName: string; number: number; label: string; mode: CounterMode
   subject: string | null; detail: string | null; memberName: string; quantity: number; at: string
 }
+
+export type JoinForm = { user: null; canJoin?: boolean; approvalRequired?: boolean; requestStatus?: 'pending' | 'rejected' }
+export type JoinRequest = { id: string; name: string; job: string; telegram_name: string; submitted_at: string }

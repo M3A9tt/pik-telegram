@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
-import { correctCount } from './corrections'
-import { countState, HttpError, record } from './db'
+import { countState, HttpError } from './db'
 import type { Counter, CounterMode, DefectDetails, Member } from './types'
 
 export async function once<T>(db: PoolClient, actor: string, id: string, kind: 'counters' | 'batches', input: object, run: () => Promise<T>) {
@@ -37,37 +36,79 @@ export async function fillBatches(db: PoolClient, actor: Member, counterId: stri
   batchId: string; modeVersion: number; close: boolean; count: number; defects: number; reason: string; report?: DefectDetails
 }) {
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor.id])
-  const locked = await db.query('SELECT id FROM counters WHERE id=$1 AND (owner_id IS NULL OR owner_id=$2) FOR UPDATE', [counterId, actor.id])
-  if (!locked.rowCount) throw new HttpError(404, 'Счётчик не найден.')
-  let { batch } = await countState(db, counterId, actor)
+  const counter = (await db.query<Pick<Counter, 'name' | 'target'>>(
+    'SELECT name,target FROM counters WHERE id=$1 AND (owner_id IS NULL OR owner_id=$2) FOR UPDATE',
+    [counterId, actor.id],
+  )).rows[0]
+  if (!counter) throw new HttpError(404, 'Счётчик не найден.')
+  const { batch } = await countState(db, counterId, actor)
   if (batch.id !== input.batchId || batch.modeVersion !== input.modeVersion) {
     throw new HttpError(409, 'Текущая партия изменилась. Откройте массовый ввод снова.')
   }
-  const shift = await db.query(`SELECT s.id FROM shifts s WHERE s.actor=$1 AND s.ended_at IS NULL
-    AND (NOT $2::boolean OR NOT EXISTS (
-      SELECT FROM shift_breaks b WHERE b.shift_id=s.id AND b.ended_at IS NULL
-    ))`, [actor.id, input.close])
-  if (!shift.rowCount) {
+  if (batch.target === null || counter.target === null) throw new HttpError(409, 'Массовый ввод доступен для подсчёта по партиям.')
+  const shift = (await db.query<{ id: string }>(`
+    SELECT s.id FROM shifts s WHERE s.actor=$1 AND s.ended_at IS NULL
+      AND (NOT $2::boolean OR NOT EXISTS (
+        SELECT FROM shift_breaks b WHERE b.shift_id=s.id AND b.ended_at IS NULL
+      ))`, [actor.id, input.close])).rows[0]
+  if (!shift) {
     throw new HttpError(409, input.close ? 'Начните или продолжите смену перед закрытием партий.' : 'Начните смену перед заполнением партии.')
   }
+  if (batch.defects + input.defects > 2_147_483_647) throw new HttpError(400, 'Количество брака слишком большое.')
 
   const count = input.close ? input.count : 1
-  for (let i = 0; i < count; i++) {
-    if (batch.target === null) throw new HttpError(409, 'Массовый ввод доступен для подсчёта по партиям.')
-    const good = batch.target - batch.good
-    if (good || input.defects) {
-      await correctCount(db, actor, batch.id, {
-        action: 'add', requestId: randomUUID(), reason: input.reason, report: input.report,
-        amounts: { good, defects: input.defects },
-        expected: { ...batch, closed: false },
-      })
-    }
-    if (input.close) {
-      const next = await record(db, counterId, actor, {
-        id: randomUUID(), batchId: batch.id, modeVersion: batch.modeVersion, kind: 'close', tappedAt: Date.now(),
-      })
-      batch = next.batch
-    }
+  const at = new Date()
+  const firstTarget = batch.target
+  const defaultTarget = counter.target
+  const planned = Array.from({ length: count }, (_, index) => ({
+    id: index === 0 ? batch.id : randomUUID(),
+    number: batch.number + index,
+    target: index === 0 ? firstTarget : defaultTarget,
+    good: index === 0 ? batch.good : 0,
+    defects: index === 0 ? batch.defects : 0,
+    label: index === 0 ? batch.label : '',
+  }))
+  await db.query(`UPDATE batches SET good=target, defects=defects+$2,
+    closed_at=CASE WHEN $3 THEN $4 ELSE closed_at END,
+    closed_by=CASE WHEN $3 THEN $5 ELSE closed_by END,
+    closer_name=CASE WHEN $3 THEN $6 ELSE closer_name END,
+    closer_job=CASE WHEN $3 THEN $7 ELSE closer_job END WHERE id=$1`,
+  [batch.id, input.defects, input.close, at, actor.id, actor.name, actor.job])
+
+  if (input.close) {
+    const next = { id: randomUUID(), number: batch.number + count, target: counter.target, closed: false }
+    const rows = [...planned.slice(1).map(item => ({ ...item, closed: true })), next]
+    await db.query(`INSERT INTO batches (id,counter_id,number,target,mode,good,defects,closed_at,closed_by,closer_name,closer_job)
+      SELECT id,$1,number,target,'batch', CASE WHEN closed THEN target ELSE 0 END, CASE WHEN closed THEN $2 ELSE 0 END,
+        CASE WHEN closed THEN $3::timestamptz END, CASE WHEN closed THEN $4::text END,
+        CASE WHEN closed THEN $5::text END, CASE WHEN closed THEN $6::text END
+      FROM jsonb_to_recordset($7::jsonb) AS r(id uuid,number int,target int,closed boolean)`,
+    [counterId, input.defects, at, actor.id, actor.name, actor.job, JSON.stringify(rows)])
+
+    await db.query(`INSERT INTO events (id,batch_id,actor,kind,tapped_at)
+      SELECT gen_random_uuid(),id,$2,'close',$3 FROM unnest($1::uuid[]) WITH ORDINALITY AS r(id,position)
+      ORDER BY position`, [planned.map(item => item.id), actor.id, at])
+  }
+
+  const audit = planned.filter(item => item.good < item.target || input.defects > 0).map(item => {
+    const before = { label: item.label, target: item.target, good: item.good, defects: item.defects, mode: 'batch' }
+    const after = { ...before, good: item.target, defects: item.defects + input.defects }
+    return { id: randomUUID(), batch_id: item.id, before_values: before, after_values: after, good_delta: after.good - before.good }
+  })
+  if (audit.length) {
+    await db.query(`
+      WITH planned AS (
+        SELECT * FROM jsonb_to_recordset($1::jsonb)
+          AS r(id uuid,batch_id uuid,before_values jsonb,after_values jsonb,good_delta int)
+      ), created AS (
+        INSERT INTO count_corrections
+          (id,batch_id,editor,shift_id,counter_name,reason,before_values,after_values,action,defect_subject,defect_detail,recorded_at)
+        SELECT id,batch_id,$2,$3,$4,$5,before_values,after_values,'add',$6,$7,$8 FROM planned
+        RETURNING id
+      )
+      INSERT INTO count_correction_entries (correction_id,source_id,actor,source_at,good_delta,defects_delta)
+      SELECT created.id,created.id,$2,$8,planned.good_delta,$9 FROM planned JOIN created USING (id)`,
+    [JSON.stringify(audit), actor.id, shift.id, counter.name, input.reason, input.report?.subject, input.report?.detail, at, input.defects])
   }
   return { filled: count, closed: input.close ? count : 0 }
 }

@@ -38,15 +38,15 @@ function sign(payload: string) {
   return createHmac('sha256', secret).update(payload).digest('base64url')
 }
 
-export function setSession(response: NextResponse, id: string, invite: string | null) {
-  const payload = Buffer.from(JSON.stringify({ id, invite, exp: Date.now() + sessionAge * 1000 })).toString('base64url')
+export function setSession(response: NextResponse, identity: { id: string; invite: string | null; name: string }) {
+  const payload = Buffer.from(JSON.stringify({ ...identity, exp: Date.now() + sessionAge * 1000 })).toString('base64url')
   response.cookies.set('pik_session', `${payload}.${sign(payload)}`, {
     httpOnly: true, secure: process.env.PIK_LOCAL_HTTP !== '1', sameSite: 'lax',
     path: '/', maxAge: sessionAge,
   })
 }
 
-export function session(request: NextRequest): { id: string; invite: string | null } | null {
+export function session(request: NextRequest): { id: string; invite: string | null; name?: string } | null {
   const value = request.cookies.get('pik_session')?.value
   if (!value) return null
   const [payload, signature, extra] = value.split('.')
