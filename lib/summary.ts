@@ -10,7 +10,6 @@ export async function summary(filters: {
     WITH scoped_batches AS (
       SELECT b.*, c.name FROM batches b JOIN counters c ON c.id = b.counter_id
       WHERE b.deleted_at IS NULL AND ($1::uuid IS NULL OR c.id = $1)
-        AND ($6::boolean OR c.owner_id IS NULL OR c.owner_id = $7)
     ), contributions AS (
       SELECT b.mode, b.closed_at IS NOT NULL AS batch_closed, e.actor, COALESCE(source.recorded_at, e.recorded_at) AS source_at,
         CASE e.kind WHEN 'unit' THEN 1 WHEN 'defect' THEN -1 ELSE 0 END AS good,
@@ -55,6 +54,6 @@ export async function summary(filters: {
       'open', COALESCE((SELECT json_agg(o ORDER BY o.name, o.id) FROM open_batches o), '[]'::json),
       'more', (SELECT count(*) > 30 FROM history)
     ) AS data FROM totals
-  `, [counter ?? null, actor ?? null, from ?? null, to ?? null, offset, viewer.role === 'admin', viewer.role === 'operator' ? viewer.id : null]), filters.detail === 'defects' ? defectSummary(viewer, filters) : { defectReports: [], defectMore: false }])
+  `, [counter ?? null, actor ?? null, from ?? null, to ?? null, offset]), filters.detail === 'defects' ? defectSummary(viewer, filters) : { defectReports: [], defectMore: false }])
   return { ...result.rows[0].data, ...reports }
 }

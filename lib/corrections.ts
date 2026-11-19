@@ -24,8 +24,8 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
   if (!shift) throw new HttpError(409, 'Начните смену перед исправлением подсчёта.')
   const counter = (await db.query<{ id: string; name: string; target: number | null; mode: CounterMode; owner_id: string | null; scan_reminder: boolean }>(
     `SELECT c.id,c.name,c.target,c.mode,c.owner_id,c.scan_reminder FROM counters c JOIN batches b ON b.counter_id=c.id
-      WHERE b.id=$1 AND ($2::boolean OR c.owner_id IS NULL OR c.owner_id=$3) FOR UPDATE OF c`,
-    [batchId, editor.role === 'admin', actor],
+      WHERE b.id=$1 FOR UPDATE OF c`,
+    [batchId],
   )).rows[0]
   if (!counter) throw new HttpError(404, 'Запись подсчёта не найдена.')
   const advanced = (await member(db, actor))?.can_edit_counts === true
@@ -142,7 +142,6 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
   }
   if (good < 0 || defects < 0) {
     // Remove the most recent eligible pieces, retaining each piece's employee and reporting date.
-    const canRemoveOthers = advanced || counter.owner_id === actor
     const removed = (await db.query<{ good: number; defects: number }>(`
       WITH contributions AS (
         SELECT u.id AS source_id, u.actor, u.recorded_at AS source_at,
@@ -170,9 +169,9 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
         WHERE good_delta <> 0 OR defects_delta <> 0 RETURNING good_delta, defects_delta
       )
       SELECT COALESCE(sum(good_delta), 0)::int AS good, COALESCE(sum(defects_delta), 0)::int AS defects FROM inserted
-    `, [id, batchId, Math.max(0, -good), Math.max(0, -defects), canRemoveOthers, actor])).rows[0]
+    `, [id, batchId, Math.max(0, -good), Math.max(0, -defects), advanced, actor])).rows[0]
     if (removed.good !== Math.min(good, 0) || removed.defects !== Math.min(defects, 0)) {
-      throw new HttpError(409, canRemoveOthers ? 'Итог изменился. Откройте редактирование снова.' :
+      throw new HttpError(409, advanced ? 'Итог изменился. Откройте редактирование снова.' :
         'Из общего подсчёта можно убрать только свои годные и брак.')
     }
   }

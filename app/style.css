@@ -152,7 +152,6 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
 .danger-link { border: 0; background: transparent; }
 .destructive { border: 1px solid #efbeb7; background: #fff1ee; }
 
-.personal-readonly { margin: 0; padding: 10px 18px; background: var(--light); font-size: 13px; }
 
 #pik-startup-help { max-width: 504px; }
 #pik-startup-help h2 { margin-top: 0; }

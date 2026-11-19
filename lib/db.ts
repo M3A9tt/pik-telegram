@@ -51,7 +51,6 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
         FROM events u WHERE u.batch_id = b.id AND u.actor = $2 AND u.kind = 'unit'
         ORDER BY u.seq DESC LIMIT 1) last ON true
       WHERE b.counter_id = $1 AND b.closed_at IS NULL AND b.deleted_at IS NULL
-        AND ($3::boolean OR c.owner_id IS NULL OR c.owner_id = $2)
     )
     SELECT state.*, COALESCE((
       SELECT json_agg(json_build_object('id', r.id, 'startedAt', r.started_at, 'endedAt', r.ended_at))
@@ -79,7 +78,7 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
       ) addition JOIN members m ON m.id=addition.actor
     ) AS "lastAddition"
     FROM state
-  `, [counterId, actor.id, actor.role === 'admin'])
+  `, [counterId, actor.id])
   if (!result.rows[0]) throw new HttpError(404, 'Счётчик не найден')
   const { unit, close, breaks, scanReminder, lastAddition, ...batch } = result.rows[0]
   return { batch, unit, close, breaks, scanReminder, lastAddition }
@@ -89,8 +88,8 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
   // A tap and a shift transition by the same operator must agree about the break boundary.
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor.id])
   const counter = (await db.query<Pick<Counter, 'target' | 'mode'>>(
-    'SELECT target, mode FROM counters WHERE id = $1 AND (owner_id IS NULL OR owner_id = $2) FOR UPDATE',
-    [counterId, actor.id],
+    'SELECT target, mode FROM counters WHERE id=$1 FOR UPDATE',
+    [counterId],
   )).rows[0]
   if (!counter) throw new HttpError(404, 'Счётчик не найден')
   const prior = (await db.query(`SELECT e.actor, e.batch_id, e.kind, e.item_id, e.defect_number, b.counter_id, b.close_defect_note

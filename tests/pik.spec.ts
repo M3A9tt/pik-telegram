@@ -607,7 +607,7 @@ test('таймеры тапов и партий стоят на перерыве
   await admin.close()
 })
 
-test('оператор создаёт личный счётчик, а доступ проверяется на сервере', async ({ page, browser }) => {
+test('счётчик оператора виден всей команде и доступен для общего подсчёта', async ({ page, browser }) => {
   const admin = await browser.newContext()
   const other = await browser.newContext()
   const viewer = await browser.newContext()
@@ -623,12 +623,14 @@ test('оператор создаёт личный счётчик, а досту
 
   await page.goto('/')
   await page.getByRole('button', { name: 'Новый счётчик' }).click()
-  const form = page.getByRole('dialog', { name: 'Новый личный счётчик' })
-  const name = 'Личный ' + actor
+  const form = page.getByRole('dialog', { name: 'Новый счётчик' })
+  const name = 'Комплекты ' + actor
   await form.getByLabel('Название счётчика').fill(name)
   await form.getByLabel('Режим подсчёта').selectOption('set')
   await form.getByRole('button', { name: 'Создать счётчик' }).click()
   await expect(page.getByText('Подсчёт комплектов')).toBeVisible()
+  await expect(page.locator('.counter-select optgroup')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Начать смену' }).click()
   await page.getByRole('button', { name: '1 комплект' }).click()
   await expect(page.locator('.score strong')).toHaveText('1')
   await expect(page.getByRole('status')).toHaveCount(0)
@@ -636,20 +638,21 @@ test('оператор создаёт личный счётчик, а досту
   const list = async (request: APIRequestContext): Promise<Counter[]> => (await (await request.get('/api/bootstrap')).json()).counters
   const own = (await list(page.request)).find(item => item.name === name)!
   expect(own.owner_id).toBe(String(actor))
-  expect((await list(other.request)).map(item => item.id)).toContain(common.id)
-  expect((await list(other.request)).map(item => item.id)).not.toContain(own.id)
-  expect((await list(viewer.request)).map(item => item.id)).not.toContain(own.id)
-  expect((await list(admin.request)).map(item => item.id)).toContain(own.id)
+  for (const request of [other.request, viewer.request, admin.request]) {
+    expect((await list(request)).map(item => item.id)).toEqual(expect.arrayContaining([common.id, own.id]))
+  }
 
   const path = '/api/counters/' + own.id
   const state: CountState = await (await page.request.get(path)).json()
-  expect((await other.request.get(path)).status()).toBe(404)
-  expect((await admin.request.get(path)).ok()).toBeTruthy()
-  for (const request of [other.request, admin.request]) {
-    expect((await request.post(path + '/actions', {
-      data: { id: randomUUID(), batchId: state.batch.id, kind: 'unit', tappedAt: Date.now() },
-    })).status()).toBe(404)
+  for (const request of [other.request, viewer.request, admin.request]) {
+    expect((await request.get(path)).ok()).toBeTruthy()
   }
+  const tap = (request: APIRequestContext) => request.post(path + '/actions', {
+    data: { id: randomUUID(), batchId: state.batch.id, kind: 'unit', tappedAt: Date.now() },
+  })
+  expect((await tap(other.request)).ok()).toBeTruthy()
+  expect((await tap(admin.request)).ok()).toBeTruthy()
+  expect((await tap(viewer.request)).status()).toBe(403)
   expect((await other.request.patch(path, { data: { name: 'Х', target: null } })).status()).toBe(404)
   expect((await page.request.patch('/api/counters/' + common.id, { data: { name: 'Х', target: 2 } })).status()).toBe(404)
   expect((await viewer.request.post('/api/counters', { data: { name: 'Попытка', target: null } })).status()).toBe(403)
@@ -660,17 +663,22 @@ test('оператор создаёт личный счётчик, а досту
   expect((await other.request.post('/api/shift/actions', {
     data: { id: randomUUID(), kind: 'start', expected: null, tappedAt: Date.now() },
   })).ok()).toBeTruthy()
-  const values = { label: '', target: null, good: 1, defects: 0 }
-  expect((await other.request.patch('/api/batches/' + state.batch.id, {
-    data: { expected: { ...values, closed: false }, values: { ...values, good: 2 }, reason: 'Попытка исправления' },
-  })).status()).toBe(404)
+  const values = { label: '', target: null, good: 3, defects: 0 }
+  const edit = (request: APIRequestContext, good: number) => request.patch('/api/batches/' + state.batch.id, {
+    data: { expected: { ...values, closed: false }, values: { ...values, good }, reason: 'Сверка общего подсчёта' },
+  })
+  expect((await edit(page.request, 1)).status()).toBe(409)
+  expect((await edit(other.request, 4)).ok()).toBeTruthy()
 
   const stats = async (request: APIRequestContext): Promise<Summary> =>
     (await (await request.get('/api/summary?counter=' + own.id)).json())
-  expect((await stats(page.request)).sets.total).toBe(1)
-  expect((await stats(admin.request)).sets.total).toBe(1)
-  expect((await stats(other.request)).sets.total).toBe(0)
-  expect((await stats(viewer.request)).sets.total).toBe(0)
+  for (const request of [page.request, admin.request, other.request, viewer.request]) {
+    expect((await stats(request)).sets.total).toBe(4)
+  }
+  const observer = await viewer.newPage()
+  await observer.goto('/')
+  await observer.getByLabel('Счётчик', { exact: true }).selectOption(own.id)
+  await expect(observer.locator('.stat').filter({ hasText: 'Всего комплектов' }).locator('strong')).toHaveText('4')
 
   await page.getByRole('button', { name: 'Настройки счётчика' }).click()
   await page.getByLabel('Название счётчика').fill(name + ' Б')
@@ -1147,10 +1155,10 @@ test('брак получает номер, а после снятия с учё
 
   const colleague = await browser.newContext()
   await enroll(colleague, admin.request, Date.now(), 'operator', 'Другой оператор')
-  expect((await colleague.request.get(lookup(singleCode))).status()).toBe(404)
+  expect((await colleague.request.get(lookup(singleCode))).ok()).toBeTruthy()
   expect((await colleague.request.patch(lookup(singleCode), { data: {
-    subject: 'Плата S12', detail: 'Попытка правки личной записи', closed: true, revision: 0,
-  } })).status()).toBe(404)
+    subject: 'Плата S12', detail: 'Сломан разъём', closed: true, revision: 0,
+  } })).ok()).toBeTruthy()
   await Promise.all([admin.close(), colleague.close()])
 })
 

@@ -45,11 +45,10 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
       FROM sources d JOIN batches b ON b.id=d.batch_id JOIN counters c ON c.id=b.counter_id JOIN members m ON m.id=d.actor
       LEFT JOIN LATERAL (SELECT sum(e.defects_delta) AS delta FROM count_correction_entries e
         WHERE e.source_id=d.source_id AND e.defects_delta < 0) removed ON true
-      WHERE ($3::boolean OR c.owner_id IS NULL OR c.owner_id=$4)
-        AND ($5::uuid IS NULL OR c.id=$5)
-        AND ($6::text IS NULL OR d.actor=$6)
-        AND ($7::timestamptz IS NULL OR d.at >= $7)
-        AND ($8::timestamptz IS NULL OR d.at < $8)
+      WHERE ($4::uuid IS NULL OR c.id=$4)
+        AND ($5::text IS NULL OR d.actor=$5)
+        AND ($6::timestamptz IS NULL OR d.at >= $6)
+        AND ($7::timestamptz IS NULL OR d.at < $7)
         AND ($1 IS NOT NULL OR b.deleted_at IS NULL)
     ), ranked AS (
       SELECT reports.*,
@@ -64,14 +63,14 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
       SELECT ranked.*,CASE WHEN $1 IS NOT NULL THEN $2 WHEN original=1 THEN 0 ELSE position::int END AS unit
       FROM ranked
       CROSS JOIN LATERAL generate_series(
-        GREATEST(1,$9::bigint-skipped+1), LEAST(units,$9::bigint+31-skipped)
+        GREATEST(1,$8::bigint-skipped+1), LEAST(units,$8::bigint+31-skipped)
       ) AS position
-      WHERE skipped < $9::bigint+31 AND skipped+units > $9::bigint
+      WHERE skipped < $8::bigint+31 AND skipped+units > $8::bigint
     )
     SELECT page.id,at,"memberName","counterName",number,label,mode,"batchDeleted",
       COALESCE(latest.subject,page.subject) AS subject,COALESCE(latest.detail,page.detail) AS detail,
       COALESCE(latest.closed,false) AS closed,COALESCE(latest.revision,0) AS revision,
-      ($3::boolean OR $4::text IS NOT NULL) AS "canEdit",
+      $3::boolean AS "canEdit",
       1 AS quantity,
       prefix || CASE WHEN original=1 THEN '' ELSE '-' || page.unit END AS "originalCode",
       COALESCE(latest.code,prefix || CASE WHEN original=1 THEN '' ELSE '-' || page.unit END) AS code,
@@ -83,7 +82,7 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
       ORDER BY revision DESC LIMIT 1
     ) latest ON true
     ORDER BY at DESC,id DESC,page.unit
-  `, [ticket?.number ?? null, ticket?.unit ?? 0, viewer.role === 'admin', viewer.role === 'operator' ? viewer.id : null,
+  `, [ticket?.number ?? null, ticket?.unit ?? 0, viewer.role !== 'viewer',
     filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset])
   return result.rows
 }

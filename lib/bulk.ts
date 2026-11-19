@@ -37,8 +37,8 @@ export async function fillBatches(db: PoolClient, actor: Member, counterId: stri
 }) {
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor.id])
   const counter = (await db.query<Pick<Counter, 'name' | 'target'>>(
-    'SELECT name,target FROM counters WHERE id=$1 AND (owner_id IS NULL OR owner_id=$2) FOR UPDATE',
-    [counterId, actor.id],
+    'SELECT name,target FROM counters WHERE id=$1 FOR UPDATE',
+    [counterId],
   )).rows[0]
   if (!counter) throw new HttpError(404, 'Счётчик не найден.')
   const { batch } = await countState(db, counterId, actor)

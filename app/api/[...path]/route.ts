@@ -85,10 +85,7 @@ async function handle(request: NextRequest, context: Context) {
 
     if (route === 'bootstrap' && method === 'GET') {
       if (user?.active) {
-        const counters = (await db.query(
-          'SELECT * FROM counters WHERE $1::boolean OR owner_id IS NULL OR owner_id = $2 ORDER BY name, id',
-          [user.role === 'admin', user.role === 'operator' ? user.id : null],
-        )).rows
+        const counters = (await db.query('SELECT * FROM counters ORDER BY name, id')).rows
         return json({ user: { ...user, is_owner: user.id === process.env.PIK_ADMIN_TELEGRAM_ID }, counters })
       }
       if (user) throw new HttpError(403, 'Доступ к команде закрыт. Обратитесь к администратору.')
@@ -173,7 +170,6 @@ async function handle(request: NextRequest, context: Context) {
     }
 
     if (path[0] === 'counters' && path.length === 2 && method === 'GET') {
-      allow(user, 'operator')
       return json(await countState(db, id.parse(path[1]), user))
     }
 
