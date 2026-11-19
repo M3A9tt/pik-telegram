@@ -1155,7 +1155,7 @@ test('оператор закрывает неполную партию с бр�
   })
   expect((await close(0, 0)).status()).toBe(409)
   await page.goto('/')
-  await page.getByLabel('Счётчик').selectOption(counter.id)
+  await page.locator('.counter-select select').selectOption(counter.id)
   await page.getByRole('button', { name: 'Начать смену' }).click()
   const tap = page.getByRole('button', { name: '1 штука' })
   await tap.click()
