@@ -5,7 +5,7 @@ import { session, setSession, telegramIdentity } from '../../../lib/auth'
 import { createCounters, fillBatches, once } from '../../../lib/bulk'
 import { correctCount } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, transaction } from '../../../lib/db'
-import { findDefect } from '../../../lib/defects'
+import { editDefect, findDefect } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
 import { profile } from '../../../lib/profiles'
 import { summary } from '../../../lib/summary'
@@ -146,8 +146,18 @@ async function handle(request: NextRequest, context: Context) {
       }))
     }
 
-    if (path[0] === 'defects' && path.length === 2 && method === 'GET') {
-      return json(await findDefect(user, path[1]))
+    if (path[0] === 'defects' && path.length === 2) {
+      if (method === 'GET') return json(await findDefect(user, path[1]))
+      if (method === 'PATCH') {
+        const input = defectReport.extend({
+          subject: defectReport.shape.subject.nullable(), detail: defectReport.shape.detail.nullable(),
+          closed: z.boolean(), revision: quantity,
+        }).parse(await body(request))
+        return json(await transaction(async client => {
+          const editor = allow(await member(client, identity.id, true), 'operator')
+          return editDefect(client, editor, path[1], input)
+        }))
+      }
     }
 
     if (route === 'summary' && method === 'GET') {

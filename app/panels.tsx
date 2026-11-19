@@ -1,9 +1,9 @@
 'use client'
 
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { ArrowDown, Clipboard, Pencil, Plus } from 'lucide-react'
 import { ApiError, api, message } from '../lib/client'
-import { counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type Counter, type JoinRequest, type Member, type Role, type Summary } from '../lib/types'
+import { counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type DefectTicket, type Counter, type JoinRequest, type Member, type Role, type Summary } from '../lib/types'
 
 import { Dialog } from './dialog'
 import { ShiftHistory } from './shifts'
@@ -52,10 +52,10 @@ function useRequestId() {
   }
 }
 
-function DefectFields() {
+function DefectFields({ initial }: { initial?: DefectReport } = {}) {
   return <>
-    <label>Что забраковано<input name="subject" maxLength={80} placeholder="Деталь, артикул или серийный номер" required /></label>
-    <label>Что не так<textarea name="detail" rows={2} maxLength={300} required /></label>
+    <label>Что забраковано<input name="subject" defaultValue={initial?.subject ?? ''} maxLength={80} placeholder="Деталь, артикул или серийный номер" required={!initial || !!initial.subject} /></label>
+    <label>Что не так<textarea name="detail" defaultValue={initial?.detail ?? ''} rows={2} maxLength={300} required={!initial || !!initial.detail} /></label>
   </>
 }
 
@@ -314,9 +314,12 @@ export function AddCountEditor({ edit, onClose, onSaved }: {
   </Dialog>
 }
 
-function DefectLookup() {
+function DefectLookup({ input, updated, onEdit }: {
+  input: RefObject<HTMLInputElement | null>; updated?: DefectReport; onEdit: (item: DefectReport) => void
+}) {
   const form = useSubmit()
   const [match, setMatch] = useState<DefectReport>()
+  const shown = match && updated?.code === match.code && updated.revision > match.revision ? updated : match
   return <section className="defect-lookup">
     <form className="card form" onSubmit={event => {
       const code = String(new FormData(event.currentTarget).get('code') ?? '').trim()
@@ -325,26 +328,78 @@ function DefectLookup() {
         setMatch(await api<DefectReport>('defects/' + encodeURIComponent(code)))
       })
     }}>
-      <label>Номер брака<input name="code" placeholder="Б-42 или Б-42-2" maxLength={34} autoCapitalize="characters" required /></label>
+      <label>Номер брака<input ref={input} name="code" placeholder="Б-42 или Б-42-2" maxLength={34} autoCapitalize="characters" required /></label>
       <button className="secondary" disabled={form.busy}>Найти брак</button>
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
     </form>
-    {match && <div aria-label="Результат поиска"><DefectCard item={match} /></div>}
+    {shown && <div aria-label="Результат поиска"><DefectCard item={shown} onEdit={onEdit} /></div>}
   </section>
 }
 
-function DefectCard({ item }: { item: DefectReport }) {
+function DefectCard({ item, onEdit }: { item: DefectReport; onEdit: (item: DefectReport) => void }) {
   return <article className="list-row card defect-report">
     <div>
       <strong className="defect-number">№ {item.code}{item.code !== item.lastCode && ' — ' + item.lastCode}</strong>
       <b>{item.subject || 'Предмет брака не указан'}</b>
       {item.detail && <p>{item.detail}</p>}
+      <span className={'defect-status' + (!item.grouped && item.closed ? ' defect-closed' : '')}>
+        {item.grouped ? `Закрыто ${item.closedCount} из ${item.quantity}` : item.closed ? 'Закрыт' : 'Открыт'}
+      </span>
       {item.removed && <small>{item.batchDeleted ? 'Партия удалена' : 'Снято с учёта правкой'}</small>}
       <small>{item.counterName}{item.mode === 'batch' ? ` · Партия №${item.number}${item.label ? ' · ' + item.label : ''}` : ''}</small>
       <small>{item.memberName} · {new Date(item.at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</small>
+      {item.canEdit && <button className="link-button defect-edit" onClick={() => onEdit(item)}>
+        <Pencil size={16} /> {item.grouped ? 'Выбрать номер для правки' : 'Редактировать'}
+      </button>}
     </div>
     <span className="number-tag">× {item.quantity.toLocaleString('ru-RU')}</span>
   </article>
+}
+
+function DefectTicketEditor({ code, onClose, onSaved }: {
+  code: string; onClose: () => void; onSaved: (ticket: DefectTicket) => void
+}) {
+  const form = useSubmit()
+  const [ticket, setTicket] = useState<DefectTicket>()
+  const [error, setError] = useState('')
+  const path = 'defects/' + encodeURIComponent(code)
+  useEffect(() => {
+    let active = true
+    void api<DefectTicket>(path)
+      .then(result => { if (active) setTicket(result) })
+      .catch(problem => { if (active) setError(message(problem)) })
+    return () => { active = false }
+  }, [path])
+  return <Dialog title={`Брак № ${code}`} onClose={onClose}>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {!ticket && !error && <p>Загружаем запись…</p>}
+    {ticket && <form className="form" onSubmit={event => {
+      const fields = new FormData(event.currentTarget)
+      void form.run(event, async () => {
+        const { subject, detail } = defectDetails(fields)
+        onSaved(await api<DefectTicket>(path, 'PATCH', {
+          subject: subject || null, detail: detail || null, closed: fields.get('status') === 'closed', revision: ticket.revision,
+        }))
+      })
+    }}>
+      <DefectFields initial={ticket} />
+      <label>Статус<select name="status" defaultValue={ticket.closed ? 'closed' : 'open'}>
+        <option value="open">Открыт</option>
+        <option value="closed">Закрыт</option>
+      </select></label>
+      {form.error && <p className="form-error" role="alert">{form.error}</p>}
+      <button className="primary" disabled={form.busy || !ticket.canEdit}>Сохранить запись</button>
+    </form>}
+    {!!ticket?.history.length && <details className="defect-history">
+      <summary>История изменений</summary>
+      <ol>{ticket.history.map(change => <li key={change.revision}>
+        <b>{change.editorName}</b> · {new Date(change.at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}
+        {change.before.subject !== change.after.subject && <div>Что забраковано · {change.before.subject ?? 'Не указано'} → {change.after.subject}</div>}
+        {change.before.detail !== change.after.detail && <div>Описание · {change.before.detail ?? 'Не указано'} → {change.after.detail}</div>}
+        {change.before.closed !== change.after.closed && <div>{change.after.closed ? 'Запись закрыта' : 'Запись открыта повторно'}</div>}
+      </li>)}</ol>
+    </details>}
+  </Dialog>
 }
 
 export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, onChanged, onForbidden }: {
@@ -352,6 +407,9 @@ export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, o
   onChanged: () => void; onForbidden: (text: string) => void
 }) {
   const [edit, setEdit] = useState<CountEdit>()
+  const [defectCode, setDefectCode] = useState('')
+  const [updatedDefect, setUpdatedDefect] = useState<DefectReport>()
+  const lookupInput = useRef<HTMLInputElement>(null)
   const [revision, setRevision] = useState(0)
   const [view, setView] = useState<'count' | 'shift' | 'batch-total' | 'defects'>(openDefects ? 'defects' : 'count')
   const [counter, setCounter] = useState(initialCounter ?? '')
@@ -407,6 +465,16 @@ export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, o
     return () => { active = false; clearInterval(timer) }
   }, [actor, counter, from, offset, onForbidden, period, reportKey, to, view])
 
+  function openDefect(item: DefectReport) {
+    if (!item.grouped) {
+      setDefectCode(item.code)
+    } else if (lookupInput.current) {
+      lookupInput.current.value = item.code
+      lookupInput.current.focus()
+      lookupInput.current.select()
+    }
+  }
+
   const selected = counters.find(item => item.id === counter)
   const showPieces = selected?.mode !== 'set' || Boolean(state?.total)
   const showSets = selected?.mode === 'set' || Boolean(state?.sets.total)
@@ -435,7 +503,7 @@ export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, o
       {period === 'custom' && <><label>С даты<input type="date" value={from} onChange={event => { setFrom(event.target.value); setOffset(0) }} /></label>
         <label>По дату<input type="date" value={to} onChange={event => { setTo(event.target.value); setOffset(0) }} /></label></>}
     </div>
-    {view === 'defects' && <DefectLookup />}
+    {view === 'defects' && <DefectLookup input={lookupInput} updated={updatedDefect} onEdit={openDefect} />}
     {error && <p role="alert" className="form-error">{error}</p>}
     {!state && !error && <p>Загружаем сводку…</p>}
     {state && view === 'shift' && <ShiftHistory report={state.shifts} offset={offset} setOffset={setOffset} />}
@@ -449,7 +517,7 @@ export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, o
     {state && view === 'defects' && <>
       <h2>Записи о браке</h2>
       {!state.defectReports.length && <p className="empty card">За выбранный период брака нет.</p>}
-      <div className="list">{state.defectReports.map(item => <DefectCard key={item.id} item={item} />)}</div>
+      <div className="list">{state.defectReports.map(item => <DefectCard key={item.id} item={item} onEdit={openDefect} />)}</div>
       {(offset > 0 || state.defectMore) && <div className="pagination">
         <button className="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 30))}>Назад</button>
         <button className="secondary" disabled={!state.defectMore} onClick={() => setOffset(offset + 30)}>Ещё записи</button>
@@ -501,6 +569,11 @@ export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, o
       </div>}
       </>}
     </>}
+    {defectCode && <DefectTicketEditor key={defectCode} code={defectCode} onClose={() => setDefectCode('')} onSaved={ticket => {
+      setUpdatedDefect(ticket)
+      setDefectCode('')
+      setRevision(current => current + 1)
+    }} />}
     {edit && <CountEditor edit={edit} onClose={() => setEdit(undefined)} onSaved={() => { setEdit(undefined); setRevision(current => current + 1); onChanged() }} />}
   </section>
 }

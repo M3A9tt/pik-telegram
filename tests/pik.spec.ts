@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { test, expect, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test'
 import { token } from '../playwright.config'
-import type { CountState, Counter, DefectReport, Member, Summary } from '../lib/types'
+import type { CountState, Counter, DefectReport, DefectTicket, Member, Summary } from '../lib/types'
 
 function telegram(id: number, invite?: string) {
   const values = new URLSearchParams({
@@ -1195,4 +1195,79 @@ test('оператор закрывает неполную партию с бр�
   const stats: Summary = await (await admin.request.get('/api/summary?counter=' + counter.id)).json()
   expect([stats.good, stats.defects, stats.closed]).toEqual([2, 1, 2])
   await admin.close()
+})
+
+test('старый брак редактируется по номеру с отдельным статусом и историей', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  const colleague = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  const author = 'Автор записи о браке'
+  await enroll(page.context(), admin.request, actor, 'operator', author)
+  await enroll(colleague, admin.request, actor + 1, 'operator', 'Другой оператор брака')
+  const counter: Counter = await (await admin.request.post('/api/counters', {
+    data: { name: 'Правки старого брака', target: null },
+  })).json()
+  const path = '/api/counters/' + counter.id
+  const state: CountState = await (await page.request.get(path)).json()
+  expect((await page.request.post('/api/shift/actions', {
+    data: { id: randomUUID(), kind: 'start', expected: null, tappedAt: Date.now() },
+  })).ok()).toBeTruthy()
+  const correctionId = randomUUID()
+  expect((await page.request.patch('/api/batches/' + state.batch.id, { data: {
+    expected: { good: 0, defects: 0, label: '', target: null, closed: false },
+    action: 'add', requestId: correctionId, amounts: { good: 0, defects: 2 }, reason: 'Входной контроль',
+    report: { subject: 'Корпуса', detail: 'Скол' },
+  } })).ok()).toBeTruthy()
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  try {
+    await db.query(`UPDATE count_corrections SET defect_subject=NULL,defect_detail=NULL,recorded_at=now()-interval '30 days'
+      WHERE id=$1`, [correctionId])
+  } finally { await db.end() }
+
+  const summaryPath = '/api/summary?detail=defects&counter=' + counter.id
+  const original: Summary = await (await page.request.get(summaryPath)).json()
+  const group = original.defectReports[0]
+  expect(group).toMatchObject({ grouped: true, quantity: 2, closedCount: 0, subject: null })
+  const ticketPath = '/api/defects/' + encodeURIComponent(group.code)
+  const data = { subject: 'Корпус К1', detail: 'Скол крепления', closed: true, revision: 0 }
+  expect((await colleague.request.patch(ticketPath, { data })).status()).toBe(403)
+
+  await page.goto('/')
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await page.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await page.getByRole('button', { name: 'Отчёт о браке' }).click()
+  await page.getByRole('button', { name: 'Выбрать номер для правки' }).click()
+  await expect(page.getByLabel('Номер брака')).toHaveValue(group.code)
+  await page.getByRole('button', { name: 'Найти брак' }).click()
+  const match = page.getByLabel('Результат поиска')
+  await expect(match.getByText('Открыт', { exact: true })).toBeVisible()
+  await match.getByRole('button', { name: 'Редактировать' }).click()
+  const editor = page.getByRole('dialog')
+  await editor.getByLabel('Что забраковано').fill(data.subject)
+  await editor.getByLabel('Что не так').fill(data.detail)
+  await editor.getByLabel('Статус').selectOption('closed')
+  await editor.getByRole('button', { name: 'Сохранить запись' }).click()
+  await expect(match.getByText('Закрыт', { exact: true })).toBeVisible()
+  await expect(match.getByText(data.detail)).toBeVisible()
+  await expect(page.getByText('Закрыто 1 из 2')).toBeVisible()
+
+  const closed: DefectTicket = await (await admin.request.get(ticketPath)).json()
+  expect(closed).toMatchObject({
+    code: group.code, memberName: author, subject: data.subject, closed: true, revision: 1,
+    history: [{ editorName: author, before: { subject: null, closed: false }, after: { detail: data.detail, closed: true } }],
+  })
+  const other: DefectTicket = await (await page.request.get('/api/defects/' + encodeURIComponent(group.lastCode))).json()
+  expect(other).toMatchObject({ code: group.lastCode, subject: null, closed: false, revision: 0, history: [] })
+  expect((await admin.request.patch(ticketPath, { data: { ...data, closed: false } })).status()).toBe(409)
+  const reopened = await admin.request.patch(ticketPath, { data: { ...data, closed: false, revision: 1 } })
+  expect(reopened.ok(), await reopened.text()).toBeTruthy()
+  expect(await reopened.json()).toMatchObject({ closed: false, revision: 2 })
+  await match.getByRole('button', { name: 'Редактировать' }).click()
+  await editor.getByText('История изменений', { exact: true }).click()
+  await expect(editor.getByText('Запись открыта повторно')).toBeVisible()
+  await expect(editor.getByText('Запись закрыта', { exact: true })).toBeVisible()
+  const totals: Summary = await (await page.request.get(summaryPath)).json()
+  expect([totals.good, totals.defects, totals.total]).toEqual([original.good, original.defects, original.total])
+  await Promise.all([admin.close(), colleague.close()])
 })
