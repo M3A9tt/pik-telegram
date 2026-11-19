@@ -1,9 +1,9 @@
 export const roles = { admin: 'Администратор', operator: 'Оператор', viewer: 'Наблюдатель' } as const
 export type Role = keyof typeof roles
 export type Member = { id: string; name: string; job: string; role: Role; active: boolean }
-export type Counter = { id: string; name: string; target: number }
+export type Counter = { id: string; name: string; target: number | null }
 export type Batch = {
-  id: string; number: number; label: string; target: number; good: number; defects: number
+  id: string; number: number; label: string; target: number | null; good: number; defects: number
   lastItem: string | null; lastItemDefect: boolean
 }
 export type Kind = 'unit' | 'defect' | 'close'
@@ -15,7 +15,7 @@ export type HistoryItem = {
 }
 export type Summary = {
   total: number; good: number; defects: number; closed: number
-  batches: HistoryItem[]; open: (Omit<Batch, 'lastItem' | 'lastItemDefect'> & { name: string })[]; more: boolean; shifts: ShiftReport
+  batches: HistoryItem[]; open: (Omit<Batch, 'lastItem' | 'lastItemDefect' | 'target'> & { name: string; target: number })[]; more: boolean; shifts: ShiftReport
 }
 
 export const shiftKinds = ['start', 'pause', 'resume', 'end'] as const

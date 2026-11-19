@@ -58,6 +58,7 @@ progress::-moz-progress-bar { background: var(--accent); }
 .count-details b { color: white; margin-left: 4px; }
 .count-details .warning { color: var(--orange); }
 .time-grid, .stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.time-grid.single { grid-template-columns: 1fr; }
 .timer, .stat { padding: 12px 13px; }
 .timer > div { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; font-weight: 650; }
 .timer strong, .stat strong { display: block; margin: 4px 0 2px; font-size: 25px; line-height: 1.2; letter-spacing: -.035em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }

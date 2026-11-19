@@ -259,3 +259,47 @@ test('учитывает только время внутри периода и 
   expect(report.history).toHaveLength(1)
   await Promise.all([admin.close(), operator.close()])
 })
+
+test('поштучный счётчик считает без нормы и не создаёт партии', async ({ page }) => {
+  await open(page, 900100)
+  await page.getByRole('button', { name: 'Новый счётчик' }).click()
+  await page.getByLabel('Режим подсчёта').selectOption('piece')
+  await expect(page.getByLabel('Годных штук в партии')).toHaveCount(0)
+  const title = 'Поштучный ' + randomUUID().slice(0, 8)
+  await page.getByLabel('Название счётчика').fill(title)
+  await page.getByRole('button', { name: 'Создать счётчик' }).click()
+  await expect(page.getByText('Поштучный подсчёт', { exact: true })).toBeVisible()
+  await expect(page.getByRole('progressbar')).toHaveCount(0)
+  await expect(page.locator('.timer').filter({ hasText: 'Партии' })).toHaveCount(0)
+  const tap = page.getByRole('button', { name: '1 штука' })
+  for (let count = 0; count < 5; count++) await tap.click()
+  await expect(page.locator('.score strong')).toHaveText('5')
+  await expect(page.locator('.timer strong')).not.toHaveText('—')
+  await expect(page.getByRole('button', { name: 'Закрыть партию' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Брак' }).click()
+  await page.getByRole('button', { name: 'Подтвердить' }).click()
+  await expect(page.locator('.score strong')).toHaveText('4')
+  await expect(page.getByRole('status')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Настройки счётчика' }).click()
+  const renamed = title + ' B'
+  await page.getByLabel('Название счётчика').fill(renamed)
+  await expect(page.getByLabel('Годных штук в партии')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Сохранить' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const counters: Counter[] = (await (await page.request.get('/api/bootstrap')).json()).counters
+  const counter = counters.find(item => item.name === renamed)!
+  expect(counter.target).toBeNull()
+  const path = '/api/counters/' + counter.id
+  const state: CountState = await (await page.request.get(path)).json()
+  expect((await page.request.post(path + '/actions', {
+    data: { id: randomUUID(), batchId: state.batch.id, kind: 'close', tappedAt: Date.now() },
+  })).status()).toBe(409)
+  const report: Summary = await (await page.request.get('/api/summary?counter=' + counter.id)).json()
+  expect([report.total, report.good, report.defects, report.closed]).toEqual([5, 4, 1, 0])
+  expect(report.open).toEqual([])
+  expect(report.batches).toEqual([])
+  await page.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await page.getByLabel('Счётчик').selectOption(counter.id)
+  await expect(page.locator('.stat').filter({ hasText: 'Всего штук' }).locator('strong')).toHaveText('5')
+  await expect(page.getByRole('heading', { name: 'Открытые партии' })).toHaveCount(0)
+})

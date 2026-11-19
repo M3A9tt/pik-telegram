@@ -1,5 +1,5 @@
 import { Pool, type PoolClient } from 'pg'
-import type { Action, Batch, CountState, Member } from './types'
+import type { Action, Batch, CountState, Counter, Member } from './types'
 
 const globalDatabase = globalThis as typeof globalThis & { pikPool?: Pool }
 
@@ -54,7 +54,7 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
 }
 
 export async function record(db: PoolClient, counterId: string, actor: Member, action: Action) {
-  const counter = (await db.query('SELECT target FROM counters WHERE id = $1 FOR UPDATE', [counterId])).rows[0]
+  const counter = (await db.query<Pick<Counter, 'target'>>('SELECT target FROM counters WHERE id = $1 FOR UPDATE', [counterId])).rows[0]
   if (!counter) throw new HttpError(404, 'Счётчик не найден')
   const prior = (await db.query(`SELECT e.actor, e.batch_id, e.kind, e.item_id, b.counter_id
     FROM events e JOIN batches b ON b.id = e.batch_id WHERE e.id = $1`, [action.id])).rows[0]
@@ -66,15 +66,16 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     return countState(db, counterId, actor.id)
   }
   const { batch } = await countState(db, counterId, actor.id)
-  if (batch.id !== action.batchId) throw new HttpError(409, 'Партия уже закрыта. Действие не учтено.')
-  if (action.kind === 'unit' && batch.good >= batch.target) {
+  if (batch.id !== action.batchId) throw new HttpError(409, 'Подсчёт изменился. Действие не учтено.')
+  if (action.kind === 'unit' && batch.target !== null && batch.good >= batch.target) {
     throw new HttpError(409, 'Норма уже набрана. Штука не учтена.')
   }
   if (action.kind === 'defect' && (batch.lastItem !== action.itemId || batch.lastItemDefect)) {
     throw new HttpError(409, 'Брак можно отметить у последней годной штуки, которую вы добавили.')
   }
-  if (action.kind === 'close' && batch.good !== batch.target) {
-    throw new HttpError(409, 'Норма ещё не набрана. Партия остаётся открытой.')
+  if (action.kind === 'close') {
+    if (batch.target === null) throw new HttpError(409, 'У поштучного счётчика нет партий.')
+    if (batch.good !== batch.target) throw new HttpError(409, 'Норма ещё не набрана. Партия остаётся открытой.')
   }
   const tappedAt = new Date(Math.min(action.tappedAt, Date.now()))
   await db.query('INSERT INTO events (id, batch_id, actor, kind, item_id, tapped_at) VALUES ($1,$2,$3,$4,$5,$6)',

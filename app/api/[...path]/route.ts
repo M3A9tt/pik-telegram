@@ -151,7 +151,7 @@ async function handle(request: NextRequest, context: Context) {
 
     if (route === 'counters' && method === 'POST') {
       allow(user, 'admin')
-      const input = z.object({ name: text, target }).parse(await body(request))
+      const input = z.object({ name: text, target: target.nullable() }).parse(await body(request))
       return json(await transaction(async client => {
         allow(await member(client, identity.id, true), 'admin')
         const counter = (await client.query('INSERT INTO counters (id,name,target) VALUES ($1,$2,$3) RETURNING *',
@@ -165,7 +165,7 @@ async function handle(request: NextRequest, context: Context) {
     if (path[0] === 'counters' && path.length === 2 && method === 'PATCH') {
       allow(user, 'admin')
       const counter = id.parse(path[1])
-      const input = z.object({ name: text, target, label, batchId: id }).parse(await body(request))
+      const input = z.object({ name: text, target: target.nullable(), label, batchId: id }).parse(await body(request))
       return json(await transaction(async client => {
         allow(await member(client, identity.id, true), 'admin')
         if (!(await client.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [counter])).rowCount) {
@@ -173,8 +173,11 @@ async function handle(request: NextRequest, context: Context) {
         }
         const { batch } = await countState(client, counter, identity.id)
         if (batch.id !== input.batchId) throw new HttpError(409, 'Партию уже закрыли. Откройте настройки снова.')
-        if (input.target < batch.good) throw new HttpError(409, 'Норма ниже числа уже набранных годных.')
-        await client.query('UPDATE batches SET target=$2,label=$3 WHERE id=$1', [batch.id, input.target, input.label])
+        if ((input.target === null) !== (batch.target === null)) {
+          throw new HttpError(409, 'Для другого режима создайте отдельный счётчик.')
+        }
+        if (input.target !== null && input.target < batch.good) throw new HttpError(409, 'Норма ниже числа уже набранных годных.')
+        await client.query('UPDATE batches SET target=$2,label=$3 WHERE id=$1', [batch.id, input.target, input.target === null ? '' : input.label])
         return (await client.query('UPDATE counters SET name=$2,target=$3 WHERE id=$1 RETURNING *',
           [counter, input.name, input.target])).rows[0]
       }))

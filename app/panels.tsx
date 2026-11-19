@@ -46,20 +46,24 @@ export function CounterEditor({ edit, onClose, onSaved }: {
   edit?: { counter: Counter; batch: Batch }; onClose: () => void; onSaved: (counter: Counter) => Promise<void>
 }) {
   const form = useSubmit()
+  const [piece, setPiece] = useState(edit?.counter.target === null)
   return <Dialog title={edit ? 'Настройки счётчика' : 'Новый счётчик'} onClose={onClose}>
     <form className="form" onSubmit={event => {
       const values = new FormData(event.currentTarget)
       void form.run(event, async () => {
-        const input = { name: values.get('name'), target: Number(values.get('target')) }
+        const input = { name: values.get('name'), target: piece ? null : Number(values.get('target')) }
         const saved = edit
-          ? await api<Counter>(`counters/${edit.counter.id}`, 'PATCH', { ...input, label: values.get('label'), batchId: edit.batch.id })
+          ? await api<Counter>(`counters/${edit.counter.id}`, 'PATCH', { ...input, label: values.get('label') ?? '', batchId: edit.batch.id })
           : await api<Counter>('counters', 'POST', input)
         await onSaved(saved)
       })
     }}>
       <label>Название счётчика<input name="name" maxLength={80} defaultValue={edit?.counter.name} required /></label>
-      <label>Годных штук в партии<input name="target" type="number" inputMode="numeric" min={Math.max(1, edit?.batch.good ?? 0)} max={1_000_000} defaultValue={edit?.batch.target ?? 100} required /></label>
-      {edit && <label>Название открытой партии<input name="label" defaultValue={edit.batch.label} maxLength={80} placeholder="Например, утренняя смена" /></label>}
+      {!edit && <label>Режим подсчёта<select value={piece ? 'piece' : 'batch'} onChange={event => setPiece(event.target.value === 'piece')}>
+        <option value="batch">По партиям</option><option value="piece">Поштучно</option>
+      </select></label>}
+      {!piece && <label>Годных штук в партии<input name="target" type="number" inputMode="numeric" min={Math.max(1, edit?.batch.good ?? 0)} max={1_000_000} defaultValue={edit?.batch.target ?? 100} required /></label>}
+      {edit && !piece && <label>Название открытой партии<input name="label" defaultValue={edit.batch.label} maxLength={80} placeholder="Например, утренняя смена" /></label>}
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <button className="primary" disabled={form.busy}>{edit ? 'Сохранить' : 'Создать счётчик'}</button>
     </form>
@@ -118,6 +122,7 @@ export function SummaryPanel({ counters, onForbidden }: { counters: Counter[]; o
     return () => { active = false; clearInterval(timer) }
   }, [actor, counter, from, offset, onForbidden, period, to, view])
 
+  const pieceOnly = counters.some(item => item.id === counter && item.target === null)
   const share = state?.total ? (state.defects / state.total * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) : '0'
   return <section>
     <h1>Сводка</h1>
@@ -147,9 +152,10 @@ export function SummaryPanel({ counters, onForbidden }: { counters: Counter[]; o
           { title: 'Всего штук', value: state.total },
           { title: 'Годные', value: state.good },
           { title: 'Брак', value: state.defects, foot: `${share}% от всех штук` },
-          { title: 'Закрыто партий', value: state.closed },
+          ...(pieceOnly ? [] : [{ title: 'Закрыто партий', value: state.closed }]),
         ].map(stat => <div className="stat card" key={stat.title}><span>{stat.title}</span><strong>{stat.value.toLocaleString('ru-RU')}</strong>{stat.foot && <small>{stat.foot}</small>}</div>)}
       </div>
+      {!pieceOnly && <>
       <h2>Открытые партии</h2>
       {!state.open.length && <p className="empty card">Открытых партий пока нет.</p>}
       <div className="list">{state.open.map(batch => <article className="list-row card" key={batch.id}>
@@ -167,6 +173,7 @@ export function SummaryPanel({ counters, onForbidden }: { counters: Counter[]; o
         <button className="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 30))}>Назад</button>
         <button className="secondary" disabled={!state.more} onClick={() => setOffset(offset + 30)}><ArrowDown size={16} /> Ещё партии</button>
       </div>}
+      </>}
     </>}
   </section>
 }

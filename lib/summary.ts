@@ -31,7 +31,7 @@ export async function summary(filters: {
     ), open_batches AS (
       SELECT b.id, b.name, b.number, b.label, b.target, b.good, b.defects
       FROM scoped_batches b
-      WHERE b.closed_at IS NULL ORDER BY b.name, b.id
+      WHERE b.closed_at IS NULL AND b.target IS NOT NULL ORDER BY b.name, b.id
     )
     SELECT json_build_object(
       'total', total, 'good', total - defects, 'defects', defects, 'closed', closed,

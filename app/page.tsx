@@ -221,7 +221,7 @@ export default function Home() {
     const view = projected(states[counterId], queueRef.current, counterId)
     const pendingClose = queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId && entry.kind === 'close')
     if (pendingClose || view.batch.id !== batchId) return
-    if (kind === 'unit' && view.batch.good >= view.batch.target) return
+    if (kind === 'unit' && view.batch.target !== null && view.batch.good >= view.batch.target) return
     if (kind === 'defect' && (view.batch.lastItem !== itemId || view.batch.lastItemDefect)) {
       notify({ text: 'Последняя штука изменилась. Откройте подтверждение снова.', tone: 'error' })
       return
@@ -240,7 +240,8 @@ export default function Home() {
   const batch = view?.batch
   const pendingClose = queue.some(item => 'counter' in item && item.batchId === batch?.id && item.kind === 'close')
   const pendingHere = queue.some(item => 'counter' in item && item.batchId === batch?.id)
-  const full = batch && batch.good >= batch.target
+  const target = batch?.target ?? null
+  const full = batch && target !== null && batch.good >= target
 
   return <div className="shell">
     <header className="header">
@@ -271,19 +272,19 @@ export default function Home() {
               {counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select><ChevronDown size={16} /></label>
             {user.role === 'admin' && <button className="icon-button" aria-label="Настройки счётчика" disabled={!batch} onClick={() => batch && setModal({ edit: { counter: selected, batch } })}><Settings2 size={20} /></button>}
-          </div> : <div className="card empty"><h2>Пока нет счётчиков</h2><p>{user.role === 'admin' ? 'Задайте название и норму первой партии.' : 'Администратор добавит счётчик, и здесь появится подсчёт.'}</p></div>}
+          </div> : <div className="card empty"><h2>Пока нет счётчиков</h2><p>{user.role === 'admin' ? 'Создайте поштучный счётчик или счётчик по партиям.' : 'Администратор добавит счётчик, и здесь появится подсчёт.'}</p></div>}
           {batch && view && <><div className="count-card">
-            <div className="batch-top"><span><Layers3 size={16} /> Партия №{batch.number}{batch.label ? ' · ' + batch.label : ''}</span><span className={'status ' + (full ? 'ready' : '')}>{full ? 'Норма набрана' : 'В работе'}</span></div>
-            <div className="score"><strong>{batch.good.toLocaleString('ru-RU')}</strong><span>/ {batch.target.toLocaleString('ru-RU')}</span></div>
+            <div className="batch-top"><span><Layers3 size={16} /> {target === null ? 'Поштучный подсчёт' : `Партия №${batch.number}${batch.label ? ' · ' + batch.label : ''}`}</span><span className={'status ' + (full ? 'ready' : '')}>{full ? 'Норма набрана' : 'В работе'}</span></div>
+            <div className="score"><strong>{batch.good.toLocaleString('ru-RU')}</strong>{target !== null && <span>/ {target.toLocaleString('ru-RU')}</span>}</div>
             <div className="score-label">Годные штуки</div>
-            <progress value={Math.min(batch.good, batch.target)} max={batch.target} aria-label="Готовность партии" />
+            {target !== null && <progress value={Math.min(batch.good, target)} max={target} aria-label="Готовность партии" />}
             <div className="count-details"><span>Всего <b>{batch.good + batch.defects}</b></span><span>Брак <b className="warning">{batch.defects}</b></span></div>
           </div>
-          <div className="time-grid">
+          <div className={target === null ? "time-grid single" : "time-grid"}>
             <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} />
-            <Timer title="Партии" icon={<Clock3 size={16} />} stamps={view.close} clock={clock} />
+            {target !== null && <Timer title="Партии" icon={<Clock3 size={16} />} stamps={view.close} clock={clock} />}
           </div></>}
-          {selected && !batch && <div className="card empty">Загружаем партию…</div>}
+          {selected && !batch && <div className="card empty">Загружаем счётчик…</div>}
           {user.role === 'admin' && <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>}
         </section>}
         {tab === 'summary' && <SummaryPanel counters={counters} onForbidden={setFatal} />}
