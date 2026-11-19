@@ -94,9 +94,10 @@ export function BatchCloseEditor({ batch, onClose, onSave }: {
   batch: Batch; onClose: () => void; onSave: (closure: BatchClosure) => void
 }) {
   const form = useSubmit()
-  const short = batch.target !== null && batch.good < batch.target
+  const total = batch.good + batch.defects
+  const short = batch.target !== null && total < batch.target
   return <Dialog title={short ? 'Закрыть неполную партию?' : 'Закрыть партию с браком?'} onClose={onClose}>
-    <p>Партия №{batch.number} · Годные {batch.good} из {batch.target} · Брак {batch.defects}</p>
+    <p>Партия №{batch.number} · Всего {total} из {batch.target} · Годные {batch.good} · Брак {batch.defects}</p>
     <form className="form" onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
@@ -122,8 +123,9 @@ export function BatchFillEditor({ counter, edit, paused, onClose, onSaved }: {
   const requestId = useRequestId()
   const [close, setClose] = useState(false)
   const [defects, setDefects] = useState('0')
+  const remaining = Math.max(0, (edit.values.target ?? 0) - edit.values.good - edit.values.defects)
   return <Dialog title="Массовый ввод партий" onClose={onClose}>
-    <p className="edit-hint">До нормы текущей партии осталось {(edit.values.target ?? 0) - edit.values.good} годных.</p>
+    <p className="edit-hint">В текущей партии осталось {remaining} шт. до нормы. Новый брак тоже учитывается.</p>
     <form className="form" onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
@@ -147,7 +149,7 @@ export function BatchFillEditor({ counter, edit, paused, onClose, onSaved }: {
         <small>Первая в списке — текущая партия. После закрытия откроется новая.</small>
         {edit.values.defects > 0 && <DefectTypeField label="Тип уже записанного брака в текущей партии" />}
       </>}
-      <label>{close ? 'Новых единиц брака на партию' : 'Новых единиц брака'}<input type="number" inputMode="numeric" min={0} max={2_147_483_647} value={defects} onChange={event => setDefects(event.target.value)} required /></label>
+      <label>{close ? 'Новых единиц брака на партию' : 'Новых единиц брака'}<input type="number" inputMode="numeric" min={0} max={remaining} value={defects} onChange={event => setDefects(event.target.value)} required /></label>
       {Number(defects) > 0 && <DefectFields />}
       <label>Причина записи<input name="reason" maxLength={300} minLength={3} defaultValue="Внесён готовый подсчёт" required /></label>
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
@@ -191,7 +193,7 @@ export function CounterEditor({ edit, personal, onClose, onSaved }: {
       {!edit && <label>Режим подсчёта<select value={mode} onChange={event => setMode(event.target.value as CounterMode)}>
         <option value="batch">По партиям</option><option value="piece">Поштучно</option><option value="set">Комплектами</option>
       </select></label>}
-      {byBatch && <label>{edit ? 'Норма для следующих партий' : 'Годных штук в партии'}<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit?.target ?? 100} required /></label>}
+      {byBatch && <label>{edit ? 'Норма для следующих партий' : 'Всего штук в партии'}<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit?.target ?? 100} required /></label>}
       <label className="check"><input type="checkbox" name="scanReminder" defaultChecked={edit?.scan_reminder} />
         Напоминать о штрихкоде при каждом тапе</label>
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
@@ -533,8 +535,8 @@ export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, o
       <h2>Открытые партии</h2>
       {!state.open.length && <p className="empty card">Открытых партий пока нет.</p>}
       <div className="list">{state.open.map(batch => <article className="list-row card" key={batch.id}>
-        <div><b>{batch.name} · №{batch.number}</b><small>{batch.label && batch.label + ' · '}Брак {batch.defects}</small></div>
-        <div className="history-total"><span className="number-tag">{batch.good} / {batch.target}</span>
+        <div><b>{batch.name} · №{batch.number}</b><small>{batch.label && batch.label + ' · '}Годные {batch.good} · Брак {batch.defects}</small></div>
+        <div className="history-total"><span className="number-tag">{batch.good + batch.defects} / {batch.target}</span>
           {canEdit && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, number: batch.number, closed: false, mode: batch.mode, modeVersion: batch.modeVersion,
             values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects } })} />}</div>
       </article>)}</div>
@@ -543,13 +545,13 @@ export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, o
       <div className="list">{state.batches.map(batch => <article className="list-row card" key={batch.id}>
         <div><b>{batch.counterName} · №{batch.number}{batch.label && ' · ' + batch.label}</b>
           <small>{batch.closerName} · {batch.closerJob}</small><small>{new Date(batch.closedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</small>
-          {(batch.good < batch.target || batch.defects > 0) && <div className="batch-warnings">
-            {batch.good < batch.target && <span>Неполная партия</span>}
+          {(batch.good + batch.defects < batch.target || batch.defects > 0) && <div className="batch-warnings">
+            {batch.good + batch.defects < batch.target && <span>Неполная партия</span>}
             {batch.defects > 0 && <span>Есть брак</span>}
           </div>}
           {batch.closeDefectNote && <small className="batch-defect-note">Брак при закрытии · {batch.closeDefectNote}</small>}
         </div>
-        <div className="history-total"><span className="number-tag">{batch.good} / {batch.target}</span><small>Брак {batch.defects}</small>
+        <div className="history-total"><span className="number-tag">{batch.good + batch.defects} / {batch.target}</span><small>Годные {batch.good} · Брак {batch.defects}</small>
           {canEdit && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, number: batch.number, closed: true, mode: 'batch', modeVersion: batch.modeVersion,
             values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects } })} />}</div>
       </article>)}</div>

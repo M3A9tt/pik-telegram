@@ -265,7 +265,7 @@ export default function Home() {
     const view = projected(states[counterId], queueRef.current, counterId)
     const pendingClose = queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId && entry.kind === 'close')
     if (pendingClose || view.batch.id !== batchId) return
-    if (kind === 'unit' && view.batch.target !== null && view.batch.good >= view.batch.target) return
+    if (kind === 'unit' && view.batch.target !== null && view.batch.good + view.batch.defects >= view.batch.target) return
     if (kind === 'defect' && (view.batch.lastItem !== itemId || view.batch.lastItemDefect)) {
       notify({ text: 'Последняя штука изменилась. Откройте подтверждение снова.', tone: 'error' })
       return
@@ -284,7 +284,7 @@ export default function Home() {
 
   function requestClose(batch: Batch) {
     if (batch.target === null) return
-    if (batch.good < batch.target || batch.defects > 0) setModal({ closing: batch })
+    if (batch.good + batch.defects < batch.target || batch.defects > 0) setModal({ closing: batch })
     else add('close', batch.id)
   }
 
@@ -301,7 +301,8 @@ export default function Home() {
   const pendingHere = queue.some(item => 'counter' in item && item.batchId === batch?.id)
   const target = batch?.target ?? null
   const sets = batch?.mode === 'set'
-  const full = batch && target !== null && batch.good >= target
+  const total = batch ? batch.good + batch.defects : 0
+  const full = target !== null && total >= target
   const shiftView = shift && user ? projectShift(shift, queue, user) : undefined
   const paused = onBreak(shiftView)
   const shiftPending = queue.some(item => !('counter' in item))
@@ -384,10 +385,10 @@ export default function Home() {
           </div> : <div className="card empty"><h2>Пока нет счётчиков</h2><p>{user.role === 'admin' ? 'Выберите подсчёт по штукам, комплектам или партиям.' : 'Создайте личный счётчик для своей работы.'}</p></div>}
           {batch && view && <><div className="count-card">
             <div className="batch-top"><span><Layers3 size={16} /> {target === null ? (sets ? 'Подсчёт комплектов' : 'Поштучный подсчёт') : `Партия №${batch.number}${batch.label ? ' · ' + batch.label : ''}`}</span><span className={'status ' + (full ? 'ready' : '')}>{full ? 'Норма набрана' : 'В работе'}</span></div>
-            <div className="score"><strong>{batch.good.toLocaleString('ru-RU')}</strong>{target !== null && <span>/ {target.toLocaleString('ru-RU')}</span>}</div>
-            <div className="score-label">{sets ? 'Годные комплекты' : 'Годные штуки'}</div>
-            {target !== null && <progress value={Math.min(batch.good, target)} max={target} aria-label="Готовность партии" />}
-            <div className="count-details"><span>Всего <b>{batch.good + batch.defects}</b></span><span>Брак <b className="warning">{batch.defects}</b></span></div>
+            <div className="score"><strong>{(target === null ? batch.good : total).toLocaleString('ru-RU')}</strong>{target !== null && <span>/ {target.toLocaleString('ru-RU')}</span>}</div>
+            <div className="score-label">{target !== null ? 'Всего в партии' : sets ? 'Годные комплекты' : 'Годные штуки'}</div>
+            {target !== null && <progress value={Math.min(total, target)} max={target} aria-label="Готовность партии" />}
+            <div className="count-details"><span>{target === null ? 'Всего' : 'Годные'} <b>{target === null ? total : batch.good}</b></span><span>Брак <b className="warning">{batch.defects}</b></span></div>
             <div className="last-addition">
               <UserRound size={17} />
               {lastAddition ? <div>

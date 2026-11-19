@@ -119,7 +119,8 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
   if (batch.modeVersion !== (action.modeVersion ?? 0)) {
     throw new HttpError(409, 'Режим счётчика изменился. Действие не учтено.')
   }
-  if (action.kind === 'unit' && batch.target !== null && batch.good >= batch.target) {
+  const total = batch.good + batch.defects
+  if (action.kind === 'unit' && batch.target !== null && total >= batch.target) {
     throw new HttpError(409, 'Норма уже набрана. Штука не учтена.')
   }
   if (action.kind === 'defect' && (batch.lastItem !== action.itemId || batch.lastItemDefect)) {
@@ -130,7 +131,7 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     if (!batch.good && !batch.defects) throw new HttpError(409, 'Пустую партию закрыть нельзя.')
     const confirmation = action.closure
     if ((confirmation && (confirmation.good !== batch.good || confirmation.defects !== batch.defects)) ||
-        (!confirmation && (batch.good < batch.target || batch.defects > 0))) {
+        (!confirmation && (total < batch.target || batch.defects > 0))) {
       throw new HttpError(409, 'Проверьте количество и подтвердите закрытие партии.')
     }
     if (batch.defects > 0 && !confirmation?.defectType) {

@@ -54,7 +54,11 @@ export async function fillBatches(db: PoolClient, actor: Member, counterId: stri
   if (!shift) {
     throw new HttpError(409, input.close ? 'Начните или продолжите смену перед закрытием партий.' : 'Начните смену перед заполнением партии.')
   }
-  if (batch.defects + input.defects > 2_147_483_647) throw new HttpError(400, 'Количество брака слишком большое.')
+  const count = input.close ? input.count : 1
+  const remaining = Math.max(0, batch.target - batch.good - batch.defects)
+  if (input.defects > remaining || (count > 1 && input.defects > counter.target)) {
+    throw new HttpError(409, 'Новые единицы брака превышают свободное место в одной из партий.')
+  }
 
   if (input.close && batch.defects > 0 && !input.existingDefectType) {
     throw new HttpError(400, 'Укажите тип уже записанного брака в текущей партии.')
@@ -62,7 +66,6 @@ export async function fillBatches(db: PoolClient, actor: Member, counterId: stri
   const newDefectNote = input.defects > 0 ? input.report?.detail : undefined
   const firstDefectNote = [...new Set([batch.defects > 0 ? input.existingDefectType : undefined, newDefectNote].filter(Boolean))].join(' · ') || null
 
-  const count = input.close ? input.count : 1
   const at = new Date()
   const firstTarget = batch.target
   const defaultTarget = counter.target
@@ -73,20 +76,21 @@ export async function fillBatches(db: PoolClient, actor: Member, counterId: stri
     good: index === 0 ? batch.good : 0,
     defects: index === 0 ? batch.defects : 0,
     label: index === 0 ? batch.label : '',
+    goodAdded: (index === 0 ? remaining : defaultTarget) - input.defects,
   }))
-  await db.query(`UPDATE batches SET good=target, defects=defects+$2,
+  await db.query(`UPDATE batches SET good=good+$9, defects=defects+$2,
     closed_at=CASE WHEN $3 THEN $4 ELSE closed_at END,
     closed_by=CASE WHEN $3 THEN $5 ELSE closed_by END,
     closer_name=CASE WHEN $3 THEN $6 ELSE closer_name END,
     closer_job=CASE WHEN $3 THEN $7 ELSE closer_job END,
     close_defect_note=CASE WHEN $3 THEN $8 ELSE close_defect_note END WHERE id=$1`,
-  [batch.id, input.defects, input.close, at, actor.id, actor.name, actor.job, firstDefectNote])
+  [batch.id, input.defects, input.close, at, actor.id, actor.name, actor.job, firstDefectNote, planned[0].goodAdded])
 
   if (input.close) {
     const next = { id: randomUUID(), number: batch.number + count, target: counter.target, closed: false }
     const rows = [...planned.slice(1).map(item => ({ ...item, closed: true })), next]
     await db.query(`INSERT INTO batches (id,counter_id,number,target,mode,good,defects,closed_at,closed_by,closer_name,closer_job,close_defect_note)
-      SELECT id,$1,number,target,'batch', CASE WHEN closed THEN target ELSE 0 END, CASE WHEN closed THEN $2 ELSE 0 END,
+      SELECT id,$1,number,target,'batch', CASE WHEN closed THEN target-$2 ELSE 0 END, CASE WHEN closed THEN $2 ELSE 0 END,
         CASE WHEN closed THEN $3::timestamptz END, CASE WHEN closed THEN $4::text END,
         CASE WHEN closed THEN $5::text END, CASE WHEN closed THEN $6::text END, CASE WHEN closed THEN $8::text END
       FROM jsonb_to_recordset($7::jsonb) AS r(id uuid,number int,target int,closed boolean)`,
@@ -97,9 +101,9 @@ export async function fillBatches(db: PoolClient, actor: Member, counterId: stri
       ORDER BY position`, [planned.map(item => item.id), actor.id, at])
   }
 
-  const audit = planned.filter(item => item.good < item.target || input.defects > 0).map(item => {
+  const audit = planned.filter(item => item.goodAdded > 0 || input.defects > 0).map(item => {
     const before = { label: item.label, target: item.target, good: item.good, defects: item.defects, mode: 'batch' }
-    const after = { ...before, good: item.target, defects: item.defects + input.defects }
+    const after = { ...before, good: item.good + item.goodAdded, defects: item.defects + input.defects }
     return { id: randomUUID(), batch_id: item.id, before_values: before, after_values: after, good_delta: after.good - before.good }
   })
   if (audit.length) {

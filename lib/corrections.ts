@@ -86,8 +86,9 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
     if (after.good > 2_147_483_647 || after.defects > 2_147_483_647) {
       throw new HttpError(400, 'Количество слишком большое.')
     }
-    if (!current.closedAt && after.target !== null && after.good > after.target) {
-      throw new HttpError(409, `В этой партии можно добавить ещё ${after.target - before.good} годных. Остаток внесите в следующую партию.`)
+    if (!current.closedAt && after.target !== null && after.good + after.defects > after.target) {
+      const remaining = Math.max(0, after.target - before.good - before.defects)
+      throw new HttpError(409, `В этой партии осталось ${remaining} шт. до нормы. Остаток внесите в следующую партию.`)
     }
   } else {
     if (!edit.values) throw new HttpError(400, 'Укажите значения подсчёта.')
@@ -111,8 +112,11 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
     }
     if ((after.mode === 'batch') !== (after.target !== null)) throw new HttpError(400, 'Проверьте тип и норму подсчёта.')
     if (after.mode !== 'batch') after.label = ''
-    if (!current.closedAt && after.target !== null && after.good > after.target) {
-      throw new HttpError(409, 'Годных больше нормы. Увеличьте норму или укажите меньшее количество.')
+    const total = after.good + after.defects
+    const withinRecordedTotal = after.target === before.target && total <= before.good + before.defects
+    if (!current.closedAt && after.target !== null &&
+        (after.good > after.target || (total > after.target && !withinRecordedTotal))) {
+      throw new HttpError(409, 'Сумма годных и брака больше нормы. Увеличьте норму или укажите меньшее количество.')
     }
   }
 

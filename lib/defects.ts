@@ -71,7 +71,7 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
     SELECT page.id,at,"memberName","counterName",number,label,mode,"batchDeleted",
       COALESCE(latest.subject,page.subject) AS subject,COALESCE(latest.detail,page.detail) AS detail,
       COALESCE(latest.closed,false) AS closed,COALESCE(latest.revision,0) AS revision,
-      ($3::boolean OR ($4::text IS NOT NULL AND (actor=$4 OR $10::boolean))) AS "canEdit",
+      ($3::boolean OR $4::text IS NOT NULL) AS "canEdit",
       1 AS quantity,
       prefix || CASE WHEN original=1 THEN '' ELSE '-' || page.unit END AS "originalCode",
       COALESCE(latest.code,prefix || CASE WHEN original=1 THEN '' ELSE '-' || page.unit END) AS code,
@@ -84,7 +84,7 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
     ) latest ON true
     ORDER BY at DESC,id DESC,page.unit
   `, [ticket?.number ?? null, ticket?.unit ?? 0, viewer.role === 'admin', viewer.role === 'operator' ? viewer.id : null,
-    filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset, viewer.can_edit_counts])
+    filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset])
   return result.rows
 }
 
@@ -141,10 +141,10 @@ async function reserveNumber(db: PoolClient, target: Ticket, requested: Ticket) 
 }
 
 export async function editDefect(db: PoolClient, editor: Member, lookupCode: string, input: DefectValues & { revision: number }) {
+  if (editor.role === 'viewer') throw new HttpError(403, 'Наблюдатель не может редактировать брак.')
   const ticket = await resolveTicket(db, lookupCode)
   await db.query('SELECT pg_advisory_xact_lock(741060117, hashtext($1))', [ticket.number + ':' + ticket.unit])
   const report = await findReport(db, editor, ticket)
-  if (!report.canEdit) throw new HttpError(403, 'Эту запись может редактировать её автор, администратор или доверенный оператор.')
   const before = { subject: report.subject, detail: report.detail, closed: report.closed, code: report.code }
   const { subject, detail, closed } = input
   const requested = parseTicket(input.code ?? report.code)
