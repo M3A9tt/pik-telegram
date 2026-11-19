@@ -1240,7 +1240,7 @@ test('старый брак редактируется по номеру с от
   try {
     await db.query(`UPDATE count_corrections SET defect_subject=NULL,defect_detail=NULL,recorded_at=now()-interval '30 days'
       WHERE id=$1`, [correctionId])
-    const next = await db.query<{ number: string }>('SELECT last_value + 1 AS number FROM defect_report_number')
+    const next = await db.query<{ number: string }>('SELECT last_value + 50 AS number FROM defect_report_number')
     newCode = 'Б-' + next.rows[0].number
   } finally { await db.end() }
 
@@ -1314,8 +1314,8 @@ test('старый брак редактируется по номеру с от
   for (const offset of [0, 30]) {
     const result: Summary = await (await page.request.get(summaryPath + '&offset=' + offset)).json()
     expect(result.defectReports).toHaveLength(30)
-    expect(result.defectReports[0].code).toMatch(new RegExp('-' + (offset + 1) + '$'))
-    expect(result.defectReports[0].code.startsWith(newCode + '-')).toBe(false)
+    const nextCode = 'Б-' + (BigInt(newCode.slice(2)) + 1n)
+    expect(result.defectReports[0].code).toBe(nextCode + '-' + (offset + 1))
     expect(result.defectReports[29].code).toMatch(new RegExp('-' + (offset + 30) + '$'))
     expect(result.defectMore).toBe(true)
   }

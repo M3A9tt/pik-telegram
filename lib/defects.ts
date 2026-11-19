@@ -116,7 +116,9 @@ export async function findDefect(viewer: Member, code: string) {
 }
 
 async function reserveNumber(db: PoolClient, target: Ticket, requested: Ticket) {
-  if (requested.number === '0') throw new HttpError(400, 'Номер брака должен быть больше нуля.')
+  if (requested.number === '0' || BigInt(requested.number) > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new HttpError(400, 'Для нового номера укажите число от 1 до 9007199254740991.')
+  }
   await db.query('SELECT pg_advisory_xact_lock(-$1::bigint)', [requested.number])
   const existing = await db.query<Ticket>(`
     SELECT defect_number AS number,unit FROM defect_ticket_aliases WHERE number=$1 AND number_unit=$2
