@@ -77,7 +77,10 @@ async function handle(request: NextRequest, context: Context) {
 
     if (route === 'bootstrap' && method === 'GET') {
       if (user?.active) {
-        const counters = (await db.query('SELECT * FROM counters ORDER BY name, id')).rows
+        const counters = (await db.query(
+          'SELECT * FROM counters WHERE $1::boolean OR owner_id IS NULL OR owner_id = $2 ORDER BY name, id',
+          [user.role === 'admin', user.role === 'operator' ? user.id : null],
+        )).rows
         return json({ user: { ...user, is_owner: user.id === process.env.PIK_ADMIN_TELEGRAM_ID }, counters })
       }
       if (user) throw new HttpError(403, 'Доступ к команде закрыт. Обратитесь к администратору.')
@@ -136,13 +139,13 @@ async function handle(request: NextRequest, context: Context) {
         shiftOffset: z.coerce.number().int().min(0).max(100000).default(0),
         offset: z.coerce.number().int().min(0).max(100000).default(0),
       }).parse(Object.fromEntries(request.nextUrl.searchParams))
-      const [counts, shifts] = await Promise.all([summary(input), shiftReport(db, input, user.role === 'admin' ? '*' : user.role === 'operator' ? user.id : null)])
+      const [counts, shifts] = await Promise.all([summary(input, user), shiftReport(db, input, user.role === 'admin' ? '*' : user.role === 'operator' ? user.id : null)])
       return json({ ...counts, shifts })
     }
 
     if (path[0] === 'counters' && path.length === 2 && method === 'GET') {
       allow(user, 'operator')
-      return json(await countState(db, id.parse(path[1]), user.id))
+      return json(await countState(db, id.parse(path[1]), user))
     }
 
     if (path[0] === 'counters' && path.length === 3 && path[2] === 'actions' && method === 'POST') {
@@ -168,20 +171,20 @@ async function handle(request: NextRequest, context: Context) {
         if (!editor.can_edit_counts) {
           throw new HttpError(403, 'Право исправлять подсчёт выдаёт администратор.')
         }
-        await correctCount(client, editor.id, batch, edit)
+        await correctCount(client, editor, batch, edit)
       })
       return json({ ok: true })
     }
 
     if (route === 'counters' && method === 'POST') {
-      allow(user, 'admin')
+      allow(user, 'operator')
       const input = z.object({ name: text, target: target.nullable(), mode: mode.optional() }).parse(await body(request))
       const chosen = input.mode ?? (input.target === null ? 'piece' : 'batch')
       if ((chosen === 'batch') !== (input.target !== null)) throw new HttpError(400, 'Проверьте тип и норму подсчёта.')
       return json(await transaction(async client => {
-        allow(await member(client, identity.id, true), 'admin')
-        const counter = (await client.query('INSERT INTO counters (id,name,target,mode) VALUES ($1,$2,$3,$4) RETURNING *',
-          [randomUUID(), input.name, input.target, chosen])).rows[0]
+        const creator = allow(await member(client, identity.id, true), 'operator')
+        const counter = (await client.query('INSERT INTO counters (id,name,target,mode,owner_id) VALUES ($1,$2,$3,$4,$5) RETURNING *',
+          [randomUUID(), input.name, input.target, chosen, creator.role === 'operator' ? creator.id : null])).rows[0]
         await client.query('INSERT INTO batches (id,counter_id,number,target,mode) VALUES ($1,$2,1,$3,$4)',
           [randomUUID(), counter.id, input.target, chosen])
         return counter
@@ -189,12 +192,15 @@ async function handle(request: NextRequest, context: Context) {
     }
 
     if (path[0] === 'counters' && path.length === 2 && method === 'PATCH') {
-      allow(user, 'admin')
+      allow(user, 'operator')
       const counter = id.parse(path[1])
       const input = z.strictObject({ name: text, target: target.nullable() }).parse(await body(request))
       return json(await transaction(async client => {
-        allow(await member(client, identity.id, true), 'admin')
-        const current = (await client.query('SELECT target FROM counters WHERE id=$1 FOR UPDATE', [counter])).rows[0]
+        const editor = allow(await member(client, identity.id, true), 'operator')
+        const current = (await client.query(
+          'SELECT target FROM counters WHERE id=$1 AND ($2::boolean OR owner_id=$3) FOR UPDATE',
+          [counter, editor.role === 'admin', editor.id],
+        )).rows[0]
         if (!current) throw new HttpError(404, 'Счётчик не найден.')
         if ((input.target === null) !== (current.target === null)) {
           throw new HttpError(409, 'Для другого режима создайте отдельный счётчик.')

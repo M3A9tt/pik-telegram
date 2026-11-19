@@ -589,3 +589,75 @@ test('таймеры тапов и партий стоят на перерыве
   await expect(taps.locator('strong')).not.toHaveText(before!)
   await admin.close()
 })
+
+test('оператор создаёт личный счётчик, а доступ проверяется на сервере', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  const other = await browser.newContext()
+  const viewer = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Владелец счётчика')
+  await enroll(other, admin.request, actor + 1, 'operator', 'Другой оператор')
+  await enroll(viewer, admin.request, actor + 2, 'viewer', 'Наблюдатель счётчика')
+  const common: Counter = await (await admin.request.post('/api/counters', {
+    data: { name: 'Общий ' + actor, target: 2 },
+  })).json()
+  expect(common.owner_id).toBeNull()
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Новый счётчик' }).click()
+  const form = page.getByRole('dialog', { name: 'Новый личный счётчик' })
+  const name = 'Личный ' + actor
+  await form.getByLabel('Название счётчика').fill(name)
+  await form.getByLabel('Режим подсчёта').selectOption('set')
+  await form.getByRole('button', { name: 'Создать счётчик' }).click()
+  await expect(page.getByText('Подсчёт комплектов')).toBeVisible()
+  await page.getByRole('button', { name: '1 комплект' }).click()
+  await expect(page.locator('.score strong')).toHaveText('1')
+  await expect(page.getByRole('status')).toHaveCount(0)
+
+  const list = async (request: APIRequestContext): Promise<Counter[]> => (await (await request.get('/api/bootstrap')).json()).counters
+  const own = (await list(page.request)).find(item => item.name === name)!
+  expect(own.owner_id).toBe(String(actor))
+  expect((await list(other.request)).map(item => item.id)).toContain(common.id)
+  expect((await list(other.request)).map(item => item.id)).not.toContain(own.id)
+  expect((await list(viewer.request)).map(item => item.id)).not.toContain(own.id)
+  expect((await list(admin.request)).map(item => item.id)).toContain(own.id)
+
+  const path = '/api/counters/' + own.id
+  const state: CountState = await (await page.request.get(path)).json()
+  expect((await other.request.get(path)).status()).toBe(404)
+  expect((await admin.request.get(path)).ok()).toBeTruthy()
+  for (const request of [other.request, admin.request]) {
+    expect((await request.post(path + '/actions', {
+      data: { id: randomUUID(), batchId: state.batch.id, kind: 'unit', tappedAt: Date.now() },
+    })).status()).toBe(404)
+  }
+  expect((await other.request.patch(path, { data: { name: 'Х', target: null } })).status()).toBe(404)
+  expect((await page.request.patch('/api/counters/' + common.id, { data: { name: 'Х', target: 2 } })).status()).toBe(404)
+  expect((await viewer.request.post('/api/counters', { data: { name: 'Попытка', target: null } })).status()).toBe(403)
+
+  expect((await admin.request.patch('/api/members/' + (actor + 1), {
+    data: { name: 'Другой оператор', job: 'Смена 1', active: true, role: 'operator', canEditCounts: true },
+  })).ok()).toBeTruthy()
+  expect((await other.request.post('/api/shift/actions', {
+    data: { id: randomUUID(), kind: 'start', expected: null, tappedAt: Date.now() },
+  })).ok()).toBeTruthy()
+  const values = { label: '', target: null, good: 1, defects: 0 }
+  expect((await other.request.patch('/api/batches/' + state.batch.id, {
+    data: { expected: { ...values, closed: false }, values: { ...values, good: 2 }, reason: 'Попытка исправления' },
+  })).status()).toBe(404)
+
+  const stats = async (request: APIRequestContext): Promise<Summary> =>
+    (await (await request.get('/api/summary?counter=' + own.id)).json())
+  expect((await stats(page.request)).sets.total).toBe(1)
+  expect((await stats(admin.request)).sets.total).toBe(1)
+  expect((await stats(other.request)).sets.total).toBe(0)
+  expect((await stats(viewer.request)).sets.total).toBe(0)
+
+  await page.getByRole('button', { name: 'Настройки счётчика' }).click()
+  await page.getByLabel('Название счётчика').fill(name + ' Б')
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(page.locator('.counter-select select option:checked')).toHaveText(name + ' Б')
+  await Promise.all([admin.close(), other.close(), viewer.close()])
+})

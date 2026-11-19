@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { HttpError, member } from './db'
-import type { CounterMode, CountValues } from './types'
+import type { CounterMode, CountValues, Member } from './types'
 
-export async function correctCount(db: PoolClient, actor: string, batchId: string, edit: {
+export async function correctCount(db: PoolClient, editor: Member, batchId: string, edit: {
   expected: CountValues & { closed: boolean; mode?: CounterMode; modeVersion?: number }
   values?: CountValues
   mode?: CounterMode
@@ -12,12 +12,15 @@ export async function correctCount(db: PoolClient, actor: string, batchId: strin
   confirmed?: boolean
   reason: string
 }) {
+  const actor = editor.id
   // Serialize with shift start and end so every edit belongs to an open shift, including breaks.
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor])
   const shift = (await db.query<{ id: string }>('SELECT id FROM shifts WHERE actor=$1 AND ended_at IS NULL', [actor])).rows[0]
   if (!shift) throw new HttpError(409, 'Начните смену перед исправлением подсчёта.')
   const counter = (await db.query<{ id: string; name: string; target: number | null; mode: CounterMode }>(
-    'SELECT c.id,c.name,c.target,c.mode FROM counters c JOIN batches b ON b.counter_id=c.id WHERE b.id=$1 FOR UPDATE OF c', [batchId],
+    `SELECT c.id,c.name,c.target,c.mode FROM counters c JOIN batches b ON b.counter_id=c.id
+      WHERE b.id=$1 AND ($2::boolean OR c.owner_id IS NULL OR c.owner_id=$3) FOR UPDATE OF c`,
+    [batchId, editor.role === 'admin', actor],
   )).rows[0]
   if (!counter) throw new HttpError(404, 'Запись подсчёта не найдена.')
   if (!(await member(db, actor))?.can_edit_counts) throw new HttpError(403, 'Право исправлять подсчёт истекло.')

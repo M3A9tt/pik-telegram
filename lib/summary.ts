@@ -1,14 +1,15 @@
 import { database } from './db'
-import type { Summary } from './types'
+import type { Member, Summary } from './types'
 
 export async function summary(filters: {
   counter?: string; actor?: string; from?: string; to?: string; offset: number
-}): Promise<Omit<Summary, 'shifts'>> {
+}, viewer: Member): Promise<Omit<Summary, 'shifts'>> {
   const { counter, actor, from, to, offset } = filters
   const result = await database().query<{ data: Omit<Summary, 'shifts'> }>(`
     WITH scoped_batches AS (
       SELECT b.*, c.name FROM batches b JOIN counters c ON c.id = b.counter_id
       WHERE b.deleted_at IS NULL AND ($1::uuid IS NULL OR c.id = $1)
+        AND ($6::boolean OR c.owner_id IS NULL OR c.owner_id = $7)
     ), contributions AS (
       SELECT b.mode, e.actor, COALESCE(source.recorded_at, e.recorded_at) AS source_at,
         CASE e.kind WHEN 'unit' THEN 1 WHEN 'defect' THEN -1 ELSE 0 END AS good,
@@ -50,6 +51,6 @@ export async function summary(filters: {
       'open', COALESCE((SELECT json_agg(o ORDER BY o.name, o.id) FROM open_batches o), '[]'::json),
       'more', (SELECT count(*) > 30 FROM history)
     ) AS data FROM totals
-  `, [counter ?? null, actor ?? null, from ?? null, to ?? null, offset])
+  `, [counter ?? null, actor ?? null, from ?? null, to ?? null, offset, viewer.role === 'admin', viewer.role === 'operator' ? viewer.id : null])
   return result.rows[0].data
 }

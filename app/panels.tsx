@@ -42,13 +42,14 @@ export function Join({ name, onJoined }: { name: string; onJoined: () => Promise
   </>
 }
 
-export function CounterEditor({ edit, onClose, onSaved }: {
-  edit?: Counter; onClose: () => void; onSaved: (counter: Counter) => Promise<void>
+export function CounterEditor({ edit, personal, onClose, onSaved }: {
+  edit?: Counter; personal: boolean; onClose: () => void; onSaved: (counter: Counter) => Promise<void>
 }) {
   const form = useSubmit()
   const [mode, setMode] = useState<CounterMode>(edit?.mode ?? 'batch')
   const byBatch = mode === 'batch'
-  return <Dialog title={edit ? 'Настройки счётчика' : 'Новый счётчик'} onClose={onClose}>
+  return <Dialog title={edit ? 'Настройки счётчика' : personal ? 'Новый личный счётчик' : 'Новый счётчик'} onClose={onClose}>
+    {!edit && personal && <p className="edit-hint">Личный счётчик виден вам и администраторам.</p>}
     <form className="form" onSubmit={event => {
       const values = new FormData(event.currentTarget)
       void form.run(event, async () => {

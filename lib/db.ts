@@ -35,7 +35,7 @@ export async function member(db: Pool | PoolClient, id: string, lock = false) {
   return (await db.query<Member>(`SELECT *, ${countEditPermission} FROM members WHERE id = $1${lock ? ' FOR SHARE' : ''}`, [id])).rows[0]
 }
 
-export async function countState(db: Pool | PoolClient, counterId: string, actor: string): Promise<CountState> {
+export async function countState(db: Pool | PoolClient, counterId: string, actor: Member): Promise<CountState> {
   const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[] }>(`
     WITH state AS (
       SELECT b.id, b.number, b.label, b.target, b.mode, b.mode_version AS "modeVersion",
@@ -45,12 +45,13 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
           WHERE p.counter_id = b.counter_id AND p.deleted_at IS NULL AND e.actor = $2 AND e.kind = 'unit' ORDER BY e.seq DESC LIMIT 2) AS unit,
         ARRAY(SELECT e.tapped_at FROM events e JOIN batches p ON p.id = e.batch_id
           WHERE p.counter_id = b.counter_id AND p.deleted_at IS NULL AND e.actor = $2 AND e.kind = 'close' ORDER BY e.seq DESC LIMIT 2) AS close
-      FROM batches b
+      FROM batches b JOIN counters c ON c.id = b.counter_id
       LEFT JOIN LATERAL (SELECT u.id, EXISTS (SELECT FROM events d WHERE d.item_id = u.id) AS defect,
         EXISTS (SELECT FROM count_correction_entries e WHERE e.source_id = u.id AND e.good_delta < 0) AS removed
         FROM events u WHERE u.batch_id = b.id AND u.actor = $2 AND u.kind = 'unit'
         ORDER BY u.seq DESC LIMIT 1) last ON true
       WHERE b.counter_id = $1 AND b.closed_at IS NULL AND b.deleted_at IS NULL
+        AND ($3::boolean OR c.owner_id IS NULL OR c.owner_id = $2)
     )
     SELECT state.*, COALESCE((
       SELECT json_agg(json_build_object('id', r.id, 'startedAt', r.started_at, 'endedAt', r.ended_at))
@@ -58,7 +59,7 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
       WHERE s.actor = $2 AND (r.ended_at IS NULL OR r.ended_at > LEAST(state.unit[1], state.unit[2], state.close[1], state.close[2]))
     ), '[]'::json) AS breaks
     FROM state
-  `, [counterId, actor])
+  `, [counterId, actor.id, actor.role === 'admin'])
   if (!result.rows[0]) throw new HttpError(404, 'Счётчик не найден')
   const { unit, close, breaks, ...batch } = result.rows[0]
   return { batch, unit, close, breaks }
@@ -67,7 +68,10 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
 export async function record(db: PoolClient, counterId: string, actor: Member, action: Action) {
   // A tap and a shift transition by the same operator must agree about the break boundary.
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor.id])
-  const counter = (await db.query<Pick<Counter, 'target' | 'mode'>>('SELECT target, mode FROM counters WHERE id = $1 FOR UPDATE', [counterId])).rows[0]
+  const counter = (await db.query<Pick<Counter, 'target' | 'mode'>>(
+    'SELECT target, mode FROM counters WHERE id = $1 AND (owner_id IS NULL OR owner_id = $2) FOR UPDATE',
+    [counterId, actor.id],
+  )).rows[0]
   if (!counter) throw new HttpError(404, 'Счётчик не найден')
   const prior = (await db.query(`SELECT e.actor, e.batch_id, e.kind, e.item_id, b.counter_id
     FROM events e JOIN batches b ON b.id = e.batch_id WHERE e.id = $1`, [action.id])).rows[0]
@@ -76,13 +80,13 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
         prior.kind !== action.kind || prior.item_id !== (action.itemId ?? null)) {
       throw new HttpError(409, 'Идентификатор действия уже использован')
     }
-    return countState(db, counterId, actor.id)
+    return countState(db, counterId, actor)
   }
   const tappedAt = new Date(Math.min(action.tappedAt, Date.now()))
   const paused = await db.query(`SELECT 1 FROM shifts s JOIN shift_breaks b ON b.shift_id = s.id
     WHERE s.actor=$1 AND (b.ended_at IS NULL OR (b.started_at <= $2 AND $2 < b.ended_at)) LIMIT 1`, [actor.id, tappedAt])
   if (paused.rowCount) throw new HttpError(409, 'Действие не учтено. Подсчёт на перерыве приостановлен.')
-  const { batch } = await countState(db, counterId, actor.id)
+  const { batch } = await countState(db, counterId, actor)
   if (batch.id !== action.batchId) throw new HttpError(409, 'Подсчёт изменился. Действие не учтено.')
   if (batch.modeVersion !== (action.modeVersion ?? 0)) {
     throw new HttpError(409, 'Режим счётчика изменился. Действие не учтено.')
@@ -109,5 +113,5 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     await db.query('INSERT INTO batches (id,counter_id,number,target,mode) VALUES (gen_random_uuid(),$1,$2,$3,$4)',
       [counterId, batch.number + 1, counter.target, counter.mode])
   }
-  return countState(db, counterId, actor.id)
+  return countState(db, counterId, actor)
 }

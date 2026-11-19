@@ -3,7 +3,7 @@ export type Role = keyof typeof roles
 export type Member = { id: string; name: string; job: string; role: Role; active: boolean; count_edit_until: string | null; can_edit_counts: boolean; is_owner?: boolean }
 export const counterModes = { piece: 'Штуки', set: 'Комплекты', batch: 'Партии' } as const
 export type CounterMode = keyof typeof counterModes
-export type Counter = { id: string; name: string; target: number | null; mode: CounterMode }
+export type Counter = { id: string; name: string; target: number | null; mode: CounterMode; owner_id: string | null }
 export type Batch = {
   id: string; number: number; label: string; target: number | null; good: number; defects: number; mode: CounterMode; modeVersion: number
   lastItem: string | null; lastItemDefect: boolean

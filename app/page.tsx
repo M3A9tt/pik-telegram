@@ -34,6 +34,8 @@ export default function Home() {
   const counters = boot?.counters ?? []
   const selected = counters.find(item => item.id === counter) ?? counters[0]
   const counterId = selected?.id
+  const mayTap = !selected?.owner_id || selected.owner_id === user?.id
+  const mayConfigure = user?.role === 'admin' || selected?.owner_id === user?.id
   const storeKey = user && 'pik-taps:v1:' + user.id + ':'
 
   const refresh = useCallback(async () => {
@@ -217,7 +219,7 @@ export default function Home() {
   }
 
   function add(kind: Kind, batchId: string, itemId?: string) {
-    if (!counterId || !states[counterId] || !shift || !user || onBreak(projectShift(shift, queueRef.current, user))) return
+    if (!counterId || !states[counterId] || !mayTap || !shift || !user || onBreak(projectShift(shift, queueRef.current, user))) return
     const view = projected(states[counterId], queueRef.current, counterId)
     const pendingClose = queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId && entry.kind === 'close')
     if (pendingClose || view.batch.id !== batchId) return
@@ -247,7 +249,7 @@ export default function Home() {
   const paused = onBreak(shiftView)
   const shiftPending = queue.some(item => !('counter' in item))
   const breaks = timerBreaks(view?.breaks ?? [], shiftView?.last?.breaks ?? [], shiftPending)
-  const countBlocked = !shiftView || paused
+  const countBlocked = !mayTap || !shiftView || paused
   const canEdit = Boolean(user && (user.role === 'admin' ||
     (user.count_edit_until && Date.parse(user.count_edit_until) > clock)))
 
@@ -277,10 +279,15 @@ export default function Home() {
             error={shiftError} pending={shiftPending} onMark={markShift} />
           {selected ? <div className="counter-select">
             <label><span className="sr-only">Счётчик</span><Layers3 size={19} /><select value={selected.id} onChange={event => selectCounter(event.target.value)}>
-              {counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              {counters.some(item => !item.owner_id) && <optgroup label="Общие">
+                {counters.filter(item => !item.owner_id).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </optgroup>}
+              {counters.some(item => item.owner_id) && <optgroup label="Личные">
+                {counters.filter(item => item.owner_id).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </optgroup>}
             </select><ChevronDown size={16} /></label>
-            {user.role === 'admin' && <button className="icon-button" aria-label="Настройки счётчика" onClick={() => setModal({ edit: selected })}><Settings2 size={20} /></button>}
-          </div> : <div className="card empty"><h2>Пока нет счётчиков</h2><p>{user.role === 'admin' ? 'Выберите подсчёт по штукам, комплектам или партиям.' : 'Администратор добавит счётчик, и здесь появится подсчёт.'}</p></div>}
+            {mayConfigure && <button className="icon-button" aria-label="Настройки счётчика" onClick={() => setModal({ edit: selected })}><Settings2 size={20} /></button>}
+          </div> : <div className="card empty"><h2>Пока нет счётчиков</h2><p>{user.role === 'admin' ? 'Выберите подсчёт по штукам, комплектам или партиям.' : 'Создайте личный счётчик для своей работы.'}</p></div>}
           {batch && view && <><div className="count-card">
             <div className="batch-top"><span><Layers3 size={16} /> {target === null ? (sets ? 'Подсчёт комплектов' : 'Поштучный подсчёт') : `Партия №${batch.number}${batch.label ? ' · ' + batch.label : ''}`}</span><span className={'status ' + (full ? 'ready' : '')}>{full ? 'Норма набрана' : 'В работе'}</span></div>
             <div className="score"><strong>{batch.good.toLocaleString('ru-RU')}</strong>{target !== null && <span>/ {target.toLocaleString('ru-RU')}</span>}</div>
@@ -297,13 +304,14 @@ export default function Home() {
               values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects } },
           })}><Pencil size={17} />{target === null ? 'Исправить подсчёт' : 'Редактировать партию'}</button>}
           {selected && !batch && <div className="card empty">Загружаем счётчик…</div>}
-          {user.role === 'admin' && <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>}
+          <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>
         </section>}
         {tab === 'summary' && <SummaryPanel counters={counters} canEdit={canEdit} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
         {tab === 'team' && user.role === 'admin' && <Team user={user} />}
       </main>
       <div className="dock">
-        {tab === 'count' && batch && <div className="actions">
+        {tab === 'count' && batch && !mayTap && <p className="personal-readonly">Тапы добавляет владелец счётчика.</p>}
+        {tab === 'count' && batch && mayTap && <div className="actions">
           <button className="defect-action" disabled={countBlocked || !batch.lastItem || batch.lastItemDefect || pendingClose}
             onClick={() => batch.lastItem && setModal({ item: batch.lastItem, batch: batch.id })}><CircleAlert size={19} /> Брак</button>
           {paused
@@ -319,7 +327,7 @@ export default function Home() {
         </nav>
       </div>
     </>}
-    {(modal === 'create' || (typeof modal === 'object' && 'edit' in modal)) && <CounterEditor edit={typeof modal === 'object' && 'edit' in modal ? modal.edit : undefined}
+    {(modal === 'create' || (typeof modal === 'object' && 'edit' in modal)) && <CounterEditor personal={user?.role === 'operator'} edit={typeof modal === 'object' && 'edit' in modal ? modal.edit : undefined}
       onClose={() => setModal(undefined)} onSaved={async item => {
         await refresh()
         selectCounter(item.id)
