@@ -119,6 +119,7 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
   const good = after.good - before.good
   const defects = after.defects - before.defects
   if (edit.action === 'edit' && !scanChanged && !good && !defects && before.label === after.label && before.target === after.target) return
+  if (defects > 0 && !edit.report) throw new HttpError(400, 'Заполните отчёт о браке.')
   const id = edit.action === 'add' && edit.requestId ? edit.requestId : randomUUID()
   await db.query(`INSERT INTO count_corrections
     (id,batch_id,editor,shift_id,counter_name,reason,before_values,after_values,action,defect_subject,defect_detail)

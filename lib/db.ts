@@ -93,14 +93,15 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     [counterId, actor.id],
   )).rows[0]
   if (!counter) throw new HttpError(404, 'Счётчик не найден')
-  const prior = (await db.query(`SELECT e.actor, e.batch_id, e.kind, e.item_id, b.counter_id
+  const prior = (await db.query(`SELECT e.actor, e.batch_id, e.kind, e.item_id, e.defect_number, b.counter_id
     FROM events e JOIN batches b ON b.id = e.batch_id WHERE e.id = $1`, [action.id])).rows[0]
   if (prior) {
     if (prior.counter_id !== counterId || prior.actor !== actor.id || prior.batch_id !== action.batchId ||
         prior.kind !== action.kind || prior.item_id !== (action.itemId ?? null)) {
       throw new HttpError(409, 'Идентификатор действия уже использован')
     }
-    return countState(db, counterId, actor)
+    const state = await countState(db, counterId, actor)
+    return { ...state, defectCode: prior.defect_number ? 'Б-' + prior.defect_number : undefined }
   }
   const tappedAt = new Date(Math.min(action.tappedAt, Date.now()))
   const paused = await db.query(`SELECT 1 FROM shifts s JOIN shift_breaks b ON b.shift_id = s.id
@@ -127,9 +128,12 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     if (batch.target === null) throw new HttpError(409, 'У поштучного счётчика нет партий.')
     if (batch.good !== batch.target) throw new HttpError(409, 'Норма ещё не набрана. Партия остаётся открытой.')
   }
-  await db.query(`INSERT INTO events (id,batch_id,actor,kind,item_id,tapped_at,defect_subject,defect_detail)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [action.id, batch.id, actor.id, action.kind, action.itemId ?? null, tappedAt, action.report?.subject, action.report?.detail])
+  if (action.kind === 'defect' && !action.report) throw new HttpError(400, 'Заполните отчёт о браке.')
+  const event = (await db.query<{ defect_number: string | null }>(`INSERT INTO events
+    (id,batch_id,actor,kind,item_id,tapped_at,defect_subject,defect_detail)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+    RETURNING defect_number`,
+    [action.id, batch.id, actor.id, action.kind, action.itemId ?? null, tappedAt, action.report?.subject, action.report?.detail])).rows[0]
   if (action.kind === 'unit') await db.query('UPDATE batches SET good = good + 1 WHERE id = $1', [batch.id])
   if (action.kind === 'defect') {
     await db.query('UPDATE batches SET good = good - 1, defects = defects + 1 WHERE id = $1', [batch.id])
@@ -140,5 +144,6 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     await db.query('INSERT INTO batches (id,counter_id,number,target,mode) VALUES (gen_random_uuid(),$1,$2,$3,$4)',
       [counterId, batch.number + 1, counter.target, counter.mode])
   }
-  return countState(db, counterId, actor)
+  const state = await countState(db, counterId, actor)
+  return { ...state, defectCode: event.defect_number ? 'Б-' + event.defect_number : undefined }
 }

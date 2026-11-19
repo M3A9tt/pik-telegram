@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowDown, Clipboard, Pencil, Plus } from 'lucide-react'
 import { ApiError, api, message } from '../lib/client'
-import { counterModes, roles, type CounterMode, type CountEdit, type CountState, type DefectDetails, type Counter, type JoinRequest, type Member, type Role, type Summary } from '../lib/types'
+import { counterModes, roles, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type Counter, type JoinRequest, type Member, type Role, type Summary } from '../lib/types'
 
 import { Dialog } from './dialog'
 import { ShiftHistory } from './shifts'
@@ -66,7 +66,7 @@ function defectDetails(fields: FormData): DefectDetails {
 export function DefectEditor({ sets, onClose, onSave }: { sets: boolean; onClose: () => void; onSave: (report: DefectDetails) => void }) {
   const form = useSubmit()
   return <Dialog title="Отметить брак?" onClose={onClose}>
-    <p>{sets ? 'Последний добавленный комплект перейдёт в брак.' : 'Последняя добавленная штука перейдёт в брак.'}</p>
+    <p>{sets ? 'Последний добавленный комплект перейдёт в брак.' : 'Последняя добавленная штука перейдёт в брак.'} После сохранения появится номер для маркировки.</p>
     <form className="form" onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
@@ -282,11 +282,47 @@ export function AddCountEditor({ edit, onClose, onSaved }: {
   </Dialog>
 }
 
-export function SummaryPanel({ counters, canEdit, onChanged, onForbidden }: { counters: Counter[]; canEdit: boolean; onChanged: () => void; onForbidden: (text: string) => void }) {
+function DefectLookup() {
+  const form = useSubmit()
+  const [match, setMatch] = useState<DefectReport>()
+  return <section className="defect-lookup">
+    <form className="card form" onSubmit={event => {
+      const code = String(new FormData(event.currentTarget).get('code') ?? '').trim()
+      void form.run(event, async () => {
+        setMatch(undefined)
+        setMatch(await api<DefectReport>('defects/' + encodeURIComponent(code)))
+      })
+    }}>
+      <label>Номер брака<input name="code" placeholder="Б-42 или Б-42-2" maxLength={34} autoCapitalize="characters" required /></label>
+      <button className="secondary" disabled={form.busy}>Найти брак</button>
+      {form.error && <p className="form-error" role="alert">{form.error}</p>}
+    </form>
+    {match && <div aria-label="Результат поиска"><DefectCard item={match} /></div>}
+  </section>
+}
+
+function DefectCard({ item }: { item: DefectReport }) {
+  return <article className="list-row card defect-report">
+    <div>
+      <strong className="defect-number">№ {item.code}{item.code !== item.lastCode && ' — ' + item.lastCode}</strong>
+      <b>{item.subject || 'Предмет брака не указан'}</b>
+      {item.detail && <p>{item.detail}</p>}
+      {item.removed && <small>{item.batchDeleted ? 'Партия удалена' : 'Снято с учёта правкой'}</small>}
+      <small>{item.counterName}{item.mode === 'batch' ? ` · Партия №${item.number}${item.label ? ' · ' + item.label : ''}` : ''}</small>
+      <small>{item.memberName} · {new Date(item.at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</small>
+    </div>
+    <span className="number-tag">× {item.quantity.toLocaleString('ru-RU')}</span>
+  </article>
+}
+
+export function SummaryPanel({ counters, canEdit, initialCounter, openDefects, onChanged, onForbidden }: {
+  counters: Counter[]; canEdit: boolean; initialCounter?: string; openDefects: boolean
+  onChanged: () => void; onForbidden: (text: string) => void
+}) {
   const [edit, setEdit] = useState<CountEdit>()
   const [revision, setRevision] = useState(0)
-  const [view, setView] = useState<'count' | 'shift' | 'batch-total' | 'defects'>('count')
-  const [counter, setCounter] = useState('')
+  const [view, setView] = useState<'count' | 'shift' | 'batch-total' | 'defects'>(openDefects ? 'defects' : 'count')
+  const [counter, setCounter] = useState(initialCounter ?? '')
   const [actor, setActor] = useState('')
   const [period, setPeriod] = useState('all')
   const [from, setFrom] = useState('')
@@ -367,6 +403,7 @@ export function SummaryPanel({ counters, canEdit, onChanged, onForbidden }: { co
       {period === 'custom' && <><label>С даты<input type="date" value={from} onChange={event => { setFrom(event.target.value); setOffset(0) }} /></label>
         <label>По дату<input type="date" value={to} onChange={event => { setTo(event.target.value); setOffset(0) }} /></label></>}
     </div>
+    {view === 'defects' && <DefectLookup />}
     {error && <p role="alert" className="form-error">{error}</p>}
     {!state && !error && <p>Загружаем сводку…</p>}
     {state && view === 'shift' && <ShiftHistory report={state.shifts} offset={offset} setOffset={setOffset} />}
@@ -380,15 +417,7 @@ export function SummaryPanel({ counters, canEdit, onChanged, onForbidden }: { co
     {state && view === 'defects' && <>
       <h2>Записи о браке</h2>
       {!state.defectReports.length && <p className="empty card">За выбранный период брака нет.</p>}
-      <div className="list">{state.defectReports.map(item => <article className="list-row card defect-report" key={item.id}>
-        <div>
-          <b>{item.subject || 'Предмет брака не указан'}</b>
-          {item.detail && <p>{item.detail}</p>}
-          <small>{item.counterName}{item.mode === 'batch' ? ` · Партия №${item.number}${item.label ? ' · ' + item.label : ''}` : ''}</small>
-          <small>{item.memberName} · {new Date(item.at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</small>
-        </div>
-        <span className="number-tag">× {item.quantity.toLocaleString('ru-RU')}</span>
-      </article>)}</div>
+      <div className="list">{state.defectReports.map(item => <DefectCard key={item.id} item={item} />)}</div>
       {(offset > 0 || state.defectMore) && <div className="pagination">
         <button className="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 30))}>Назад</button>
         <button className="secondary" disabled={!state.defectMore} onClick={() => setOffset(offset + 30)}>Ещё записи</button>

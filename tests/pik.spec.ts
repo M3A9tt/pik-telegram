@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { test, expect, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test'
 import { token } from '../playwright.config'
-import type { CountState, Counter, Member, Summary } from '../lib/types'
+import type { CountState, Counter, DefectReport, Member, Summary } from '../lib/types'
 
 function telegram(id: number, invite?: string) {
   const values = new URLSearchParams({
@@ -300,7 +300,7 @@ test('поштучный счётчик считает без нормы и не
   expect(report.open).toEqual([])
   expect(report.batches).toEqual([])
   await page.getByRole('button', { name: 'Сводка', exact: true }).click()
-  await page.getByLabel('Счётчик').selectOption(counter.id)
+  await expect(page.getByLabel('Счётчик')).toHaveValue(counter.id)
   await expect(page.locator('.stat').filter({ hasText: 'Всего штук' }).locator('strong')).toHaveText('5')
   await expect(page.getByRole('heading', { name: 'Открытые партии' })).toHaveCount(0)
 })
@@ -879,11 +879,13 @@ test('оператор создаёт несколько счётчиков, з�
 
   await page.getByRole('button', { name: 'Сводка', exact: true }).click()
   await page.getByRole('button', { name: 'Итоги партий' }).click()
-  await page.getByLabel('Счётчик', { exact: true }).selectOption(counter.id)
+  await expect(page.getByLabel('Счётчик', { exact: true })).toHaveValue(counter.id)
   await expect(page.locator('.batch-total strong')).toHaveText('7')
   await expect(page.locator('.stat').filter({ hasText: 'Годные в закрытых партиях' }).locator('strong')).toHaveText('6')
   await page.getByRole('button', { name: 'Отчёт о браке' }).click()
   await expect(page.getByText('Кожух KP-01')).toBeVisible()
+  const ids = await page.locator('.defect-number').allTextContents()
+  expect(new Set(ids).size).toBe(3)
   await expect(page.getByText('Трещина у крепления')).toBeVisible()
   await expect(page.getByText('Кожух KP-02')).toHaveCount(2)
   const report: Summary = await (await page.request.get('/api/summary?detail=defects&counter=' + counter.id)).json()
@@ -1058,4 +1060,72 @@ test('оператор включает напоминание в правке �
   await expect(adminPage.getByRole('heading', { name })).toBeVisible()
   await expect(adminPage.getByText('Напоминание о штрихкоде включено')).toBeVisible()
   await admin.close()
+})
+
+test('брак получает номер, а после снятия с учёта отчёт по номеру остаётся доступен', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  await enroll(page.context(), admin.request, Date.now(), 'operator', 'Оператор маркировки')
+  const counter: Counter = await (await page.request.post('/api/counters', {
+    data: { name: 'Счётчик маркировки', target: null },
+  })).json()
+  const path = '/api/counters/' + counter.id
+  await page.goto('/')
+  await page.getByLabel('Счётчик').selectOption(counter.id)
+  await page.getByRole('button', { name: 'Начать смену' }).click()
+  await page.getByRole('button', { name: '1 штука' }).click()
+  await expect(page.locator('.pending')).toHaveCount(0)
+  const state: CountState = await (await page.request.get(path)).json()
+  const defect = { id: randomUUID(), kind: 'defect', batchId: state.batch.id, itemId: state.batch.lastItem, tappedAt: Date.now() }
+  expect((await page.request.post(path + '/actions', { data: defect })).status()).toBe(400)
+  await page.getByRole('button', { name: 'Брак', exact: true }).click()
+  const form = page.getByRole('dialog')
+  await form.getByLabel('Что забраковано').fill('Плата S12')
+  await form.getByLabel('Что не так').fill('Сломан разъём')
+  await form.getByRole('button', { name: 'Подтвердить' }).click()
+  const saved = page.locator('.recent-defect')
+  await expect(saved).toContainText(/Брак записан · Б-\d+/)
+  const singleCode = (await saved.locator('strong').innerText()).split(' · ')[1]
+
+  const editPath = '/api/batches/' + state.batch.id
+  const values = { good: 0, defects: 1, label: '', target: null }
+  const addition = {
+    expected: { ...values, closed: false }, action: 'add', requestId: randomUUID(),
+    amounts: { good: 0, defects: 3 }, reason: 'Входной контроль',
+  }
+  expect((await page.request.patch(editPath, { data: addition })).status()).toBe(400)
+  const report = { subject: 'Платы S13', detail: 'Царапина на контакте' }
+  for (let i = 0; i < 2; i++) {
+    expect((await page.request.patch(editPath, { data: { ...addition, report } })).ok()).toBeTruthy()
+  }
+
+  await saved.getByRole('button', { name: 'Отчёт о браке' }).click()
+  await expect(page.getByLabel('Счётчик')).toHaveValue(counter.id)
+  const grouped = page.getByRole('article').filter({ hasText: report.subject })
+  await expect(grouped.locator('.defect-number')).toHaveText(/№ Б-\d+-1 — Б-\d+-3/)
+  const [first, third] = (await grouped.locator('.defect-number').innerText()).replace('№ ', '').split(' — ')
+  const lookup = (code: string) => '/api/defects/' + encodeURIComponent(code)
+  expect(await (await admin.request.get(lookup(first))).json()).toMatchObject({ code: first, quantity: 1, removed: false })
+  expect(await (await admin.request.get(lookup(third))).json()).toMatchObject({ code: third, quantity: 1, removed: false })
+
+  const reduction = await page.request.patch(editPath, { data: {
+    expected: { ...values, defects: 4, closed: false }, values: { ...values, defects: 3 }, reason: 'Сверка количества',
+  } })
+  expect(reduction.ok(), await reduction.text()).toBeTruthy()
+  expect(await (await admin.request.get(lookup(first))).json()).toMatchObject({ removed: false })
+  const removed: DefectReport = await (await admin.request.get(lookup(third))).json()
+  expect(removed).toMatchObject({ code: third, removed: true, subject: report.subject })
+  expect((await admin.request.get(lookup(third.replace(/-3$/, '-4')))).status()).toBe(404)
+
+  await page.getByLabel('Номер брака').fill(singleCode)
+  await page.getByRole('button', { name: 'Найти брак' }).click()
+  await expect(page.getByLabel('Результат поиска')).toContainText('Сломан разъём')
+  await page.getByLabel('Номер брака').fill(third)
+  await page.getByRole('button', { name: 'Найти брак' }).click()
+  await expect(page.getByLabel('Результат поиска')).toContainText('Снято с учёта правкой')
+
+  const colleague = await browser.newContext()
+  await enroll(colleague, admin.request, Date.now(), 'operator', 'Другой оператор')
+  expect((await colleague.request.get(lookup(singleCode))).status()).toBe(404)
+  await Promise.all([admin.close(), colleague.close()])
 })

@@ -20,6 +20,8 @@ export default function Home() {
   const [fatal, setFatal] = useState('')
   const [notice, notify] = useState<Notice>()
   const [tab, setTab] = useState<Tab>('count')
+  const [summaryDefects, setSummaryDefects] = useState(false)
+  const [recentDefect, setRecentDefect] = useState<{ counter: string; code: string }>()
   const [profileId, setProfileId] = useState('')
   const [profileBack, setProfileBack] = useState<Exclude<Tab, 'profile'>>('count')
   const [counter, setCounter] = useState('')
@@ -147,7 +149,8 @@ export default function Home() {
         try {
           if ('counter' in entry) {
             const { counter: target, ...action } = entry
-            const state = await api<CountState>(`counters/${target}/actions`, 'POST', action)
+            const state = await api<CountState & { defectCode?: string }>(`counters/${target}/actions`, 'POST', action)
+            if (state.defectCode) setRecentDefect({ counter: target, code: state.defectCode })
             setStates(current => ({ ...current, [target]: state }))
           } else {
             setShift(await api<ShiftState>('shift/actions', 'POST', entry))
@@ -405,10 +408,14 @@ export default function Home() {
               <Layers3 size={17} /> Массовый ввод партий
             </button>}
           </>}
+          {recentDefect && recentDefect.counter === counterId && <div className="card recent-defect" aria-live="polite">
+            <strong>Брак записан · {recentDefect.code}</strong>
+            <button className="link-button" onClick={() => { setSummaryDefects(true); setTab('summary') }}>Отчёт о браке</button>
+          </div>}
           {selected && !batch && <div className="card empty">Загружаем счётчик…</div>}
           <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>
         </section>}
-        {tab === 'summary' && <SummaryPanel counters={counters} canEdit={canEdit} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
+        {tab === 'summary' && <SummaryPanel counters={counters} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} openDefects={summaryDefects} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
         {tab === 'team' && user.role === 'admin' && <Team user={user} onOpenProfile={openProfile} />}
         {tab === 'profile' && <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} />}
       </main>
@@ -429,7 +436,7 @@ export default function Home() {
         </div>}
         <nav aria-label="Разделы">
           {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => setTab('count')}><ScanLine size={21} />Подсчёт</button>}
-          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><BarChart3 size={21} />Сводка</button>
+          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { if (tab !== 'summary') setSummaryDefects(false); setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><BarChart3 size={21} />Сводка</button>
           {user.role === 'admin' && <button aria-current={tab === 'team' ? 'page' : undefined} onClick={() => setTab('team')}><UsersRound size={21} />Команда</button>}
           <button aria-current={tab === 'profile' && profileId === user.id ? 'page' : undefined} onClick={() => openProfile(user.id)}><UserRound size={21} />Профиль</button>
         </nav>

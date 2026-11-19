@@ -48,6 +48,7 @@ export type Correction = {
 }
 
 export type DefectReport = {
+  code: string; lastCode: string; removed: boolean; batchDeleted: boolean
   id: string; counterName: string; number: number; label: string; mode: CounterMode
   subject: string | null; detail: string | null; memberName: string; quantity: number; at: string
 }

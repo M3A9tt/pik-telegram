@@ -5,6 +5,7 @@ import { session, setSession, telegramIdentity } from '../../../lib/auth'
 import { createCounters, fillBatches, once } from '../../../lib/bulk'
 import { correctCount } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, transaction } from '../../../lib/db'
+import { findDefect } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
 import { profile } from '../../../lib/profiles'
 import { summary } from '../../../lib/summary'
@@ -140,6 +141,10 @@ async function handle(request: NextRequest, context: Context) {
         const operator = allow(await member(client, identity.id, true), 'operator')
         return recordShift(client, operator, input)
       }))
+    }
+
+    if (path[0] === 'defects' && path.length === 2 && method === 'GET') {
+      return json(await findDefect(user, path[1]))
     }
 
     if (route === 'summary' && method === 'GET') {
