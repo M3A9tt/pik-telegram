@@ -54,8 +54,8 @@ export type DefectTicketEdit = {
   before: DefectValues; after: DefectValues
 }
 export type DefectReport = {
-  grouped: boolean; closed: boolean; closedCount: number; revision: number; canEdit: boolean
-  code: string; lastCode: string; removed: boolean; batchDeleted: boolean
+  closed: boolean; revision: number; canEdit: boolean
+  code: string; removed: boolean; batchDeleted: boolean
   id: string; counterName: string; number: number; label: string; mode: CounterMode
   subject: string | null; detail: string | null; memberName: string; quantity: number; at: string
 }

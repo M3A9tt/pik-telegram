@@ -39,35 +39,36 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
         AND ($7::timestamptz IS NULL OR d.at >= $7)
         AND ($8::timestamptz IS NULL OR d.at < $8)
         AND ($1 IS NOT NULL OR b.deleted_at IS NULL)
+    ), ranked AS (
+      SELECT reports.*,
+        CASE WHEN $1 IS NULL THEN remaining ELSE 1 END AS units,
+        COALESCE(sum(CASE WHEN $1 IS NULL THEN remaining ELSE 1 END) OVER (
+          ORDER BY at DESC,id DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+        ),0) AS skipped
+      FROM reports
+      WHERE CASE WHEN $1 IS NULL THEN remaining > 0
+        WHEN original=1 THEN $2=0 ELSE $2 BETWEEN 1 AND original END
+    ), page AS (
+      SELECT ranked.*,CASE WHEN $1 IS NOT NULL THEN $2 WHEN original=1 THEN 0 ELSE position::int END AS unit
+      FROM ranked
+      CROSS JOIN LATERAL generate_series(
+        GREATEST(1,$9::bigint-skipped+1), LEAST(units,$9::bigint+31-skipped)
+      ) AS position
+      WHERE skipped < $9::bigint+31 AND skipped+units > $9::bigint
     )
-    SELECT reports.id,at,"memberName","counterName",number,label,mode,"batchDeleted",
-      COALESCE(latest.subject,reports.subject) AS subject,COALESCE(latest.detail,reports.detail) AS detail,
+    SELECT page.id,at,"memberName","counterName",number,label,mode,"batchDeleted",
+      COALESCE(latest.subject,page.subject) AS subject,COALESCE(latest.detail,page.detail) AS detail,
       COALESCE(latest.closed,false) AS closed,COALESCE(latest.revision,0) AS revision,
-      ($1 IS NULL AND remaining > 1) AS grouped,COALESCE(group_state.closed_count,0) AS "closedCount",
       ($3::boolean OR ($4::text IS NOT NULL AND (actor=$4 OR $10::boolean))) AS "canEdit",
-      CASE WHEN $1 IS NOT NULL THEN 1 ELSE remaining END AS quantity,
-      prefix || CASE WHEN original=1 THEN '' ELSE '-' || CASE WHEN $1 IS NULL THEN 1 ELSE $2 END END AS code,
-      prefix || CASE WHEN original=1 THEN '' ELSE '-' || CASE WHEN $1 IS NULL THEN remaining ELSE $2 END END AS "lastCode",
-      "batchDeleted" OR $2 > remaining OR remaining=0 AS removed
-    FROM reports
+      1 AS quantity,prefix || CASE WHEN original=1 THEN '' ELSE '-' || page.unit END AS code,
+      "batchDeleted" OR page.unit > remaining OR remaining=0 AS removed
+    FROM page
     LEFT JOIN LATERAL (
       SELECT subject,detail,closed,revision FROM defect_ticket_edits
-      WHERE defect_number=reports.defect_number
-        AND unit=CASE WHEN $1 IS NOT NULL THEN $2 WHEN original=1 THEN 0 ELSE 1 END
-        AND ($1 IS NOT NULL OR remaining=1)
+      WHERE defect_number=page.defect_number AND unit=page.unit
       ORDER BY revision DESC LIMIT 1
     ) latest ON true
-    LEFT JOIN LATERAL (
-      SELECT count(*) FILTER (WHERE closed)::int AS closed_count FROM (
-        SELECT DISTINCT ON (unit) unit,closed FROM defect_ticket_edits
-        WHERE defect_number=reports.defect_number AND unit BETWEEN 1 AND remaining
-          AND $1 IS NULL AND remaining > 1
-        ORDER BY unit,revision DESC
-      ) current_units
-    ) group_state ON true
-    WHERE CASE WHEN $1 IS NULL THEN remaining > 0
-      WHEN original=1 THEN $2=0 ELSE $2 BETWEEN 1 AND original END
-    ORDER BY at DESC,id DESC LIMIT 31 OFFSET $9
+    ORDER BY at DESC,id DESC,page.unit
   `, [ticket?.number ?? null, ticket?.unit ?? 0, viewer.role === 'admin', viewer.role === 'operator' ? viewer.id : null,
     filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset, viewer.can_edit_counts])
   return result.rows

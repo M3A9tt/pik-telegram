@@ -1112,9 +1112,11 @@ test('брак получает номер, а после снятия с учё
 
   await saved.getByRole('button', { name: 'Отчёт о браке' }).click()
   await expect(page.getByLabel('Счётчик')).toHaveValue(counter.id)
-  const grouped = page.getByRole('article').filter({ hasText: report.subject })
-  await expect(grouped.locator('.defect-number')).toHaveText(/№ Б-\d+-1 — Б-\d+-3/)
-  const [first, third] = (await grouped.locator('.defect-number').innerText()).replace('№ ', '').split(' — ')
+  const cards = page.getByRole('article').filter({ hasText: report.subject })
+  await expect(cards).toHaveCount(3)
+  const [first, , third] = (await cards.locator('.defect-number').allTextContents()).map(text => text.replace('№ ', ''))
+  expect(first).toMatch(/^Б-\d+-1$/)
+  expect(third).toBe(first.replace(/-1$/, '-3'))
   const lookup = (code: string) => '/api/defects/' + encodeURIComponent(code)
   expect(await (await admin.request.get(lookup(first))).json()).toMatchObject({ code: first, quantity: 1, removed: false })
   expect(await (await admin.request.get(lookup(third))).json()).toMatchObject({ code: third, quantity: 1, removed: false })
@@ -1216,7 +1218,7 @@ test('старый брак редактируется по номеру с от
   const correctionId = randomUUID()
   expect((await page.request.patch('/api/batches/' + state.batch.id, { data: {
     expected: { good: 0, defects: 0, label: '', target: null, closed: false },
-    action: 'add', requestId: correctionId, amounts: { good: 0, defects: 2 }, reason: 'Входной контроль',
+    action: 'add', requestId: correctionId, amounts: { good: 0, defects: 5 }, reason: 'Входной контроль',
     report: { subject: 'Корпуса', detail: 'Скол' },
   } })).ok()).toBeTruthy()
   const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
@@ -1227,9 +1229,10 @@ test('старый брак редактируется по номеру с от
 
   const summaryPath = '/api/summary?detail=defects&counter=' + counter.id
   const original: Summary = await (await page.request.get(summaryPath)).json()
-  const group = original.defectReports[0]
-  expect(group).toMatchObject({ grouped: true, quantity: 2, closedCount: 0, subject: null })
-  const ticketPath = '/api/defects/' + encodeURIComponent(group.code)
+  expect(original.defectReports).toHaveLength(5)
+  const [first, second] = original.defectReports
+  expect(first).toMatchObject({ quantity: 1, closed: false, subject: null })
+  const ticketPath = '/api/defects/' + encodeURIComponent(first.code)
   const data = { subject: 'Корпус К1', detail: 'Скол крепления', closed: true, revision: 0 }
   expect((await colleague.request.patch(ticketPath, { data })).status()).toBe(403)
 
@@ -1237,10 +1240,11 @@ test('старый брак редактируется по номеру с от
   await page.locator('.counter-select select').selectOption(counter.id)
   await page.getByRole('button', { name: 'Сводка', exact: true }).click()
   await page.getByRole('button', { name: 'Отчёт о браке' }).click()
-  await page.getByRole('button', { name: 'Выбрать номер для правки' }).click()
-  await expect(page.getByLabel('Номер брака')).toHaveValue(group.code)
-  await page.getByRole('button', { name: 'Найти брак' }).click()
-  const match = page.getByLabel('Результат поиска')
+  const cards = page.getByRole('article')
+  await expect(cards).toHaveCount(5)
+  await expect(cards.locator('.defect-number')).toHaveText(original.defectReports.map(item => '№ ' + item.code))
+  const match = cards.filter({ has: page.getByText('№ ' + first.code, { exact: true }) })
+  const otherCard = cards.filter({ has: page.getByText('№ ' + second.code, { exact: true }) })
   await expect(match.getByText('Открыт', { exact: true })).toBeVisible()
   await match.getByRole('button', { name: 'Редактировать' }).click()
   const editor = page.getByRole('dialog')
@@ -1250,15 +1254,15 @@ test('старый брак редактируется по номеру с от
   await editor.getByRole('button', { name: 'Сохранить запись' }).click()
   await expect(match.getByText('Закрыт', { exact: true })).toBeVisible()
   await expect(match.getByText(data.detail)).toBeVisible()
-  await expect(page.getByText('Закрыто 1 из 2')).toBeVisible()
+  await expect(otherCard.getByText('Открыт', { exact: true })).toBeVisible()
 
   const closed: DefectTicket = await (await admin.request.get(ticketPath)).json()
   expect(closed).toMatchObject({
-    code: group.code, memberName: author, subject: data.subject, closed: true, revision: 1,
+    code: first.code, memberName: author, subject: data.subject, closed: true, revision: 1,
     history: [{ editorName: author, before: { subject: null, closed: false }, after: { detail: data.detail, closed: true } }],
   })
-  const other: DefectTicket = await (await page.request.get('/api/defects/' + encodeURIComponent(group.lastCode))).json()
-  expect(other).toMatchObject({ code: group.lastCode, subject: null, closed: false, revision: 0, history: [] })
+  const other: DefectTicket = await (await page.request.get('/api/defects/' + encodeURIComponent(second.code))).json()
+  expect(other).toMatchObject({ code: second.code, subject: null, closed: false, revision: 0, history: [] })
   expect((await admin.request.patch(ticketPath, { data: { ...data, closed: false } })).status()).toBe(409)
   const reopened = await admin.request.patch(ticketPath, { data: { ...data, closed: false, revision: 1 } })
   expect(reopened.ok(), await reopened.text()).toBeTruthy()
@@ -1269,5 +1273,18 @@ test('старый брак редактируется по номеру с от
   await expect(editor.getByText('Запись закрыта', { exact: true })).toBeVisible()
   const totals: Summary = await (await page.request.get(summaryPath)).json()
   expect([totals.good, totals.defects, totals.total]).toEqual([original.good, original.defects, original.total])
+  const large = await page.request.patch('/api/batches/' + state.batch.id, { data: {
+    expected: { good: 0, defects: 5, label: '', target: null, closed: false },
+    action: 'add', requestId: randomUUID(), amounts: { good: 0, defects: 2_147_483_640 }, reason: 'Большая группа',
+    report: { subject: 'Корпуса', detail: 'Скол' },
+  } })
+  expect(large.ok(), await large.text()).toBeTruthy()
+  for (const offset of [0, 30]) {
+    const result: Summary = await (await page.request.get(summaryPath + '&offset=' + offset)).json()
+    expect(result.defectReports).toHaveLength(30)
+    expect(result.defectReports[0].code).toMatch(new RegExp('-' + (offset + 1) + '$'))
+    expect(result.defectReports[29].code).toMatch(new RegExp('-' + (offset + 30) + '$'))
+    expect(result.defectMore).toBe(true)
+  }
   await Promise.all([admin.close(), colleague.close()])
 })
