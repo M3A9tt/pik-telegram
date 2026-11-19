@@ -2,13 +2,14 @@
 
 import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, BarChart3, Barcode, ChevronDown, CircleAlert, Clock3, Layers3, Pencil, Plus, ScanLine, Settings2, UsersRound } from 'lucide-react'
+import { Activity, BarChart3, Barcode, ChevronDown, CircleAlert, Clock3, Layers3, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
 import type { CountEdit, CountState, Counter, DefectDetails, JoinForm, Kind, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
 import { AddCountEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
+import { Profile } from './profile'
 import { ShiftPanel } from './shifts'
 
-type Tab = 'count' | 'summary' | 'team'
+type Tab = 'count' | 'summary' | 'team' | 'profile'
 type Bootstrap = { user: Member; counters: Counter[] } | JoinForm
 type Notice = { text: string; tone: 'error' | 'info' }
 
@@ -19,6 +20,8 @@ export default function Home() {
   const [fatal, setFatal] = useState('')
   const [notice, notify] = useState<Notice>()
   const [tab, setTab] = useState<Tab>('count')
+  const [profileId, setProfileId] = useState('')
+  const [profileBack, setProfileBack] = useState<Exclude<Tab, 'profile'>>('count')
   const [counter, setCounter] = useState('')
   const [states, setStates] = useState<Record<string, CountState>>({})
   const [queue, setQueue] = useState<Queued[]>([])
@@ -279,6 +282,12 @@ export default function Home() {
   const base = counterId ? states[counterId] : undefined
   const view = base && counterId ? projected(base, queue, counterId) : undefined
   const batch = view?.batch
+  const lastTap = batch && queue.findLast(item => 'counter' in item && item.counter === counterId &&
+    item.batchId === batch.id && item.kind === 'unit' && (item.modeVersion ?? 0) === batch.modeVersion)
+  const savedAddition = view?.lastAddition
+  const lastAddition = lastTap && user && (!savedAddition || lastTap.tappedAt > Date.parse(savedAddition.at))
+    ? { name: user.name, job: user.job, at: new Date(lastTap.tappedAt).toISOString() }
+    : savedAddition
   const pendingClose = queue.some(item => 'counter' in item && item.batchId === batch?.id && item.kind === 'close')
   const pendingHere = queue.some(item => 'counter' in item && item.batchId === batch?.id)
   const target = batch?.target ?? null
@@ -295,10 +304,16 @@ export default function Home() {
   const canEdit = Boolean(user && (user.role === 'admin' ||
     (user.count_edit_until && Date.parse(user.count_edit_until) > clock)))
 
+  function openProfile(id: string) {
+    if (tab !== 'profile') setProfileBack(tab)
+    setProfileId(id)
+    setTab('profile')
+  }
+
   function editCount(kind: 'edit' | 'add' | 'fill') {
     if (!selected || !batch) return
     setModal({ kind, counterId: selected.id, correction: { id: batch.id, number: batch.number,
-      closed: false, mode: batch.mode, modeVersion: batch.modeVersion,
+      closed: false, mode: batch.mode, modeVersion: batch.modeVersion, scanReminder: view?.scanReminder,
       values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects },
     } })
   }
@@ -319,7 +334,9 @@ export default function Home() {
     }} />}
     <header className="header">
       <div className="brand"><span className="brand-icon"><ScanLine size={21} /></span><span>Пик</span></div>
-      {user && !fatal && <div className="operator"><span aria-hidden>{user.name[0]?.toUpperCase()}</span><div><b>{user.name}</b><small>{user.job}</small></div></div>}
+      {user && !fatal && <button className="operator operator-profile" aria-label="Открыть мой профиль" onClick={() => openProfile(user.id)}>
+        <span aria-hidden>{user.name[0]?.toUpperCase()}</span><span className="profile-label"><b>{user.name}</b><small>{user.job}</small></span>
+      </button>}
     </header>
     {fatal || !boot ? <main className="entry card">
       <h1>{fatal ? 'Откройте «Пик»' : 'Загрузка'}</h1>
@@ -362,6 +379,16 @@ export default function Home() {
             <div className="score-label">{sets ? 'Годные комплекты' : 'Годные штуки'}</div>
             {target !== null && <progress value={Math.min(batch.good, target)} max={target} aria-label="Готовность партии" />}
             <div className="count-details"><span>Всего <b>{batch.good + batch.defects}</b></span><span>Брак <b className="warning">{batch.defects}</b></span></div>
+            <div className="last-addition">
+              <UserRound size={17} />
+              {lastAddition ? <div>
+                <span>Последним добавил</span>
+                <b>{lastAddition.name}</b>
+                <small>{lastAddition.job} · <time dateTime={lastAddition.at}>{new Date(lastAddition.at).toLocaleString('ru-RU', {
+                  day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit',
+                })}</time></small>
+              </div> : <span>Добавлений пока нет</span>}
+            </div>
           </div>
           <div className={target === null ? "time-grid single" : "time-grid"}>
             <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} breaks={breaks} paused={paused} />
@@ -382,7 +409,8 @@ export default function Home() {
           <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>
         </section>}
         {tab === 'summary' && <SummaryPanel counters={counters} canEdit={canEdit} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
-        {tab === 'team' && user.role === 'admin' && <Team user={user} />}
+        {tab === 'team' && user.role === 'admin' && <Team user={user} onOpenProfile={openProfile} />}
+        {tab === 'profile' && <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} />}
       </main>
       <div className="dock">
         {tab === 'count' && batch && !mayTap && <p className="personal-readonly">Тапы добавляет владелец счётчика.</p>}
@@ -403,6 +431,7 @@ export default function Home() {
           {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => setTab('count')}><ScanLine size={21} />Подсчёт</button>}
           <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><BarChart3 size={21} />Сводка</button>
           {user.role === 'admin' && <button aria-current={tab === 'team' ? 'page' : undefined} onClick={() => setTab('team')}><UsersRound size={21} />Команда</button>}
+          <button aria-current={tab === 'profile' && profileId === user.id ? 'page' : undefined} onClick={() => openProfile(user.id)}><UserRound size={21} />Профиль</button>
         </nav>
       </div>
     </>}
@@ -420,7 +449,7 @@ export default function Home() {
         setModal(undefined)
         notify({ text: closed ? `Закрыто партий · ${closed}` : 'Партия заполнена до нормы', tone: 'info' })
       }} />}
-    {correction && correction.kind !== 'fill' && <CorrectionEditor edit={correction.correction} advanced={canEdit}
+    {correction && correction.kind !== 'fill' && <CorrectionEditor edit={correction.correction} advanced={canEdit} mayConfigureScan={mayConfigure}
       onClose={() => setModal(undefined)} onSaved={() => finishCountEdit(correction.counterId)} />}
     {typeof modal === 'object' && 'item' in modal && <DefectEditor sets={sets}
       onClose={() => setModal(undefined)} onSave={report => {

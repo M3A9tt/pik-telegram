@@ -6,6 +6,7 @@ import { createCounters, fillBatches, once } from '../../../lib/bulk'
 import { correctCount } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, transaction } from '../../../lib/db'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
+import { profile } from '../../../lib/profiles'
 import { summary } from '../../../lib/summary'
 import { recordShift, shiftReport, shiftState } from '../../../lib/shifts'
 import { shiftKinds, type Member, type Role } from '../../../lib/types'
@@ -115,6 +116,13 @@ async function handle(request: NextRequest, context: Context) {
       }))
     }
 
+    if (path[0] === 'profiles' && path.length === 2 && method === 'GET') {
+      const profileId = z.string().regex(/^\d{1,20}$/).parse(path[1])
+      const offset = z.coerce.number().int().min(0).max(100000).default(0)
+        .parse(request.nextUrl.searchParams.get('offset') ?? undefined)
+      return json(await profile(user, profileId, offset))
+    }
+
     if (route === 'members' && method === 'GET') {
       const statement = user.role === 'admin' ? `SELECT *, ${countEditPermission} FROM members ORDER BY name, id` :
         'SELECT id, name, job FROM members ORDER BY name, id'
@@ -169,6 +177,7 @@ async function handle(request: NextRequest, context: Context) {
         reset: z.boolean().optional(), confirmed: z.boolean().optional(),
         requestId: id.optional(), amounts: countValues.pick({ good: true, defects: true }).optional(),
         reason: z.string().trim().min(3).max(300), report: defectReport.optional(),
+        scanReminder: z.boolean().optional(), expectedScanReminder: z.boolean().optional(),
       }).parse(await body(request))
       await transaction(async client => {
         const editor = allow(await member(client, identity.id, true), 'operator')

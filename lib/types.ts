@@ -11,7 +11,10 @@ export type Batch = {
 export type Kind = 'unit' | 'defect' | 'close'
 export type DefectDetails = { subject: string; detail: string }
 export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string; modeVersion?: number; report?: DefectDetails }
-export type CountState = { batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean }
+export type LastAddition = Pick<Member, 'name' | 'job'> & { at: string }
+export type CountState = {
+  batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null
+}
 export type HistoryItem = {
   id: string; number: number; label: string; target: number; counterName: string
   good: number; defects: number; modeVersion: number; closedAt: string; closerName: string; closerJob: string
@@ -36,12 +39,12 @@ export type ShiftReport = { workMs: number; breakMs: number; history: (Shift & {
 
 export type CountValues = Pick<Batch, 'label' | 'target' | 'good' | 'defects'>
 export type CountEdit = {
-  id: string; number: number; closed: boolean; mode: CounterMode; modeVersion: number; values: CountValues
+  id: string; number: number; closed: boolean; mode: CounterMode; modeVersion: number; values: CountValues; scanReminder?: boolean
 }
 
 export type Correction = {
   id: string; number: number; counterName: string; at: string; reason: string
-  action: 'edit' | 'mode' | 'delete' | 'add'; before: CountValues & { mode?: CounterMode }; after: CountValues & { mode?: CounterMode }
+  action: 'edit' | 'mode' | 'delete' | 'add'; before: CountValues & { mode?: CounterMode; scanReminder?: boolean }; after: CountValues & { mode?: CounterMode; scanReminder?: boolean }
 }
 
 export type DefectReport = {
@@ -51,3 +54,15 @@ export type DefectReport = {
 
 export type JoinForm = { user: null; canJoin?: boolean; approvalRequired?: boolean; requestStatus?: 'pending' | 'rejected' }
 export type JoinRequest = { id: string; name: string; job: string; telegram_name: string; submitted_at: string }
+
+export type ProfileActivity = {
+  id: string; kind: Kind | ShiftKind | Correction['action']; at: string
+  counterName: string | null; number: number | null; label: string | null; mode: CounterMode | null; deleted: boolean
+  subject: string | null; detail: string | null; reason: string | null
+  before: Correction['before'] | null; after: Correction['after'] | null
+}
+export type ProfileView = {
+  person: Pick<Member, 'id' | 'name' | 'job' | 'role' | 'active'>
+  totals: Pick<Summary, 'good' | 'defects' | 'closed' | 'sets'>
+  shift: Shift | null; activity: ProfileActivity[]; more: boolean
+}

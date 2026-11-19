@@ -770,7 +770,9 @@ test('обычный оператор добавляет подсчитанно�
     data: { name: 'Командный ' + id, target: 10 },
   })).json()
   const path = '/api/counters/' + counter.id
-  const state: CountState = await (await (await admin.request.get(path)).json())
+  const state: CountState = await (await admin.request.get(path)).json()
+  const adminMember: Member = (await (await admin.request.get('/api/bootstrap')).json()).user
+  expect(state.lastAddition).toBeNull()
   for (let n = 0; n < 2; n++) {
     expect((await admin.request.post(path + '/actions', {
       data: { id: randomUUID(), batchId: state.batch.id, kind: 'unit', tappedAt: Date.now() },
@@ -779,8 +781,13 @@ test('обычный оператор добавляет подсчитанно�
 
   await page.goto('/')
   await page.locator('.counter-select select').selectOption(counter.id)
+  const lastAddition = page.locator('.last-addition')
+  await expect(lastAddition).toContainText(adminMember.name)
+  await expect(lastAddition.locator('time')).toHaveText(/\d{2}:\d{2}:\d{2}/)
   await page.getByRole('button', { name: 'Начать смену' }).click()
   await page.getByRole('button', { name: '1 штука' }).click()
+  await expect(lastAddition).toContainText('Оператор ручного подсчёта')
+  const tappedAt = await lastAddition.locator('time').getAttribute('datetime')
   await page.getByRole('button', { name: 'Добавить подсчитанное' }).click()
   const form = page.getByRole('dialog')
   await form.getByLabel('Годных добавить').fill('3')
@@ -790,6 +797,9 @@ test('обычный оператор добавляет подсчитанно�
   await form.getByLabel('Причина записи').fill('Подсчёт до открытия приложения')
   await form.getByRole('button', { name: 'Добавить к итогу' }).click()
   await expect(page.locator('.score strong')).toHaveText('6')
+  const added: CountState = await (await admin.request.get(path)).json()
+  expect(added.lastAddition?.name).toBe('Оператор ручного подсчёта')
+  expect(Date.parse(added.lastAddition!.at)).toBeGreaterThan(Date.parse(tappedAt!))
 
   await page.getByRole('button', { name: 'Исправить подсчёт' }).click()
   await expect(form.getByLabel('Тип подсчёта')).toHaveCount(0)
@@ -798,6 +808,8 @@ test('обычный оператор добавляет подсчитанно�
   await form.getByLabel('Причина правки').fill('Две мои штуки посчитаны повторно')
   await form.getByRole('button', { name: 'Сохранить правку' }).click()
   await expect(page.locator('.score strong')).toHaveText('4')
+  const reduced: CountState = await (await admin.request.get(path)).json()
+  expect(reduced.lastAddition).toEqual(added.lastAddition)
 
   await page.getByRole('button', { name: 'Исправить подсчёт' }).click()
   await form.getByLabel('Годные').fill('1')
@@ -998,5 +1010,52 @@ test('напоминание о сканере срабатывает при к�
   await tap.click()
   await expect(page.locator('.score strong')).toHaveText('3')
   await expect(page.locator('.scan-reminder')).toHaveCount(0)
+  await admin.close()
+})
+
+test('оператор включает напоминание в правке и видит свои действия в профиле', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  const name = 'Оператор профиля ' + actor
+  await enroll(page.context(), admin.request, actor, 'operator', name)
+  const counter: Counter = await (await page.request.post('/api/counters', {
+    data: { name: 'Штрихкоды ' + actor, target: null },
+  })).json()
+  await page.goto('/')
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await page.getByRole('button', { name: 'Начать смену' }).click()
+  await page.getByRole('button', { name: '1 штука' }).click()
+  await expect(page.getByRole('status')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Исправить подсчёт' }).click()
+  const form = page.getByRole('dialog')
+  const reminder = form.getByRole('checkbox', { name: 'Напоминать о штрихкоде при каждом тапе' })
+  await expect(reminder).not.toBeChecked()
+  await reminder.check()
+  await expect(form.getByText('Считайте штрихкод сканером при каждом тапе.')).toBeVisible()
+  await form.getByLabel('Причина правки').fill('Нужно сканировать каждую этикетку')
+  await form.getByRole('button', { name: 'Сохранить правку' }).click()
+  await expect(form).toHaveCount(0)
+  const state: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
+  expect(state.scanReminder).toBe(true)
+  expect(state.batch.good).toBe(1)
+  expect(state.lastAddition?.name).toBe(name)
+
+  await page.getByRole('button', { name: 'Профиль', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Мой профиль' })).toBeVisible()
+  await expect(page.getByRole('heading', { name })).toBeVisible()
+  await expect(page.getByText('Начало смены', { exact: true })).toBeVisible()
+  await expect(page.getByText('Добавление единицы')).toBeVisible()
+  await expect(page.getByText('Напоминание о штрихкоде включено')).toBeVisible()
+  expect((await page.request.get('/api/profiles/900100')).status()).toBe(404)
+
+  const adminPage = await admin.newPage()
+  await adminPage.goto('/')
+  await adminPage.getByRole('button', { name: 'Команда', exact: true }).click()
+  await adminPage.locator('.team-person').filter({ hasText: name })
+    .getByRole('button', { name: 'Профиль сотрудника', exact: true }).click()
+  await expect(adminPage.getByRole('heading', { name: 'Профиль сотрудника' })).toBeVisible()
+  await expect(adminPage.getByRole('heading', { name })).toBeVisible()
+  await expect(adminPage.getByText('Напоминание о штрихкоде включено')).toBeVisible()
   await admin.close()
 })

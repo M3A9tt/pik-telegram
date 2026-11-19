@@ -56,10 +56,11 @@ export function ShiftPanel({ state, clock, error, pending, onMark }: {
   </section>
 }
 
-function correctedValues(values: CountValues & { mode?: Correction['after']['mode'] }) {
+function correctedValues(values: CountValues & Pick<Correction['after'], 'mode' | 'scanReminder'>) {
   const items = [`Годные ${values.good}`, `брак ${values.defects}`]
   if (values.target !== null) items.unshift(values.label ? `«${values.label}», норма ${values.target}` : `Норма ${values.target}`)
   if (values.mode) items.unshift(counterModes[values.mode])
+  if (values.scanReminder !== undefined) items.push(`Напоминание ${values.scanReminder ? 'включено' : 'выключено'}`)
   return items.join(' · ')
 }
 

@@ -14,14 +14,16 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
   confirmed?: boolean
   reason: string
   report?: DefectDetails
+  scanReminder?: boolean
+  expectedScanReminder?: boolean
 }) {
   const actor = editor.id
   // Serialize with shift start and end so every edit belongs to an open shift, including breaks.
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor])
   const shift = (await db.query<{ id: string }>('SELECT id FROM shifts WHERE actor=$1 AND ended_at IS NULL', [actor])).rows[0]
   if (!shift) throw new HttpError(409, 'Начните смену перед исправлением подсчёта.')
-  const counter = (await db.query<{ id: string; name: string; target: number | null; mode: CounterMode; owner_id: string | null }>(
-    `SELECT c.id,c.name,c.target,c.mode,c.owner_id FROM counters c JOIN batches b ON b.counter_id=c.id
+  const counter = (await db.query<{ id: string; name: string; target: number | null; mode: CounterMode; owner_id: string | null; scan_reminder: boolean }>(
+    `SELECT c.id,c.name,c.target,c.mode,c.owner_id,c.scan_reminder FROM counters c JOIN batches b ON b.counter_id=c.id
       WHERE b.id=$1 AND ($2::boolean OR c.owner_id IS NULL OR c.owner_id=$3) FOR UPDATE OF c`,
     [batchId, editor.role === 'admin', actor],
   )).rows[0]
@@ -58,6 +60,17 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
   if (Boolean(current.closedAt) !== expected.closed || (edit.action !== 'add' && changedValues) ||
       current.modeVersion !== (expected.modeVersion ?? 0) || (expected.mode && current.mode !== expected.mode)) {
     throw new HttpError(409, 'Данные подсчёта изменились. Откройте редактирование снова.')
+  }
+
+  const scanChanged = edit.scanReminder !== undefined && edit.scanReminder !== counter.scan_reminder
+  if (edit.scanReminder !== undefined) {
+    if (current.closedAt || (edit.action !== 'edit' && edit.action !== 'mode') ||
+        (editor.role !== 'admin' && counter.owner_id !== actor)) {
+      throw new HttpError(403, 'Настройку напоминания может менять владелец счётчика или администратор.')
+    }
+    if (counter.scan_reminder !== edit.expectedScanReminder) {
+      throw new HttpError(409, 'Настройка напоминания изменилась. Откройте редактирование снова.')
+    }
   }
 
   const before = { label: current.label, target: current.target, good: current.good, defects: current.defects, mode: current.mode }
@@ -105,12 +118,14 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
 
   const good = after.good - before.good
   const defects = after.defects - before.defects
-  if (edit.action === 'edit' && !good && !defects && before.label === after.label && before.target === after.target) return
+  if (edit.action === 'edit' && !scanChanged && !good && !defects && before.label === after.label && before.target === after.target) return
   const id = edit.action === 'add' && edit.requestId ? edit.requestId : randomUUID()
   await db.query(`INSERT INTO count_corrections
     (id,batch_id,editor,shift_id,counter_name,reason,before_values,after_values,action,defect_subject,defect_detail)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-    [id, batchId, actor, shift.id, counter.name, edit.reason, before, after, edit.action,
+    [id, batchId, actor, shift.id, counter.name, edit.reason,
+      scanChanged ? { ...before, scanReminder: counter.scan_reminder } : before,
+      scanChanged ? { ...after, scanReminder: edit.scanReminder } : after, edit.action,
       defects > 0 ? edit.report?.subject : null, defects > 0 ? edit.report?.detail : null])
   if (edit.action === 'delete') {
     await db.query('UPDATE batches SET deleted_at=clock_timestamp() WHERE id=$1', [batchId])
@@ -167,5 +182,8 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
     [batchId, after.label, after.target, after.good, after.defects, after.mode, edit.action === 'mode' || reset ? 1 : 0])
   if (edit.action === 'mode') {
     await db.query('UPDATE counters SET target=$2,mode=$3 WHERE id=$1', [counter.id, after.target, after.mode])
+  }
+  if (scanChanged) {
+    await db.query('UPDATE counters SET scan_reminder=$2 WHERE id=$1', [counter.id, edit.scanReminder])
   }
 }

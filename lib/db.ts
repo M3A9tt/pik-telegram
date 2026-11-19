@@ -1,5 +1,5 @@
 import { Pool, type PoolClient } from 'pg'
-import type { Action, Batch, CountState, Counter, Member, ShiftBreak } from './types'
+import type { Action, Batch, CountState, Counter, LastAddition, Member, ShiftBreak } from './types'
 
 const globalDatabase = globalThis as typeof globalThis & { pikPool?: Pool }
 
@@ -36,7 +36,7 @@ export async function member(db: Pool | PoolClient, id: string, lock = false) {
 }
 
 export async function countState(db: Pool | PoolClient, counterId: string, actor: Member): Promise<CountState> {
-  const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean }>(`
+  const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null }>(`
     WITH state AS (
       SELECT b.id, b.number, b.label, b.target, b.mode, b.mode_version AS "modeVersion", c.scan_reminder AS "scanReminder",
         b.good, b.defects, CASE WHEN NOT last.removed THEN last.id END AS "lastItem",
@@ -57,12 +57,32 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
       SELECT json_agg(json_build_object('id', r.id, 'startedAt', r.started_at, 'endedAt', r.ended_at))
       FROM shifts s JOIN shift_breaks r ON r.shift_id = s.id
       WHERE s.actor = $2 AND (r.ended_at IS NULL OR r.ended_at > LEAST(state.unit[1], state.unit[2], state.close[1], state.close[2]))
-    ), '[]'::json) AS breaks
+    ), '[]'::json) AS breaks, (
+      SELECT json_build_object('name',m.name,'job',m.job,'at',addition.at)
+      FROM (
+        SELECT actor,at FROM (
+          SELECT e.actor,e.tapped_at AS at FROM batches b
+          CROSS JOIN LATERAL (
+            SELECT actor,tapped_at FROM events
+            WHERE batch_id=b.id AND kind='unit' ORDER BY tapped_at DESC,seq DESC LIMIT 1
+          ) e WHERE b.counter_id=$1 AND b.deleted_at IS NULL
+          UNION ALL
+          SELECT a.editor,a.recorded_at FROM batches b
+          CROSS JOIN LATERAL (
+            SELECT editor,recorded_at FROM count_corrections
+            WHERE batch_id=b.id AND
+              (after_values->>'good')::bigint + (after_values->>'defects')::bigint >
+              (before_values->>'good')::bigint + (before_values->>'defects')::bigint
+            ORDER BY recorded_at DESC,id DESC LIMIT 1
+          ) a WHERE b.counter_id=$1 AND b.deleted_at IS NULL
+        ) additions ORDER BY at DESC LIMIT 1
+      ) addition JOIN members m ON m.id=addition.actor
+    ) AS "lastAddition"
     FROM state
   `, [counterId, actor.id, actor.role === 'admin'])
   if (!result.rows[0]) throw new HttpError(404, 'Счётчик не найден')
-  const { unit, close, breaks, scanReminder, ...batch } = result.rows[0]
-  return { batch, unit, close, breaks, scanReminder }
+  const { unit, close, breaks, scanReminder, lastAddition, ...batch } = result.rows[0]
+  return { batch, unit, close, breaks, scanReminder, lastAddition }
 }
 
 export async function record(db: PoolClient, counterId: string, actor: Member, action: Action) {

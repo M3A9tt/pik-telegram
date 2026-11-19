@@ -168,11 +168,12 @@ export function CounterEditor({ edit, personal, onClose, onSaved }: {
   </Dialog>
 }
 
-export function CountEditor({ edit, onClose, onSaved, advanced = true }: {
-  edit: CountEdit; onClose: () => void; onSaved: () => void; advanced?: boolean
+export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfigureScan = false }: {
+  edit: CountEdit; onClose: () => void; onSaved: () => void; advanced?: boolean; mayConfigureScan?: boolean
 }) {
   const form = useSubmit()
   const [mode, setMode] = useState(edit.mode)
+  const [scanReminder, setScanReminder] = useState(Boolean(edit.scanReminder))
   const [deleting, setDeleting] = useState(false)
   const [good, setGood] = useState(String(edit.values.good))
   const [defects, setDefects] = useState(String(edit.values.defects))
@@ -188,7 +189,10 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true }: {
     <form className="form" onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
+        const scanChanged = !deleting && mayConfigureScan && edit.scanReminder !== undefined && edit.scanReminder !== scanReminder
         await api(`batches/${edit.id}`, 'PATCH', {
+          scanReminder: scanChanged ? scanReminder : undefined,
+          expectedScanReminder: scanChanged ? edit.scanReminder : undefined,
           action, expected: { ...edit.values, closed: edit.closed, mode: edit.mode, modeVersion: edit.modeVersion },
           mode: changing ? mode : undefined,
           reset: changing ? fields.get('reset') === 'yes' : confirmZero && fields.has('confirmZero'),
@@ -226,6 +230,13 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true }: {
         </div>}
         {action === 'edit' && Number(defects) > edit.values.defects && <DefectFields />}
         {confirmZero && <label className="check"><input type="checkbox" name="confirmZero" required />Подтверждаю обнуление подсчёта</label>}
+      </>}
+      {!deleting && !edit.closed && edit.scanReminder !== undefined && <>
+        {mayConfigureScan && <label className="check">
+          <input type="checkbox" checked={scanReminder} onChange={event => setScanReminder(event.target.checked)} />
+          Напоминать о штрихкоде при каждом тапе
+        </label>}
+        {scanReminder && <p className="edit-hint">Считайте штрихкод сканером при каждом тапе.</p>}
       </>}
       <label>Причина правки<textarea name="reason" rows={2} minLength={3} maxLength={300} required /></label>
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
@@ -431,7 +442,7 @@ function CountEditButton({ number, onClick }: { number: number; onClick: () => v
   return <button className="secondary history-edit" aria-label={`Редактировать партию №${number}`} onClick={onClick}><Pencil size={15} /> Правка</button>
 }
 
-export function Team({ user }: { user: Member }) {
+export function Team({ user, onOpenProfile }: { user: Member; onOpenProfile: (id: string) => void }) {
   const form = useSubmit()
   const [members, setMembers] = useState<Member[]>([])
   const [error, setError] = useState('')
@@ -494,10 +505,13 @@ export function Team({ user }: { user: Member }) {
       }} />}
     <h2>Сотрудники</h2>
     {error && <p className="form-error" role="alert">{error}</p>}
-    <div className="list">{members.map(member => <button className="list-row card member" key={member.id} disabled={!user.is_owner && member.role === 'admin' && member.id !== user.id} onClick={() => setEdit(member)}>
-      <div><b>{member.name}</b><small>{member.job}{member.id === user.id ? ' · Вы' : ''}{member.role === 'operator' && member.can_edit_counts ? ' · Может править подсчёт' : ''}</small></div>
-      <span className="number-tag">{member.active ? roles[member.role] : 'Доступ закрыт'}</span>
-    </button>)}</div>
+    <div className="list">{members.map(member => <div className="team-person" key={member.id}>
+      <button className="list-row card member" disabled={!user.is_owner && member.role === 'admin' && member.id !== user.id} onClick={() => setEdit(member)}>
+        <div><b>{member.name}</b><small>{member.job}{member.id === user.id ? ' · Вы' : ''}{member.role === 'operator' && member.can_edit_counts ? ' · Может править подсчёт' : ''}</small></div>
+        <span className="number-tag">{member.active ? roles[member.role] : 'Доступ закрыт'}</span>
+      </button>
+      <button className="secondary team-profile-link" aria-label="Профиль сотрудника" onClick={() => onOpenProfile(member.id)}>Профиль</button>
+    </div>)}</div>
     {edit && <MemberEditor user={user} member={edit} onClose={() => setEdit(undefined)} onSaved={updated => {
       setMembers(current => current.map(item => item.id === updated.id ? updated : item))
       setEdit(undefined)
