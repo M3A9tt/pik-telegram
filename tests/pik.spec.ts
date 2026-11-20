@@ -1746,6 +1746,8 @@ test('снимок из видоискателя распознаёт печат
   const printed = 'SN-4726L00012816'
   const corrected = 'SN-4726L00012818'
   await page.addInitScript(serial => {
+    Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Linux; Android 16) Telegram-Android' })
+    window.TelegramWebviewProxy = { postEvent() {} }
     Object.defineProperty(window, 'ImageCapture', { value: undefined })
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
       const canvas = document.createElement('canvas')
@@ -1769,7 +1771,6 @@ test('снимок из видоискателя распознаёт печат
     } })
   }, printed)
   await open(page, 900100)
-  await page.evaluate(() => { window.location.hash = 'tgWebAppPlatform=android' })
   await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
   const response = await page.request.post('/api/counters', { data: { name: 'OCR с исправлением штрихкода', target: null } })
   expect(response.ok()).toBeTruthy()
