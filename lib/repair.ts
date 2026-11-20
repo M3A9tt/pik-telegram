@@ -30,6 +30,7 @@ export async function searchItems(db: DB, viewer: Member, filters: { serial?: st
       (v.id IS NULL AND b.deleted_at IS NULL AND b.good>0 AND NOT COALESCE(fix."removedGood",false) AND
         ($2::boolean OR ($3::boolean AND u.actor=$4))) AS "canReport",
       ARRAY(SELECT 'Б-' || l.name || '-' || COALESCE(
+        (SELECT number FROM defect_list_positions WHERE defect_number=v.defect_number AND unit=0),
         (SELECT list_number FROM defect_ticket_edits WHERE defect_number=v.defect_number AND unit=0 ORDER BY revision DESC LIMIT 1),
         lower(r.span)) FROM defect_list_ranges r JOIN defect_lists l ON l.key=r.list_key
         WHERE r.defect_number=v.defect_number AND r.first_unit=0) AS defects,

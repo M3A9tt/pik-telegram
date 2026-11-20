@@ -89,6 +89,7 @@ export async function defectCode(db: PoolClient, number: string | null) {
   if (!number) return undefined
   const { rows } = await db.query<{ code: string }>(`
     SELECT 'Б-' || l.name || '-' || COALESCE(
+      (SELECT number FROM defect_list_positions WHERE defect_number=$1 AND unit=0),
       (SELECT list_number FROM defect_ticket_edits WHERE defect_number=$1 AND unit=0 ORDER BY revision DESC LIMIT 1),
       lower(r.span)
     ) AS code

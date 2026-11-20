@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowDown, Clipboard, Pencil, Plus } from 'lucide-react'
+import { ArrowDown, ArrowUp, Clipboard, Pencil, Plus } from 'lucide-react'
 import { ApiError, api, message } from '../lib/client'
 import { repairStatuses, counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type DefectTicket, type Counter, type JoinRequest, type Member, type Role, type Summary } from '../lib/types'
 
@@ -337,7 +337,10 @@ function DefectLookup({ updated, onEdit }: { updated?: DefectReport; onEdit: (co
   </section>
 }
 
-function DefectCard({ item, onEdit }: { item: DefectReport; onEdit: (code: string) => void }) {
+function DefectCard({ item, onEdit, onUp, onDown, moving }: {
+  item: DefectReport; onEdit: (code: string) => void
+  onUp?: () => void; onDown?: () => void; moving?: boolean
+}) {
   return <article className="list-row card defect-report">
     <div>
       <strong className="defect-number">№ {item.code}</strong>
@@ -354,6 +357,14 @@ function DefectCard({ item, onEdit }: { item: DefectReport; onEdit: (code: strin
         <Pencil size={16} /> {item.canEdit ? 'Редактировать' : 'Открыть карточку'}
       </button>
     </div>
+    {moving && <div className="defect-move-actions" role="group" aria-label={'Обмен номеров · ' + item.code}>
+      <button type="button" className="icon-button" aria-label="Обменять номер с карточкой выше" disabled={!onUp} onClick={onUp}>
+        <ArrowUp size={18} aria-hidden="true" />
+      </button>
+      <button type="button" className="icon-button" aria-label="Обменять номер с карточкой ниже" disabled={!onDown} onClick={onDown}>
+        <ArrowDown size={18} aria-hidden="true" />
+      </button>
+    </div>}
   </article>
 }
 
@@ -410,24 +421,27 @@ function DefectTicketEditor({ code, user, people, onClose, onSaved }: {
   </Dialog>
 }
 
-export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounter, initialView, onChanged, onForbidden }: {
-  user: Member; counters: Counter[]; canAdjust: boolean; canEdit: boolean; initialCounter?: string; initialView: 'count' | 'defects' | 'corrections'
+export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounter, initialView, initialPeriod, onChanged, onForbidden }: {
+  user: Member; counters: Counter[]; canAdjust: boolean; canEdit: boolean; initialCounter?: string; initialView: 'count' | 'defects' | 'corrections'; initialPeriod?: 'day'
   onChanged: () => void; onForbidden: (text: string) => void
 }) {
   const [edit, setEdit] = useState<CountEdit>()
   const [defectCode, setDefectCode] = useState('')
   const [updatedDefect, setUpdatedDefect] = useState<DefectReport>()
+  const [movingDefects, setMovingDefects] = useState(false)
+  const [pendingSwap, setPendingSwap] = useState(false)
+  const [swapError, setSwapError] = useState('')
   const [revision, setRevision] = useState(0)
   const [view, setView] = useState<'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items'>(initialView)
   const [counter, setCounter] = useState(initialCounter ?? '')
   const [actor, setActor] = useState('')
-  const [period, setPeriod] = useState('all')
+  const [period, setPeriod] = useState<string>(initialPeriod ?? 'all')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [offset, setOffset] = useState(0)
   const [people, setPeople] = useState<Person[]>([])
   const [report, setReport] = useState<{ key: string; stats: Summary }>()
-  const reportKey = JSON.stringify([view, counter, actor, period, from, to, offset, revision])
+  const reportKey = JSON.stringify([view, counter, actor, period, from, to, offset])
   const state = report?.key === reportKey ? report.stats : undefined
   const [error, setError] = useState('')
   useEffect(() => { void api<Person[]>('members').then(setPeople).catch(() => {}) }, [])
@@ -440,6 +454,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       if (view !== 'shift' && counter) params.set('counter', counter)
       if (view === 'defects' || view === 'corrections') params.set('detail', view)
       if (actor) params.set('actor', actor)
+      if (period === 'day') params.set('from', new Date(Date.now() - 86_400_000).toISOString())
       if (period === 'today' || period === 'week') {
         const date = new Date()
         date.setHours(0, 0, 0, 0)
@@ -471,8 +486,37 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
     void load()
     const timer = window.setInterval(load, 3000)
     return () => { active = false; clearInterval(timer) }
-  }, [actor, counter, from, offset, onForbidden, period, reportKey, to, view])
+  }, [actor, counter, from, offset, onForbidden, period, reportKey, revision, to, view])
 
+  async function swapDefects(first: DefectReport, second: DefectReport) {
+    const expected = ({ code, originalCode, revision }: DefectReport) => ({ code, originalCode, revision })
+    setPendingSwap(true)
+    setSwapError('')
+    try {
+      const changes = await api<DefectReport[]>('defects/swap', 'POST', { first: expected(first), second: expected(second) })
+      setReport(current => current?.key === reportKey ? { ...current, stats: { ...current.stats,
+        defectReports: current.stats.defectReports.map(item => changes.find(change => change.originalCode === item.originalCode) ?? item),
+      } } : current)
+      setRevision(current => current + 1)
+    } catch (problem) {
+      setSwapError(message(problem))
+    } finally {
+      setPendingSwap(false)
+    }
+  }
+
+  function canSwap(first: DefectReport, second?: DefectReport) {
+    return !pendingSwap && !first.removed && second && !second.removed && first.counterName === second.counterName
+  }
+
+  const defectOrderMode = user.role === 'admin' && Boolean(counter) && movingDefects
+  const defects = state?.defectReports ?? []
+  const visibleDefects = defectOrderMode ? [...defects].sort((a, b) => {
+    const number = (code: string) => BigInt(code.slice(code.lastIndexOf('-') + 1))
+    const left = number(a.code)
+    const right = number(b.code)
+    return left > right ? -1 : left < right ? 1 : 0
+  }) : defects
   const selected = counters.find(item => item.id === counter)
   const showPieces = selected?.mode !== 'set' || Boolean(state?.total)
   const showSets = selected?.mode === 'set' || Boolean(state?.sets.total)
@@ -498,13 +542,13 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
         <option value="">Вся команда</option>{people.map(person => <option key={person.id} value={person.id}>{person.name} · {person.job}</option>)}
       </select></label>
       <label>Период<select value={period} onChange={event => { setPeriod(event.target.value); setOffset(0) }}>
-        <option value="all">Всё время</option><option value="today">Сегодня</option><option value="week">Последние 7 дней</option><option value="custom">Выбрать даты</option>
+        <option value="all">Всё время</option><option value="day">Последние 24 часа</option><option value="today">Сегодня</option><option value="week">Последние 7 дней</option><option value="custom">Выбрать даты</option>
       </select></label>
       {period === 'custom' && <><label>С даты<input type="date" value={from} onChange={event => { setFrom(event.target.value); setOffset(0) }} /></label>
         <label>По дату<input type="date" value={to} onChange={event => { setTo(event.target.value); setOffset(0) }} /></label></>}
     </div>}
     {view==='items' && <ItemSearch onDefect={setDefectCode} />}
-    {view === 'defects' && <DefectLookup updated={updatedDefect} onEdit={setDefectCode} />}
+    {view === 'defects' && !defectOrderMode && <DefectLookup updated={updatedDefect} onEdit={setDefectCode} />}
     {view!=='items' && error && <p role="alert" className="form-error">{error}</p>}
     {view!=='items' && !state && !error && <p>Загружаем сводку…</p>}
     {state?.correctionReport && view === 'corrections' && <CountHistory report={state.correctionReport} offset={offset} setOffset={setOffset} />}
@@ -517,9 +561,24 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       </div>
     </>}
     {state && view === 'defects' && <>
-      <h2>Записи о браке</h2>
+      <div className="section-head">
+        <h2>Записи о браке</h2>
+        {user.role === 'admin' && counter && state.defectReports.length > 1 && <button type="button"
+          className="secondary" aria-pressed={movingDefects} disabled={pendingSwap}
+          onClick={() => { setMovingDefects(current => !current); setSwapError('') }}>
+          {movingDefects ? 'Готово' : 'Поменять номера'}
+        </button>}
+      </div>
+      {swapError && <p role="alert" className="form-error">{swapError}</p>}
       {!state.defectReports.length && <p className="empty card">За выбранный период брака нет.</p>}
-      <div className="list">{state.defectReports.map(item => <DefectCard key={item.code} item={item} onEdit={setDefectCode} />)}</div>
+      <div className="list">{visibleDefects.map((item, index, items) => {
+        const previous = items[index - 1]
+        const next = items[index + 1]
+        return <DefectCard key={item.originalCode} item={item} onEdit={setDefectCode}
+          moving={defectOrderMode}
+          onUp={canSwap(item, previous) ? () => void swapDefects(item, previous) : undefined}
+          onDown={canSwap(item, next) ? () => void swapDefects(item, next) : undefined} />
+      })}</div>
       {(offset > 0 || state.defectMore) && <div className="pagination">
         <button className="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 30))}>Назад</button>
         <button className="secondary" disabled={!state.defectMore} onClick={() => setOffset(offset + 30)}>Ещё записи</button>

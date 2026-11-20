@@ -218,3 +218,5 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
 .operation-card { padding: 14px; overflow-wrap: anywhere; }
 .operation-card + .operation-card { margin-top: 8px; }
 .repair-workflow { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
+
+.defect-move-actions { display: grid; gap: 6px; flex: 0 0 auto; }

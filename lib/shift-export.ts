@@ -42,7 +42,9 @@ const defects = `
     SELECT w.at,c.name,b.number,e.serial,
       CASE w.status WHEN 'repair' THEN 'В ремонте' WHEN 'inspection' THEN 'На проверке'
         WHEN 'good' THEN 'Возврат в годные' ELSE 'Списано' END,
-      'Б-' || l.name || '-' || COALESCE((SELECT list_number FROM defect_ticket_edits
+      'Б-' || l.name || '-' || COALESCE(
+        (SELECT number FROM defect_list_positions WHERE defect_number=w.defect_number AND unit=w.unit),
+        (SELECT list_number FROM defect_ticket_edits
         WHERE defect_number=w.defect_number AND unit=w.unit ORDER BY revision DESC LIMIT 1),
         lower(r.span)+w.unit-r.first_unit),NULL,w.comment
     FROM defect_workflow w JOIN shifts s ON s.id=$1

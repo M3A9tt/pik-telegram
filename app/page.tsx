@@ -23,6 +23,7 @@ export default function Home() {
   const [fatal, setFatal] = useState('')
   const [notice, notify] = useState<Notice>()
   const [tab, setTab] = useState<Tab>('count')
+  const [summaryPeriod, setSummaryPeriod] = useState<'day'>()
   const [summaryView, setSummaryView] = useState<'count' | 'defects' | 'corrections'>('count')
   const [recentDefect, setRecentDefect] = useState<{ counter: string; code: string }>()
   const [profileId, setProfileId] = useState('')
@@ -444,17 +445,22 @@ export default function Home() {
               <Layers3 size={17} /> Массовый ввод партий
             </button>}
           </>}
-          {selected && <button className="link-button" onClick={() => { setSummaryView('corrections'); setTab('summary') }}>
+          {selected && <button className="link-button" onClick={() => {
+            setSummaryPeriod('day')
+            setSummaryView('count')
+            setTab('summary')
+          }}><BarChart3 size={17} /> Итог за сутки</button>}
+          {selected && <button className="link-button" onClick={() => { setSummaryPeriod(undefined); setSummaryView('corrections'); setTab('summary') }}>
             <Clock3 size={17} /> История правок
           </button>}
           {recentDefect && recentDefect.counter === counterId && <div className="card recent-defect" aria-live="polite">
             <strong>Брак записан · {recentDefect.code}</strong>
-            <button className="link-button" onClick={() => { setSummaryView('defects'); setTab('summary') }}>Отчёт о браке</button>
+            <button className="link-button" onClick={() => { setSummaryPeriod(undefined); setSummaryView('defects'); setTab('summary') }}>Отчёт о браке</button>
           </div>}
           {selected && !batch && <div className="card empty">Загружаем счётчик…</div>}
           <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>
         </section>}
-        {tab === 'summary' && <SummaryPanel user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
+        {tab === 'summary' && <SummaryPanel user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} initialPeriod={summaryPeriod} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
         {tab === 'team' && user.role === 'admin' && <Team user={user} onOpenProfile={openProfile} />}
         {tab === 'profile' && <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} />}
       </main>
@@ -482,7 +488,7 @@ export default function Home() {
         </div>}
         <nav aria-label="Разделы">
           {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => setTab('count')}><ScanLine size={21} />Подсчёт</button>}
-          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { if (tab !== 'summary') setSummaryView('count'); setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><BarChart3 size={21} />Сводка</button>
+          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { if (tab !== 'summary') { setSummaryPeriod(undefined); setSummaryView('count') }; setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><BarChart3 size={21} />Сводка</button>
           {user.role === 'admin' && <button aria-current={tab === 'team' ? 'page' : undefined} onClick={() => setTab('team')}><UsersRound size={21} />Команда</button>}
           <button aria-current={tab === 'profile' && profileId === user.id ? 'page' : undefined} onClick={() => openProfile(user.id)}><UserRound size={21} />Профиль</button>
         </nav>

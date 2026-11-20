@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
 import { defectListSchema } from '../lib/defect-list-schema.mjs'
+import { defectPositionsSchema } from '../lib/defect-positions-schema.mjs'
 import { repairSchema } from '../lib/repair-schema.mjs'
 
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required')
@@ -14,6 +15,7 @@ try {
   // Reconcile databases whose migration ledger already contained version 20 before the repair tables existed.
   migrations.push({ name: 'repair schema reconciliation', sql: repairSchema })
   migrations.push({ name: 'defect numbering by counter', sql: defectListSchema, table: 'defect_list_ranges' })
+  migrations.push({ name: 'persistent defect positions', sql: defectPositionsSchema, table: 'defect_list_positions' })
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1
     if ((await db.query('SELECT FROM pik_migrations WHERE version = $1', [version])).rowCount) continue
@@ -22,7 +24,12 @@ try {
     const sql = typeof migration === 'string'
       ? await readFile(new URL('../lib/' + migration, import.meta.url), 'utf8')
       : migration.sql
-    if (!installed) await db.query(sql)
+    if (!installed) {
+      const result = await db.query(sql)
+      if (typeof migration !== 'string' && migration.table === 'defect_list_positions') {
+        console.log('Monitor defect positions reversed:', result.at(-1).rowCount)
+      }
+    }
     await db.query('INSERT INTO pik_migrations VALUES ($1)', [version])
     console.log(`Applied migration ${version}: ${typeof migration === 'string' ? migration : migration.name}`)
   }

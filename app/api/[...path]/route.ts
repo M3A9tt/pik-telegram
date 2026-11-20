@@ -5,7 +5,7 @@ import { session, setSession, telegramIdentity } from '../../../lib/auth'
 import { createCounters, fillBatches, once } from '../../../lib/bulk'
 import { correctCount, countHistory } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, transaction } from '../../../lib/db'
-import { editDefect, findDefect } from '../../../lib/defects'
+import { editDefect, findDefect, swapDefectNumbers } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
 import { reportLateDefect, searchItems, transitionRepair } from '../../../lib/repair'
 import { ensureRepairSchema } from '../../../lib/repair-readiness'
@@ -67,7 +67,7 @@ async function handle(request: NextRequest, context: Context) {
     if (route === 'health' && method === 'GET') {
       await ensureRepairSchema()
       await database().query(`
-        SELECT 1 FROM members, defect_workflow, defect_accounting_exclusions, defect_list_ranges WHERE false
+        SELECT 1 FROM members, defect_workflow, defect_accounting_exclusions, defect_list_ranges, defect_list_positions WHERE false
       `)
       return json({ status: 'ok' })
     }
@@ -177,6 +177,16 @@ async function handle(request: NextRequest, context: Context) {
     if (path[0] === 'shifts' && path[2] === 'export' && path.length === 3 && method === 'GET') {
       const input = z.object({ file:z.enum(shiftFiles),counter:id.optional() }).parse(Object.fromEntries(request.nextUrl.searchParams))
       return await exportShift(db,id.parse(path[1]),input.file,input.counter)
+    }
+
+    if (route === 'defects/swap' && method === 'POST') {
+      const code = z.string().trim().min(1).max(110)
+      const card = z.object({ code, originalCode: code, revision: quantity })
+      const { first, second } = z.object({ first: card, second: card }).parse(await body(request))
+      return json(await transaction(async client => {
+        const editor = allow(await member(client, identity.id, true), 'admin')
+        return swapDefectNumbers(client, editor, first, second)
+      }))
     }
 
     if (path[0] === 'defects' && path.length === 2) {

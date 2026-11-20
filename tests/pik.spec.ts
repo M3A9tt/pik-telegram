@@ -2,6 +2,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { test, expect, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test'
 import { token } from '../playwright.config'
+import { monitorDefectPositions } from '../lib/defect-positions-schema.mjs'
 import type { CountState, Counter, DefectReport, DefectTicket, Member, Summary } from '../lib/types'
 
 function telegram(id: number, invite?: string) {
@@ -1460,6 +1461,66 @@ test('старый пик можно выбрать вручную, а отчё�
   await expect(otherPage.getByText('Выбранная деталь', { exact: true })).toBeVisible()
   expect(await page.locator('.defect-number').allTextContents()).toEqual(await otherPage.locator('.defect-number').allTextContents())
   await Promise.all([admin.close(), colleague.close()])
+})
+
+test('группа Мониторы 2–6 реверсируется один раз, стрелки сохраняют обмен, итог за сутки доступен из подсчёта', async ({ page }) => {
+  await open(page, 900100)
+  await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
+  const shift = await (await page.request.get('/api/shift')).json()
+  if (!shift.last || shift.last.endedAt) {
+    expect((await page.request.post('/api/shift/actions', {
+      data: { id: randomUUID(), kind: 'start', expected: null, tappedAt: Date.now() },
+    })).ok()).toBeTruthy()
+  }
+  const created = await page.request.post('/api/counters', { data: { name: 'Мониторы', target: null } })
+  expect(created.ok()).toBeTruthy()
+  const counter: Counter = await created.json()
+  const { batch }: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
+  for (const [index, amount] of [1, 5, 1].entries()) {
+    const response = await page.request.patch('/api/batches/' + batch.id, { data: {
+      action: 'add', requestId: randomUUID(), amounts: { good: 0, defects: amount },
+      expected: { label: '', target: null, good: 0, defects: 0, closed: false },
+      reason: 'Исходная запись', report: { subject: 'Экран', detail: 'Группа ' + index },
+    } })
+    expect(response.ok(), await response.text()).toBeTruthy()
+  }
+  const prefix = 'Б-Мониторы-'
+  const ticket = (number: number) => '/api/defects/' + encodeURIComponent(prefix + number)
+  for (const i of [2, 3, 4, 5, 6]) {
+    const response = await page.request.patch(ticket(i), { data: {
+      code: prefix + i, subject: 'Экран', detail: 'Исходный №' + i, revision: 0, closed: false,
+    } })
+    expect(response.ok(), await response.text()).toBeTruthy()
+  }
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  try {
+    expect((await db.query(monitorDefectPositions)).rowCount).toBe(5)
+    expect((await db.query(monitorDefectPositions)).rowCount).toBe(0)
+  } finally {
+    await db.end()
+  }
+  for (const i of [2, 3, 4, 5, 6]) {
+    expect(await (await page.request.get(ticket(i))).json()).toMatchObject({ code: prefix + i, detail: 'Исходный №' + (8 - i) })
+  }
+  expect(await (await page.request.get(ticket(1))).json()).toMatchObject({ detail: 'Группа 0' })
+  expect(await (await page.request.get(ticket(7))).json()).toMatchObject({ detail: 'Группа 2' })
+  await page.reload()
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await page.getByRole('button', { name: 'Итог за сутки' }).click()
+  await expect(page.getByLabel('Период')).toHaveValue('day')
+  await expect(page.getByLabel('Счётчик')).toHaveValue(counter.id)
+  await expect(page.locator('.stat').filter({ hasText: 'Брак' }).locator('strong')).toHaveText('7')
+  await page.getByRole('button', { name: 'Отчёт о браке' }).click()
+  await page.getByRole('button', { name: 'Поменять номера' }).click()
+  const row = page.getByRole('article').filter({ hasText: 'Исходный №6' })
+  await row.getByRole('button', { name: 'Обменять номер с карточкой выше' }).click()
+  await expect(row).toContainText('№ ' + prefix + '3')
+  expect(await (await page.request.get(ticket(2))).json()).toMatchObject({
+    detail: 'Исходный №5',
+    history: [expect.objectContaining({ before: expect.objectContaining({ code: prefix + '3' }), after: expect.objectContaining({ code: prefix + '2' }) }),
+      expect.anything()],
+  })
+  expect(await (await page.request.get(ticket(3))).json()).toMatchObject({ detail: 'Исходный №6' })
 })
 
 test('камера и фото считывают короткие наклонные полосы Code 128, номер сохраняется в подсчёте и браке', async ({ page }) => {
