@@ -2,12 +2,22 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { IScannerControls } from '@zxing/browser'
+import { Flashlight } from 'lucide-react'
 import { Dialog } from './dialog'
+
+type CameraCapabilities = MediaTrackCapabilities & { focusMode?: string[]; torch?: boolean | boolean[] }
+type CameraConstraints = MediaTrackConstraintSet & {
+  focusMode?: string; torch?: boolean; pointsOfInterest?: { x: number; y: number }[]
+}
 
 export function SerialInput({ initial, required }: { initial?: string; required?: boolean }) {
   const [serial, setSerial] = useState(initial ?? '')
   const [camera, setCamera] = useState(false)
   const [error, setError] = useState('')
+  const [options, setOptions] = useState({ torch: false, point: false })
+  const [torch, setTorch] = useState(false)
+  const [adjusting, setAdjusting] = useState(false)
+  const track = useRef<MediaStreamTrack | null>(null)
   const video = useRef<HTMLVideoElement>(null)
 
   useEffect(() => {
@@ -16,6 +26,8 @@ export function SerialInput({ initial, required }: { initial?: string; required?
     let stopped = false
     let stream: MediaStream | undefined
     let controls: IScannerControls | undefined
+    const hide = () => { if (document.hidden) setCamera(false) }
+    document.addEventListener('visibilitychange', hide)
     async function start() {
       try {
         const [{ BrowserMultiFormatReader }, { BarcodeFormat, DecodeHintType }] = await Promise.all([
@@ -26,6 +38,18 @@ export function SerialInput({ initial, required }: { initial?: string; required?
         if (stopped) {
           stream.getTracks().forEach(track => track.stop())
           return
+        }
+        const activeTrack = stream.getVideoTracks()[0]
+        track.current = activeTrack
+        const capabilities = activeTrack.getCapabilities?.() as CameraCapabilities | undefined
+        const supported = navigator.mediaDevices.getSupportedConstraints?.() as { pointsOfInterest?: boolean } | undefined
+        setOptions({
+          torch: capabilities?.torch === true || (Array.isArray(capabilities?.torch) && capabilities.torch.includes(true)),
+          point: Boolean(supported?.pointsOfInterest && capabilities?.focusMode?.includes('continuous')),
+        })
+        if (capabilities?.focusMode?.includes('continuous')) {
+          const focus: CameraConstraints = { focusMode: 'continuous' }
+          void activeTrack.applyConstraints(focus).catch(() => {})
         }
         const hints = new Map([
           [DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.CODE_128, BarcodeFormat.CODE_39, BarcodeFormat.EAN_13, BarcodeFormat.EAN_8]],
@@ -47,10 +71,34 @@ export function SerialInput({ initial, required }: { initial?: string; required?
     void start()
     return () => {
       stopped = true
+      document.removeEventListener('visibilitychange', hide)
+      track.current = null
+      setOptions({ torch: false, point: false })
+      setTorch(false)
+      setAdjusting(false)
       controls?.stop()
       stream?.getTracks().forEach(track => track.stop())
     }
   }, [camera])
+
+  async function adjust(change: CameraConstraints, failure: string) {
+    const active = track.current
+    if (!active || adjusting) return
+    setAdjusting(true)
+    setError('')
+    try {
+      await active.applyConstraints({ ...active.getConstraints(), ...change })
+      if (track.current === active && change.torch !== undefined) {
+        const settings = active.getSettings() as MediaTrackSettings & { torch?: boolean }
+        if (settings.torch !== undefined && settings.torch !== change.torch) throw new Error('Torch setting was not applied')
+        setTorch(change.torch)
+      }
+    } catch {
+      if (track.current === active) setError(failure)
+    } finally {
+      if (track.current === active) setAdjusting(false)
+    }
+  }
 
   return <>
     <label>Серийный номер<input name="serial" value={serial} onChange={event => setSerial(event.target.value)}
@@ -59,7 +107,25 @@ export function SerialInput({ initial, required }: { initial?: string; required?
     {!initial && <button type="button" className="secondary" onClick={() => { setError(''); setCamera(current => !current) }}>
       {camera ? 'Выключить камеру' : 'Сканировать камерой'}
     </button>}
-    {camera && <video className="serial-preview" ref={video} autoPlay muted playsInline aria-label="Камера для сканирования штрихкода" />}
+    {camera && <>
+      <div className="serial-view">
+        <video className="serial-preview" ref={video} autoPlay muted playsInline aria-label="Камера для сканирования штрихкода" />
+        {options.point && <button type="button" className="serial-focus" aria-label="Сфокусировать камеру" onClick={event => {
+          const bounds = event.currentTarget.getBoundingClientRect()
+          const point = event.detail === 0 ? { x: 0.5, y: 0.5 } : {
+            x: (event.clientX - bounds.left) / bounds.width,
+            y: (event.clientY - bounds.top) / bounds.height,
+          }
+          void adjust({ pointsOfInterest: [point] }, 'Камера не смогла перефокусироваться.')
+        }} />}
+        <span className="serial-guide" aria-hidden="true" />
+      </div>
+      <small>Поместите весь штрихкод в кадр.</small>
+      {options.torch && <button type="button" className="secondary" aria-pressed={torch} disabled={adjusting}
+        onClick={() => void adjust({ torch: !torch }, 'Не удалось переключить фонарик.')}>
+        <Flashlight size={17} /> Фонарик
+      </button>}
+    </>}
     {error && <p className="form-error" role="alert">{error}</p>}
   </>
 }
