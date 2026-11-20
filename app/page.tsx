@@ -453,11 +453,11 @@ export default function Home() {
       </main>
       <div className="dock">
         {tab === 'count' && batch && !full && !paused && requiresSerial && <div className="scan-reminder">
-          <Barcode size={20} /> Для добавления нужны последние 4 цифры
+          <Barcode size={20} /> Для добавления нужны последние 7 цифр
         </div>}
         {tab === 'count' && batch && !full && !paused && !requiresSerial && <button className="close-partial"
           disabled={countBlocked || pendingClose} onClick={() => setModal({ scan: batch.id })}>
-          <Barcode size={17} /> Добавить с 4 цифрами
+          <Barcode size={17} /> Добавить с 7 цифрами
         </button>}
         {tab === 'count' && batch && !paused && !full && target !== null && (batch.good > 0 || batch.defects > 0) &&
           <button className="close-partial" disabled={countBlocked || pendingHere} onClick={() => requestClose(batch)}>

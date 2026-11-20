@@ -22,7 +22,7 @@ export async function searchItems(db: DB, viewer: Member, filters: { serial?: st
       FROM events u JOIN batches b ON b.id=u.batch_id
       WHERE u.kind='unit' AND (
         ($1::text IS NOT NULL AND u.serial IS NOT NULL AND
-          (upper(u.serial)=upper($1) OR ($1 ~ '^[0-9]{4}$' AND right(u.serial,4)=$1))) OR
+          (upper(u.serial)=upper($1) OR ($1 ~ '^[0-9]{4}([0-9]{3})?$' AND right(u.serial,length($1))=$1))) OR
         ($6::uuid IS NOT NULL AND b.counter_id=$6)
       )
       ORDER BY u.recorded_at DESC,u.seq DESC LIMIT 31 OFFSET $5

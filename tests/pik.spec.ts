@@ -1039,7 +1039,7 @@ test('массовое закрытие 20 партий записывает о�
   await Promise.all([admin.close(), operator.close()])
 })
 
-test('кнопка +1 требует четыре цифры только на счётчике с обязательным номером', async ({ page, browser }) => {
+test('кнопка +1 требует семь цифр только на счётчике с обязательным номером', async ({ page, browser }) => {
   const admin = await browser.newContext()
   expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
   await enroll(page.context(), admin.request, Date.now(), 'operator', 'Оператор с серийными номерами')
@@ -1048,29 +1048,29 @@ test('кнопка +1 требует четыре цифры только на �
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Название счётчика').fill('Учёт с серийными номерами')
   await dialog.getByLabel('Режим подсчёта').selectOption('piece')
-  const checkbox = dialog.getByLabel('Требовать последние 4 цифры для каждого изделия')
+  const checkbox = dialog.getByLabel('Требовать последние 7 цифр для каждого изделия')
   await checkbox.check()
   await dialog.getByRole('button', { name: 'Создать счётчик' }).click()
-  await expect(page.locator('.scan-reminder')).toHaveText('Для добавления нужны последние 4 цифры')
-  await expect(page.getByRole('button', { name: 'Добавить с 4 цифрами' })).toHaveCount(0)
+  await expect(page.locator('.scan-reminder')).toHaveText('Для добавления нужны последние 7 цифр')
+  await expect(page.getByRole('button', { name: 'Добавить с 7 цифрами' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Добавить подсчитанное' })).toHaveCount(0)
   const counter = await page.locator('.counter-select select').inputValue()
   const path = '/api/counters/' + counter
   const { batch }: CountState = await (await page.request.get(path)).json()
-  for (const serial of [undefined, '123', 'SN-0123']) {
+  for (const serial of [undefined, '0123', '012345', 'SN-0000123']) {
     const rejected = await page.request.post(path + '/actions', { data: {
       id: randomUUID(), batchId: batch.id, kind: 'unit', serial, tappedAt: Date.now(),
     } })
     expect(rejected.status()).toBe(400)
-    expect((await rejected.json()).error).toContain('Введите последние 4 цифры')
+    expect((await rejected.json()).error).toContain('Введите последние 7 цифр')
   }
   const tap = page.getByRole('button', { name: '1 штука' })
-  const digits = dialog.getByLabel('Последние 4 цифры серийного номера')
+  const digits = dialog.getByLabel('Последние 7 цифр серийного номера')
   const submit = dialog.getByRole('button', { name: 'Добавить штуку' })
   await tap.click()
   await submit.click()
   await expect(dialog).toBeVisible()
-  await digits.fill('012')
+  await digits.fill('0123')
   await submit.click()
   await expect(dialog).toBeVisible()
   await expect(page.locator('.score strong')).toHaveText('0')
@@ -1078,10 +1078,10 @@ test('кнопка +1 требует четыре цифры только на �
   await expect(page.locator('.score strong')).toHaveText('0')
 
   await tap.click()
-  await digits.fill('0123')
+  await digits.fill('0000123')
   await submit.click()
   await expect(page.locator('.pending')).toHaveCount(0)
-  expect((await (await page.request.get(path)).json()).batch).toMatchObject({ good: 1, lastItemSerial: '0123' })
+  expect((await (await page.request.get(path)).json()).batch).toMatchObject({ good: 1, lastItemSerial: '0000123' })
 
   await page.getByRole('button', { name: 'Настройки счётчика' }).click()
   await expect(checkbox).toBeChecked()
@@ -1118,7 +1118,7 @@ test('массовый ввод и правка не могут добавить
     expect((await rejected.json()).error).toContain('Новые изделия добавляйте через')
   }
   expect((await (await page.request.get(path)).json()).batch.good).toBe(0)
-  for (const serial of ['0001', '0001']) {
+  for (const serial of ['0000001', '0000001']) {
     expect((await page.request.post(path + '/actions', { data: {
       id: randomUUID(), kind: 'unit', batchId: batch.id, serial, tappedAt: Date.now(),
     } })).ok()).toBeTruthy()
@@ -1144,10 +1144,10 @@ test('оператор включает обязательный ввод в п�
   await expect(page.getByRole('status')).toHaveCount(0)
   await page.getByRole('button', { name: 'Исправить подсчёт' }).click()
   const form = page.getByRole('dialog')
-  const reminder = form.getByRole('checkbox', { name: 'Требовать последние 4 цифры для каждого изделия' })
+  const reminder = form.getByRole('checkbox', { name: 'Требовать последние 7 цифр для каждого изделия' })
   await expect(reminder).not.toBeChecked()
   await reminder.check()
-  await expect(form.getByText('Для добавления через «+1» нужно ввести последние 4 цифры с этикетки.')).toBeVisible()
+  await expect(form.getByText('Для добавления через «+1» нужно ввести последние 7 цифр с этикетки.')).toBeVisible()
   await form.getByLabel('Причина правки').fill('Нужно сканировать каждую этикетку')
   await form.getByRole('button', { name: 'Сохранить правку' }).click()
   await expect(form).toHaveCount(0)
@@ -1161,7 +1161,7 @@ test('оператор включает обязательный ввод в п�
   await expect(page.getByRole('heading', { name })).toBeVisible()
   await expect(page.getByText('Начало смены', { exact: true })).toBeVisible()
   await expect(page.getByText('Добавление единицы')).toBeVisible()
-  await expect(page.getByText('Обязательный ввод 4 цифр включён')).toBeVisible()
+  await expect(page.getByText('Обязательный ввод 7 цифр включён')).toBeVisible()
   expect((await page.request.get('/api/profiles/900100')).status()).toBe(404)
 
   const adminPage = await admin.newPage()
@@ -1171,7 +1171,7 @@ test('оператор включает обязательный ввод в п�
     .getByRole('button', { name: 'Профиль сотрудника', exact: true }).click()
   await expect(adminPage.getByRole('heading', { name: 'Профиль сотрудника' })).toBeVisible()
   await expect(adminPage.getByRole('heading', { name })).toBeVisible()
-  await expect(adminPage.getByText('Обязательный ввод 4 цифр включён')).toBeVisible()
+  await expect(adminPage.getByText('Обязательный ввод 7 цифр включён')).toBeVisible()
   await admin.close()
 })
 
@@ -1363,20 +1363,20 @@ test('старый брак редактируется по номеру с от
   await firstCard.getByRole('button', { name: 'Редактировать' }).click()
   const editor = page.getByRole('dialog')
   await editor.getByLabel('Номер брака').fill(newCode)
-  await editor.getByLabel('Последние 4 цифры серийного номера').fill('0001')
+  await editor.getByLabel('Последние 7 цифр серийного номера').fill('0000001')
   await editor.getByLabel('Что забраковано').fill(data.subject)
   await editor.getByLabel('Что не так').fill(data.detail)
   await editor.getByLabel('Статус').selectOption('closed')
   await editor.getByRole('button', { name: 'Сохранить запись' }).click()
   await expect(match.getByText('Закрыт', { exact: true })).toBeVisible()
   await expect(match.getByText(data.detail)).toBeVisible()
-  await expect(match).toContainText('0001')
+  await expect(match).toContainText('0000001')
   await expect(otherCard.getByText('Открыт', { exact: true })).toBeVisible()
 
   const closed: DefectTicket = await (await admin.request.get(ticketPath)).json()
   expect(closed).toMatchObject({
-    code: newCode, originalCode: first.code, memberName: author, subject: data.subject, serial: '0001', closed: true, revision: 1,
-    history: [{ editorName: author, before: { subject: null, closed: false, code: first.code }, after: { detail: data.detail, closed: true, code: newCode, serial: '0001' } }],
+    code: newCode, originalCode: first.code, memberName: author, subject: data.subject, serial: '0000001', closed: true, revision: 1,
+    history: [{ editorName: author, before: { subject: null, closed: false, code: first.code }, after: { detail: data.detail, closed: true, code: newCode, serial: '0000001' } }],
   })
   const other: DefectTicket = await (await page.request.get('/api/defects/' + encodeURIComponent(second.code))).json()
   expect(other).toMatchObject({ code: second.code, subject: null, serial: null, closed: false, revision: 0, history: [] })
@@ -1398,7 +1398,7 @@ test('старый брак редактируется по номеру с от
   await expect(editor.getByText('Запись открыта повторно')).toBeVisible()
   await expect(editor.locator('.defect-history').getByText(colleagueName, { exact: true })).toBeVisible()
   await expect(editor.getByText('Запись закрыта', { exact: true })).toBeVisible()
-  await expect(editor.getByText('Серийный номер · Не указан → 0001')).toBeVisible()
+  await expect(editor.getByText('Серийный номер · Не указан → 0000001')).toBeVisible()
   await expect(editor.getByText('Номер брака · ' + first.code + ' → ' + newCode)).toBeVisible()
   await editor.getByRole('button', { name: 'Закрыть', exact: true }).click()
   await page.getByLabel('Номер брака').fill(first.code)
@@ -1694,7 +1694,7 @@ test('итог за смену учитывает обе границы, сме�
 
 })
 
-test('четыре цифры сохраняются и редактируются в подсчёте и браке, поиск находит все совпадения', async ({ page }) => {
+test('семь цифр сохраняются и редактируются в подсчёте и браке, поиск находит все совпадения', async ({ page }) => {
   await open(page, 900100)
   await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
   const response = await page.request.post('/api/counters', { data: { name: 'Мониторы с коротким номером', target: null } })
@@ -1703,29 +1703,29 @@ test('четыре цифры сохраняются и редактируютс
   const path = '/api/counters/' + counter.id
   await page.reload()
   await page.locator('.counter-select select').selectOption(counter.id)
-  await page.getByRole('button', { name: 'Добавить с 4 цифрами' }).click()
+  await page.getByRole('button', { name: 'Добавить с 7 цифрами' }).click()
   const form = page.getByRole('dialog')
-  const input = form.getByLabel('Последние 4 цифры серийного номера')
+  const input = form.getByLabel('Последние 7 цифр серийного номера')
   const add = form.getByRole('button', { name: 'Добавить штуку' })
   await expect(input).toHaveAttribute('inputmode', 'numeric')
   await expect(form.locator('video, input[type="file"]')).toHaveCount(0)
-  await input.fill('012')
+  await input.fill('0123')
   await add.click()
   await expect(form).toBeVisible()
-  await input.fill('0123')
+  await input.fill('0000123')
   await add.click()
   await expect(page.locator('.pending')).toHaveCount(0)
   const { batch }: CountState = await (await page.request.get(path)).json()
-  expect(batch).toMatchObject({ good: 1, lastItemSerial: '0123' })
+  expect(batch).toMatchObject({ good: 1, lastItemSerial: '0000123' })
 
   await page.getByRole('button', { name: 'Брак', exact: true }).click()
-  await expect(input).toHaveValue('0123')
+  await expect(input).toHaveValue('0000123')
   await form.getByLabel('Что забраковано').fill('Монитор')
   await form.getByLabel('Что не так').fill('Скол')
   await form.getByRole('button', { name: 'Подтвердить' }).click()
   await expect(page.locator('.recent-defect')).toBeVisible()
 
-  const legacy = 'SN-MONITOR000123'
+  const legacy = 'SN-MONITOR00000123'
   const legacyId = randomUUID()
   for (const [id, serial] of [[legacyId, legacy], [randomUUID(), '0123']]) {
     const added = await page.request.post(path + '/actions', { data: {
@@ -1734,19 +1734,29 @@ test('четыре цифры сохраняются и редактируютс
     expect(added.ok(), await added.text()).toBeTruthy()
   }
   const duplicate = await page.request.patch('/api/items/' + batch.lastItem + '/serial', {
-    data: { expected: '0123', serial: legacy.toLowerCase() },
+    data: { expected: '0000123', serial: legacy.toLowerCase() },
   })
   expect(duplicate.status()).toBe(409)
 
   await page.getByRole('button', { name: 'Сводка', exact: true }).click()
   await page.getByRole('button', { name: 'Поиск изделия' }).click()
-  await page.getByLabel('Последние 4 цифры серийного номера').fill('0123')
-  await page.getByRole('button', { name: 'Найти изделие' }).click()
+  const query = page.getByLabel('Последние 7 или 4 цифры серийного номера')
+  const find = page.getByRole('button', { name: 'Найти изделие' })
   const cards = page.getByRole('article').filter({ hasText: counter.name })
+  await query.fill('0000123')
+  await find.click()
+  await expect(cards).toHaveCount(2)
+  await query.fill('0123')
+  await find.click()
   await expect(cards).toHaveCount(3)
-  const legacyCard = cards.filter({ hasText: legacy })
-  await legacyCard.getByRole('button', { name: 'Изменить 4 цифры' }).click()
+  const shortCard = cards.filter({ has: page.locator('b').filter({ hasText: /^0123 ·/ }) })
+  await shortCard.getByRole('button', { name: 'Изменить 7 цифр' }).click()
   await expect(input).toHaveValue('0123')
+  await form.getByRole('button', { name: 'Сохранить номер' }).click()
+  await expect(form).toHaveCount(0)
+  const legacyCard = cards.filter({ hasText: legacy })
+  await legacyCard.getByRole('button', { name: 'Изменить 7 цифр' }).click()
+  await expect(input).toHaveValue('0000123')
   await form.getByRole('button', { name: 'Сохранить номер' }).click()
   await expect(legacyCard).toBeVisible()
   expect((await (await page.request.get('/api/items?serial=' + legacy)).json()).items)
@@ -1756,22 +1766,22 @@ test('четыре цифры сохраняются и редактируютс
   const report: Summary = await (await page.request.get(summaryPath)).json()
   const defectCode = report.defectReports[0].code
   const linkedCard = cards.filter({ has: page.getByRole('button', { name: defectCode, exact: true }) })
-  await linkedCard.getByRole('button', { name: 'Изменить 4 цифры' }).click()
-  await input.fill('0456')
+  await linkedCard.getByRole('button', { name: 'Изменить 7 цифр' }).click()
+  await input.fill('0000456')
   await form.getByRole('button', { name: 'Сохранить номер' }).click()
   await linkedCard.getByText('История серийного номера').click()
-  await expect(linkedCard).toContainText('0123 → 0456')
+  await expect(linkedCard).toContainText('0000123 → 0000456')
   await linkedCard.getByRole('button', { name: defectCode, exact: true }).click()
-  await expect(input).toHaveValue('0456')
-  await input.fill('0789')
+  await expect(input).toHaveValue('0000456')
+  await input.fill('0000789')
   await form.getByRole('button', { name: 'Сохранить запись' }).click()
   await expect(form).toHaveCount(0)
   const ticket = await (await page.request.get('/api/defects/' + encodeURIComponent(defectCode))).json()
-  expect(ticket).toMatchObject({ serial: '0789', history: [
-    expect.objectContaining({ before: expect.objectContaining({ serial: '0456' }), after: expect.objectContaining({ serial: '0789' }) }),
+  expect(ticket).toMatchObject({ serial: '0000789', history: [
+    expect.objectContaining({ before: expect.objectContaining({ serial: '0000456' }), after: expect.objectContaining({ serial: '0000789' }) }),
   ] })
-  const found = await (await page.request.get('/api/items?serial=0789')).json()
-  expect(found.items).toMatchObject([{ id: batch.lastItem, serial: '0789' }])
+  const found = await (await page.request.get('/api/items?serial=0000789')).json()
+  expect(found.items).toMatchObject([{ id: batch.lastItem, serial: '0000789' }])
   const after: Summary = await (await page.request.get(summaryPath)).json()
   expect([after.good, after.defects]).toEqual([2, 1])
 })

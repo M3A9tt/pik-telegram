@@ -197,7 +197,7 @@ export function CounterEditor({ edit, onClose, onSaved }: {
       </select></label>}
       {byBatch && <label>{edit ? 'Норма для следующих партий' : 'Всего штук в партии'}<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit?.target ?? 100} required /></label>}
       <label className="check"><input type="checkbox" name="scanReminder" defaultChecked={edit?.scan_reminder} />
-        Требовать последние 4 цифры для каждого изделия</label>
+        Требовать последние 7 цифр для каждого изделия</label>
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <button className="primary" disabled={form.busy}>{edit ? 'Сохранить' : bulk ? 'Создать счётчики' : 'Создать счётчик'}</button>
     </form>
@@ -271,9 +271,9 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
       {!deleting && !edit.closed && edit.scanReminder !== undefined && <>
         {mayConfigureScan && <label className="check">
           <input type="checkbox" checked={scanReminder} onChange={event => setScanReminder(event.target.checked)} />
-          Требовать последние 4 цифры для каждого изделия
+          Требовать последние 7 цифр для каждого изделия
         </label>}
-        {scanReminder && <p className="edit-hint">Для добавления через «+1» нужно ввести последние 4 цифры с этикетки.</p>}
+        {scanReminder && <p className="edit-hint">Для добавления через «+1» нужно ввести последние 7 цифр с этикетки.</p>}
       </>}
       <label>Причина правки<textarea name="reason" rows={2} minLength={3} maxLength={300} required /></label>
       {addingWithRequiredSerial && <p className="edit-hint">Новые изделия добавляйте через «+1» с номером.</p>}

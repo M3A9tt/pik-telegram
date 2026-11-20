@@ -57,7 +57,7 @@ export function ItemSearch({ onDefect }: { onDefect:(code:string)=>void }) {
       const serial=String(new FormData(event.currentTarget).get('serial')).trim()
       if (serial) void search(serial)
     }}>
-      <SerialInput required key={replacement ?? ''} initial={replacement} />
+      <SerialInput required search key={replacement ?? ''} initial={replacement} />
       <button className="primary" disabled={busy}>Найти изделие</button>
     </form>
     {error && <p role="alert">{error}</p>}
@@ -68,7 +68,7 @@ export function ItemSearch({ onDefect }: { onDefect:(code:string)=>void }) {
       {item.removed && <div>Снято с учёта</div>}
       {item.defects.map(code=><button className="link-button" key={code} onClick={()=>onDefect(code)}>{code}</button>)}
       {item.canReport && <button className="link-button" onClick={()=>setActive(item)}>Оформить поздний брак</button>}
-      {item.canEditSerial && <button className="link-button" onClick={() => setSerialEdit(item)}>Изменить 4 цифры</button>}
+      {item.canEditSerial && <button className="link-button" onClick={() => setSerialEdit(item)}>Изменить 7 цифр</button>}
       {item.serialEdits.length > 0 && <details><summary>История серийного номера</summary>
         <ul>{item.serialEdits.map((edit, index) => <li key={index}>
           {edit.editor} · {new Date(edit.at).toLocaleString('ru-RU')}
@@ -136,7 +136,7 @@ export function PickDefectTap({ counter, onClose, onSaved }: {
       {item.removed && <small>Снято с учёта</small>}
       {item.defects.length > 0 && <small>Брак · {item.defects.join(', ')}</small>}
       {item.canReport && <button className="link-button" onClick={() => setActive(item)}>Отметить этот пик как брак</button>}
-      {item.canEditSerial && <button className="link-button" onClick={() => setSerialEdit(item)}>{item.serial ? 'Изменить 4 цифры' : 'Добавить 4 цифры'}</button>}
+      {item.canEditSerial && <button className="link-button" onClick={() => setSerialEdit(item)}>{item.serial ? 'Изменить 7 цифр' : 'Добавить 7 цифр'}</button>}
     </article>)}</div>
     {(offset > 0 || result?.more) && <div className="pagination">
       <button className="secondary" disabled={offset === 0} onClick={() => changePage(offset - 30)}>Назад</button>
