@@ -4,7 +4,7 @@ import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, BarChart3, Barcode, ChevronDown, CircleAlert, Clock3, Layers3, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
-import type { Batch, BatchClosure, CountEdit, CountState, Counter, DefectDetails, JoinForm, Kind, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
+import type { Batch, BatchClosure, CountEdit, CountState, Counter, DailyCounts, DefectDetails, JoinForm, Kind, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
 import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
 import { SerialCountEditor } from './serial'
 import { Profile } from './profile'
@@ -23,7 +23,6 @@ export default function Home() {
   const [fatal, setFatal] = useState('')
   const [notice, notify] = useState<Notice>()
   const [tab, setTab] = useState<Tab>('count')
-  const [summaryPeriod, setSummaryPeriod] = useState<'day'>()
   const [summaryView, setSummaryView] = useState<'count' | 'defects' | 'corrections'>('count')
   const [recentDefect, setRecentDefect] = useState<{ counter: string; code: string }>()
   const [profileId, setProfileId] = useState('')
@@ -426,6 +425,7 @@ export default function Home() {
                 })}</time></small>
               </div> : <span>Добавлений пока нет</span>}
             </div>
+            {view.daily && <DailyTotal counts={view.daily} sets={sets} />}
           </div>
           <div className={target === null ? "time-grid single" : "time-grid"}>
             <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} breaks={breaks} paused={paused} />
@@ -445,22 +445,17 @@ export default function Home() {
               <Layers3 size={17} /> Массовый ввод партий
             </button>}
           </>}
-          {selected && <button className="link-button" onClick={() => {
-            setSummaryPeriod('day')
-            setSummaryView('count')
-            setTab('summary')
-          }}><BarChart3 size={17} /> Итог за сутки</button>}
-          {selected && <button className="link-button" onClick={() => { setSummaryPeriod(undefined); setSummaryView('corrections'); setTab('summary') }}>
+          {selected && <button className="link-button" onClick={() => { setSummaryView('corrections'); setTab('summary') }}>
             <Clock3 size={17} /> История правок
           </button>}
           {recentDefect && recentDefect.counter === counterId && <div className="card recent-defect" aria-live="polite">
             <strong>Брак записан · {recentDefect.code}</strong>
-            <button className="link-button" onClick={() => { setSummaryPeriod(undefined); setSummaryView('defects'); setTab('summary') }}>Отчёт о браке</button>
+            <button className="link-button" onClick={() => { setSummaryView('defects'); setTab('summary') }}>Отчёт о браке</button>
           </div>}
           {selected && !batch && <div className="card empty">Загружаем счётчик…</div>}
           <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>
         </section>}
-        {tab === 'summary' && <SummaryPanel user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} initialPeriod={summaryPeriod} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
+        {tab === 'summary' && <SummaryPanel user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
         {tab === 'team' && user.role === 'admin' && <Team user={user} onOpenProfile={openProfile} />}
         {tab === 'profile' && <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} />}
       </main>
@@ -488,7 +483,7 @@ export default function Home() {
         </div>}
         <nav aria-label="Разделы">
           {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => setTab('count')}><ScanLine size={21} />Подсчёт</button>}
-          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { if (tab !== 'summary') { setSummaryPeriod(undefined); setSummaryView('count') }; setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><BarChart3 size={21} />Сводка</button>
+          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { if (tab !== 'summary') setSummaryView('count'); setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><BarChart3 size={21} />Сводка</button>
           {user.role === 'admin' && <button aria-current={tab === 'team' ? 'page' : undefined} onClick={() => setTab('team')}><UsersRound size={21} />Команда</button>}
           <button aria-current={tab === 'profile' && profileId === user.id ? 'page' : undefined} onClick={() => openProfile(user.id)}><UserRound size={21} />Профиль</button>
         </nav>
@@ -542,6 +537,26 @@ export default function Home() {
         add('defect', modal.batch, modal.item, report, undefined, serial)
         setModal(undefined)
       }} />}
+  </div>
+}
+
+function DailyTotal({ counts, sets }: { counts: DailyCounts; sets: boolean }) {
+  const hasPieces = counts.pieces.good !== 0 || counts.pieces.defects !== 0
+  const hasSets = counts.sets.good !== 0 || counts.sets.defects !== 0
+  const rows = [
+    { key: 'pieces', label: 'Штуки', totals: counts.pieces, show: hasPieces || (!hasSets && !sets) },
+    { key: 'sets', label: 'Комплекты', totals: counts.sets, show: hasSets || (!hasPieces && sets) },
+  ]
+  const showUnits = (hasPieces && hasSets) || (sets ? hasPieces : hasSets)
+  return <div className="daily-total" role="group" aria-label="За сутки">
+    <span className="daily-total-title">За сутки</span>
+    <div className="daily-total-values">{rows.filter(row => row.show).map(({ key, label, totals }) =>
+      <div className="daily-total-row" key={key}>
+        {showUnits && <span className="daily-total-unit">{label}</span>}
+        <span>Годные <b>{totals.good.toLocaleString('ru-RU')}</b></span>
+        <span>Брак <b className="daily-total-defects">{totals.defects.toLocaleString('ru-RU')}</b></span>
+      </div>
+    )}</div>
   </div>
 }
 

@@ -41,7 +41,7 @@ export async function fillBatches(db: PoolClient, actor: Member, counterId: stri
     [counterId],
   )).rows[0]
   if (!counter) throw new HttpError(404, 'Счётчик не найден.')
-  const { batch } = await countState(db, counterId, actor)
+  const { batch } = await countState(db, counterId, actor, false)
   if (batch.id !== input.batchId || batch.modeVersion !== input.modeVersion) {
     throw new HttpError(409, 'Текущая партия изменилась. Откройте массовый ввод снова.')
   }

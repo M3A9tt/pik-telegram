@@ -1506,8 +1506,9 @@ test('группа Мониторы 2–6 реверсируется один р
   expect(await (await page.request.get(ticket(7))).json()).toMatchObject({ detail: 'Группа 2' })
   await page.reload()
   await page.locator('.counter-select select').selectOption(counter.id)
-  await page.getByRole('button', { name: 'Итог за сутки' }).click()
-  await expect(page.getByLabel('Период')).toHaveValue('day')
+  await expect(page.getByRole('group', { name: 'За сутки' })).toContainText('Брак 7')
+  await page.getByRole('navigation').getByRole('button', { name: 'Сводка' }).click()
+  await page.getByLabel('Период').selectOption('day')
   await expect(page.getByLabel('Счётчик')).toHaveValue(counter.id)
   await expect(page.locator('.stat').filter({ hasText: 'Брак' }).locator('strong')).toHaveText('7')
   await page.getByRole('button', { name: 'Отчёт о браке' }).click()
@@ -1521,6 +1522,90 @@ test('группа Мониторы 2–6 реверсируется один р
       expect.anything()],
   })
   expect(await (await page.request.get(ticket(3))).json()).toMatchObject({ detail: 'Исходный №6' })
+})
+
+test('суточный итог находится над таймерами и совпадает со сводкой после смены единиц и правки', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 680 })
+  await open(page, 900100)
+  await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
+  const shift = await (await page.request.get('/api/shift')).json()
+  if (!shift.last || shift.last.endedAt) {
+    expect((await page.request.post('/api/shift/actions', {
+      data: { id: randomUUID(), kind: 'start', expected: null, tappedAt: Date.now() },
+    })).ok()).toBeTruthy()
+  }
+  const create = async (name: string, target: number | null): Promise<Counter> => {
+    const result = await page.request.post('/api/counters', { data: { name, target } })
+    expect(result.ok()).toBeTruthy()
+    return result.json()
+  }
+  const counter = await create('Сутки со сменой единиц', 2)
+  const empty = await create('Пустой суточный итог', null)
+  const endpoint = '/api/counters/' + counter.id
+  const load = async (): Promise<CountState> => (await page.request.get(endpoint)).json()
+  const first = (await load()).batch
+  const oldTap = randomUUID()
+  for (const id of [oldTap, randomUUID()]) {
+    const response = await page.request.post(endpoint + '/actions', { data: {
+      id, batchId: first.id, kind: 'unit', tappedAt: Date.now(),
+    } })
+    expect(response.ok(), await response.text()).toBeTruthy()
+  }
+  expect((await page.request.post(endpoint + '/actions', { data: {
+    id: randomUUID(), batchId: first.id, kind: 'close', tappedAt: Date.now(),
+  } })).ok()).toBeTruthy()
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  try {
+    await db.query("UPDATE events SET recorded_at=now()-interval '25 hours' WHERE id=$1", [oldTap])
+  } finally { await db.end() }
+
+  const second = (await load()).batch
+  const editPath = '/api/batches/' + second.id
+  const switched = await page.request.patch(editPath, { data: {
+    action: 'mode', mode: 'set', reset: false, reason: 'Перешли на комплекты',
+    expected: { mode: 'batch', modeVersion: second.modeVersion, closed: false, label: '', target: 2, good: 0, defects: 0 },
+    values: { label: '', target: null, good: 0, defects: 0 },
+  } })
+  expect(switched.ok(), await switched.text()).toBeTruthy()
+  const add = await page.request.patch(editPath, { data: {
+    action: 'add', requestId: randomUUID(), reason: 'Правка готовых комплектов',
+    expected: { mode: 'set', modeVersion: second.modeVersion + 1, closed: false, label: '', target: null, good: 0, defects: 0 },
+    amounts: { good: 1_000_000, defects: 25 }, report: { subject: 'Комплект', detail: 'Не хватает детали' },
+  } })
+  expect(add.ok(), await add.text()).toBeTruthy()
+
+  const day: Summary = await (await page.request.get('/api/summary?' + new URLSearchParams({
+    counter: counter.id, from: new Date(Date.now() - 86_400_000).toISOString(),
+  }))).json()
+  const current = await load()
+  expect(current.daily).toEqual({
+    pieces: { good: day.good, defects: day.defects, total: day.total },
+    sets: day.sets,
+  })
+  expect(current.daily).toEqual({
+    pieces: { good: 1, defects: 0, total: 1 },
+    sets: { good: 1_000_000, defects: 25, total: 1_000_025 },
+  })
+
+  await page.reload()
+  await page.locator('.counter-select select').selectOption(counter.id)
+  const panel = page.locator('.count-card').getByRole('group', { name: 'За сутки' })
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('.daily-total-row').filter({ hasText: 'Штуки' })).toContainText('Годные 1')
+  await expect(panel.locator('.daily-total-row').filter({ hasText: 'Комплекты' })).toContainText('Годные 1 000 000')
+  await expect(page.getByRole('button', { name: 'Итог за сутки' })).toHaveCount(0)
+  const layout = await panel.evaluate(el => {
+    const timers = el.closest('.count-card')?.nextElementSibling
+    return {
+      aboveTimers: Boolean(timers?.textContent?.includes('Тапы')) && el.getBoundingClientRect().bottom < timers!.getBoundingClientRect().top,
+      fits: el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= window.innerWidth,
+    }
+  })
+  expect(layout).toEqual({ aboveTimers: true, fits: true })
+  await page.locator('.counter-select select').selectOption(empty.id)
+  await expect(panel).toContainText('Годные 0')
+  await expect(panel).toContainText('Брак 0')
+  await expect(panel).not.toContainText('Комплекты')
 })
 
 test('камера и фото считывают короткие наклонные полосы Code 128, номер сохраняется в подсчёте и браке', async ({ page }) => {

@@ -421,8 +421,8 @@ function DefectTicketEditor({ code, user, people, onClose, onSaved }: {
   </Dialog>
 }
 
-export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounter, initialView, initialPeriod, onChanged, onForbidden }: {
-  user: Member; counters: Counter[]; canAdjust: boolean; canEdit: boolean; initialCounter?: string; initialView: 'count' | 'defects' | 'corrections'; initialPeriod?: 'day'
+export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounter, initialView, onChanged, onForbidden }: {
+  user: Member; counters: Counter[]; canAdjust: boolean; canEdit: boolean; initialCounter?: string; initialView: 'count' | 'defects' | 'corrections'
   onChanged: () => void; onForbidden: (text: string) => void
 }) {
   const [edit, setEdit] = useState<CountEdit>()
@@ -435,7 +435,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [view, setView] = useState<'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items'>(initialView)
   const [counter, setCounter] = useState(initialCounter ?? '')
   const [actor, setActor] = useState('')
-  const [period, setPeriod] = useState<string>(initialPeriod ?? 'all')
+  const [period, setPeriod] = useState('all')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [offset, setOffset] = useState(0)

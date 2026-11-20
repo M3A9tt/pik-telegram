@@ -62,6 +62,16 @@ progress::-moz-progress-bar { background: var(--accent); }
 .last-addition div { display: grid; gap: 2px; overflow-wrap: anywhere; }
 .last-addition b { color: white; font-size: 15px; }
 .last-addition small { font-size: inherit; }
+.daily-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 12px; margin-top: 13px; padding-top: 11px; border-top: 1px solid #39475f; color: #bdc9db; font-size: 13px; }
+.daily-total-title { color: var(--white); font-weight: 700; }
+.daily-total-values { flex: 1 1 auto; min-width: 0; display: grid; gap: 4px; }
+.daily-total-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 10px; }
+.daily-total-row b { color: var(--white); font-variant-numeric: tabular-nums; }
+.daily-total-row .daily-total-defects { color: var(--orange); }
+@media (max-width: 350px) {
+  .daily-total-row { justify-content: flex-start; }
+}
+
 .time-grid, .stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
 .time-grid.single { grid-template-columns: 1fr; }
 .timer, .stat { padding: 12px 13px; }

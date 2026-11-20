@@ -1,5 +1,6 @@
 import { Pool, type PoolClient } from 'pg'
-import type { Action, Batch, CountState, Counter, LastAddition, Member, ShiftBreak } from './types'
+import type { Action, Batch, CountState, Counter, DailyCounts, LastAddition, Member, ShiftBreak } from './types'
+import { countContributionsSql } from './count-contributions'
 
 const globalDatabase = globalThis as typeof globalThis & { pikPool?: Pool }
 
@@ -35,9 +36,22 @@ export async function member(db: Pool | PoolClient, id: string, lock = false) {
   return (await db.query<Member>(`SELECT *, ${countEditPermission} FROM members WHERE id = $1${lock ? ' FOR SHARE' : ''}`, [id])).rows[0]
 }
 
-export async function countState(db: Pool | PoolClient, counterId: string, actor: Member): Promise<CountState> {
-  const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null }>(`
-    WITH state AS (
+export async function countState(db: Pool | PoolClient, counterId: string, actor: Member, includeDaily = true): Promise<CountState> {
+  const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; daily: DailyCounts | null }>(`
+    WITH scoped_batches AS (
+      SELECT id, mode, closed_at FROM batches WHERE counter_id=$1 AND deleted_at IS NULL
+    ), contributions AS (
+      ${countContributionsSql}
+    ), daily AS (
+      SELECT
+        COALESCE(sum(good) FILTER (WHERE mode <> 'set'),0) AS good,
+        COALESCE(sum(defects) FILTER (WHERE mode <> 'set'),0) AS defects,
+        COALESCE(sum(good) FILTER (WHERE mode = 'set'),0) AS sets_good,
+        COALESCE(sum(defects) FILTER (WHERE mode = 'set'),0) AS sets_defects
+      FROM contributions
+      WHERE $3::boolean AND source_at >= statement_timestamp() - interval '24 hours'
+        AND source_at < statement_timestamp()
+    ), state AS (
       SELECT b.id, b.number, b.label, b.target, b.mode, b.mode_version AS "modeVersion", c.scan_reminder AS "scanReminder",
         b.good, b.defects, CASE WHEN last.actor=$2 AND NOT last.removed THEN last.id END AS "lastItem",
         COALESCE(last.actor=$2 AND last.defect, false) AS "lastItemDefect",
@@ -77,12 +91,15 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
           ) a WHERE b.counter_id=$1 AND b.deleted_at IS NULL
         ) additions ORDER BY at DESC LIMIT 1
       ) addition JOIN members m ON m.id=addition.actor
-    ) AS "lastAddition"
-    FROM state
-  `, [counterId, actor.id])
+    ) AS "lastAddition", CASE WHEN $3::boolean THEN json_build_object(
+      'pieces', json_build_object('good',daily.good,'defects',daily.defects,'total',daily.good+daily.defects),
+      'sets', json_build_object('good',daily.sets_good,'defects',daily.sets_defects,'total',daily.sets_good+daily.sets_defects)
+    ) END AS daily
+    FROM state CROSS JOIN daily
+  `, [counterId, actor.id, includeDaily])
   if (!result.rows[0]) throw new HttpError(404, 'Счётчик не найден')
-  const { unit, close, breaks, scanReminder, lastAddition, ...batch } = result.rows[0]
-  return { batch, unit, close, breaks, scanReminder, lastAddition }
+  const { unit, close, breaks, scanReminder, lastAddition, daily, ...batch } = result.rows[0]
+  return { batch, unit, close, breaks, scanReminder, lastAddition, daily: daily ?? undefined }
 }
 
 export async function defectCode(db: PoolClient, number: string | null) {
@@ -123,7 +140,7 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
   const paused = await db.query(`SELECT 1 FROM shifts s JOIN shift_breaks b ON b.shift_id = s.id
     WHERE s.actor=$1 AND (b.ended_at IS NULL OR (b.started_at <= $2 AND $2 < b.ended_at)) LIMIT 1`, [actor.id, tappedAt])
   if (paused.rowCount) throw new HttpError(409, 'Действие не учтено. Подсчёт на перерыве приостановлен.')
-  const { batch } = await countState(db, counterId, actor)
+  const { batch } = await countState(db, counterId, actor, false)
   if (batch.id !== action.batchId) {
     if (action.kind === 'close' && (await db.query(
       'SELECT 1 FROM batches WHERE id=$1 AND counter_id=$2 AND closed_at IS NOT NULL AND deleted_at IS NULL',
