@@ -1421,13 +1421,23 @@ test('камера и фото считывают короткие наклон�
       }
     }
     draw()
+    let opens = 0
+    Object.defineProperty(window, 'ImageCapture', { value: class {
+      takePhoto() {
+        return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9))
+      }
+    } })
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
       value: async () => {
         document.documentElement.dataset.barcodePhoto = canvas.toDataURL('image/jpeg', 0.85)
-        const stream = canvas.captureStream(10)
+        opens++
+        const live = opens === 1 ? canvas : document.createElement('canvas')
+        const context = live.getContext('2d')!
+        const stream = live.captureStream(10)
         const interval = setInterval(() => {
           if (stream.getVideoTracks()[0].readyState === 'ended') clearInterval(interval)
-          else draw()
+          else if (live === canvas) draw()
+          else context.fillRect(0, 0, live.width, live.height)
         }, 100)
         return stream
       },
@@ -1460,6 +1470,11 @@ test('камера и фото считывают короткие наклон�
   await form.getByRole('button', { name: 'Сделать снимок' }).click()
   await (await capture).setFiles({ name: 'capture.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo!.split(',')[1], 'base64') })
   await expect(form.getByLabel('Серийный номер')).toHaveValue(serial)
+  await form.getByLabel('Серийный номер').clear()
+  await form.getByRole('button', { name: 'Сканировать камерой' }).click()
+  await form.getByRole('button', { name: 'Считать кадр' }).click()
+  await expect(form.getByLabel('Серийный номер')).toHaveValue(serial)
+  await expect(form.locator('video')).toHaveCount(0)
   await form.getByRole('button', { name: 'Добавить штуку' }).click()
   await expect(page.locator('.pending')).toHaveCount(0)
   const { batch }: CountState = await (await page.request.get(path)).json()
@@ -1624,7 +1639,9 @@ test('управление камерой поддерживает повтор�
       },100)
       let settings={}
       Object.defineProperties(track,{
-        getCapabilities:{value:()=>({focusMode:['continuous','single-shot'],torch:true})},
+        getCapabilities:{value:()=>({
+          focusMode:['continuous','single-shot','manual'],focusDistance:{min:0,max:5,step:1},torch:true,
+        })},
         getConstraints:{value:()=>settings},
         getSettings:{value:()=>settings},
         applyConstraints:{value:async ({advanced, pointsOfInterest: _ignored, ...value}: MediaTrackConstraints & {pointsOfInterest?: object})=>{
@@ -1657,6 +1674,12 @@ test('управление камерой поддерживает повтор�
   await expect(page.locator('html')).toHaveAttribute('data-camera-settings',/focusMode.*single-shot.*torch.*true.*pointsOfInterest/)
   await page.getByRole('button',{name:'Сфокусировать камеру'}).click()
   await expect(page.locator('html')).toHaveAttribute('data-camera-modes',/single-shot continuous continuous single-shot/)
+  await page.getByRole('slider',{name:'Ручной фокус'}).press('End')
+  await page.getByRole('button',{name:'Применить фокус'}).click()
+  await expect(page.locator('html')).toHaveAttribute('data-camera-settings',/focusMode.*manual.*torch.*true.*focusDistance.*5/)
+  await page.getByRole('button',{name:'Сфокусировать камеру'}).click()
+  await expect(page.locator('html')).toHaveAttribute('data-camera-settings',/focusMode.*single-shot.*pointsOfInterest/)
+  await expect(page.locator('html')).not.toHaveAttribute('data-camera-settings',/focusDistance/)
   await page.getByRole('combobox',{name:'Камера',exact:true}).selectOption('main')
   await expect(page.locator('html')).toHaveAttribute('data-camera-stopped','auto')
   await expect(page.locator('html')).toHaveAttribute('data-camera-device','main')

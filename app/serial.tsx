@@ -4,13 +4,16 @@ import { useEffect, useRef, useState } from 'react'
 import { Camera, Focus, Flashlight } from 'lucide-react'
 import { Dialog } from './dialog'
 
-type CameraCapabilities = MediaTrackCapabilities & { focusMode?: string[]; torch?: boolean | boolean[] }
+type FocusRange = { min: number; max: number; step?: number }
+type CameraCapabilities = MediaTrackCapabilities & { focusMode?: string[]; focusDistance?: FocusRange; torch?: boolean | boolean[] }
+type StillCapture = new (track: MediaStreamTrack) => { takePhoto(): Promise<Blob> }
 type Point = { x: number; y: number }
 type FocusMode = 'continuous' | 'single-shot'
+type ManualFocus = { range: FocusRange; distance: number }
 type CameraConstraints = MediaTrackConstraintSet & {
-  focusMode?: FocusMode; torch?: boolean; pointsOfInterest?: Point[]
+  focusMode?: FocusMode | 'manual'; focusDistance?: number; torch?: boolean; pointsOfInterest?: Point[]
 }
-type CameraOptions = { torch: boolean; point: boolean; continuous?: boolean; focus?: FocusMode }
+type CameraOptions = { torch: boolean; point: boolean; continuous?: boolean; focus?: FocusMode; still?: StillCapture }
 const noCameraControls: CameraOptions = { torch: false, point: false }
 
 function pointInPreview(preview: HTMLVideoElement, x: number, y: number): Point | undefined {
@@ -31,12 +34,15 @@ async function applyCameraSettings(track: MediaStreamTrack, change: CameraConstr
   const base = { ...track.getConstraints() } as MediaTrackConstraints & CameraConstraints
   delete base.advanced
   delete base.focusMode
+  delete base.focusDistance
   delete base.pointsOfInterest
   delete base.torch
   const matches = () => {
     const actual = track.getSettings() as MediaTrackSettings & CameraConstraints
     return (change.torch === undefined || actual.torch === undefined || actual.torch === change.torch) &&
-      (change.focusMode === undefined || actual.focusMode === undefined || actual.focusMode === change.focusMode)
+      (change.focusMode === undefined || actual.focusMode === undefined || actual.focusMode === change.focusMode) &&
+      (change.focusDistance === undefined || (actual.focusDistance !== undefined &&
+        Math.abs(actual.focusDistance - change.focusDistance) < 0.001))
   }
   // Some camera drivers accept these controls only in an advanced constraint set.
   try {
@@ -62,6 +68,9 @@ export function SerialInput({ initial, required }: { initial?: string; required?
   const [options, setOptions] = useState(noCameraControls)
   const [torch, setTorch] = useState(false)
   const [adjusting, setAdjusting] = useState(false)
+  const [readingStill, setReadingStill] = useState(false)
+  const [manualFocus, setManualFocus] = useState<ManualFocus>()
+  const [previewReady, setPreviewReady] = useState(false)
   const cameraSettings = useRef<CameraConstraints>({})
   const track = useRef<MediaStreamTrack | null>(null)
   const video = useRef<HTMLVideoElement>(null)
@@ -100,6 +109,9 @@ export function SerialInput({ initial, required }: { initial?: string; required?
           capabilities = activeTrack.getCapabilities?.() as CameraCapabilities | undefined
           supported = navigator.mediaDevices.getSupportedConstraints?.() as typeof supported
         } catch {}
+        preview!.srcObject = stream
+        await preview!.play()
+        if (stopped) return
         const focusModes = capabilities?.focusMode ?? []
         const continuous = focusModes.includes('continuous')
         const focus = focusModes.includes('single-shot') ? 'single-shot' : continuous ? 'continuous' : undefined
@@ -110,14 +122,21 @@ export function SerialInput({ initial, required }: { initial?: string; required?
           } catch {}
         }
         if (stopped) return
+        const range = capabilities?.focusDistance
+        if (focusModes.includes('manual') && range && Number.isFinite(range.min) && Number.isFinite(range.max) && range.max > range.min) {
+          const { focusDistance } = activeTrack.getSettings() as MediaTrackSettings & CameraConstraints
+          setManualFocus({ range, distance: focusDistance !== undefined && focusDistance >= range.min && focusDistance <= range.max
+            ? focusDistance : range.min })
+        }
+        const still = (window as Window & { ImageCapture?: StillCapture }).ImageCapture
         setOptions({
+          still: typeof still?.prototype?.takePhoto === 'function' ? still : undefined,
           torch: capabilities?.torch === true || (Array.isArray(capabilities?.torch) && capabilities.torch.includes(true)),
           point: Boolean(supported?.pointsOfInterest),
           continuous, focus,
         })
+        setPreviewReady(true)
         const read = createBarcodeReader()
-        preview!.srcObject = stream
-        await preview!.play()
         let angleIndex = 0
         function scan() {
           if (stopped) return
@@ -158,6 +177,9 @@ export function SerialInput({ initial, required }: { initial?: string; required?
       setOptions(noCameraControls)
       setTorch(false)
       setAdjusting(false)
+      setReadingStill(false)
+      setManualFocus(undefined)
+      setPreviewReady(false)
       clearTimeout(scanTimer)
       preview.srcObject = null
       stream?.getTracks().forEach(track => track.stop())
@@ -167,24 +189,14 @@ export function SerialInput({ initial, required }: { initial?: string; required?
   useEffect(() => {
     if (!photo) return
     let cancelled = false
-    const url = URL.createObjectURL(photo)
     async function readPhoto() {
       try {
-        const { barcodeAngles, createBarcodeReader } = await import('./barcode-reader')
+        const { readBarcodePhoto } = await import('./barcode-reader')
         if (cancelled) return
-        const image = new Image()
-        image.src = url
-        await image.decode()
+        const value = await readBarcodePhoto(photo!)
         if (cancelled) return
-        const read = createBarcodeReader()
-        for (const angle of barcodeAngles) {
-          const value = read(image, angle)
-          if (value) {
-            setSerial(value)
-            return
-          }
-        }
-        setError('Штрихкод на фото не считался. Выберите более резкий снимок или введите номер вручную.')
+        if (value) setSerial(value)
+        else setError('Штрихкод на фото не считался. Выберите более резкий снимок или введите номер вручную.')
       } catch {
         if (!cancelled) setError('Не удалось открыть фото. Выберите другой снимок.')
       } finally {
@@ -192,15 +204,12 @@ export function SerialInput({ initial, required }: { initial?: string; required?
       }
     }
     void readPhoto()
-    return () => {
-      cancelled = true
-      URL.revokeObjectURL(url)
-    }
+    return () => { cancelled = true }
   }, [photo])
 
   async function adjust(change: CameraConstraints, failure: string) {
     const active = track.current
-    if (!active || adjusting) return
+    if (!active || adjusting || readingStill) return
     setAdjusting(true)
     setError('')
     try {
@@ -223,9 +232,33 @@ export function SerialInput({ initial, required }: { initial?: string; required?
   }
 
   function focusAt(point: Point) {
-    const change: CameraConstraints = { focusMode: options.focus }
+    const change: CameraConstraints = { focusMode: options.focus, focusDistance: undefined }
     if (options.point) change.pointsOfInterest = [point]
     void adjust(change, 'Эта камера не смогла перефокусироваться. Попробуйте другую камеру или сделайте снимок.')
+  }
+
+  async function readStill() {
+    const active = track.current
+    if (!active || !options.still || adjusting || readingStill) return
+    setReadingStill(true)
+    setError('')
+    try {
+      const image = await new options.still(active).takePhoto()
+      if (track.current !== active) return
+      const { readBarcodePhoto } = await import('./barcode-reader')
+      const value = await readBarcodePhoto(image)
+      if (track.current !== active) return
+      if (value) {
+        setSerial(value)
+        setCamera(false)
+      } else {
+        setError('На кадре штрихкод не считался. Попробуйте «Сделать снимок».')
+      }
+    } catch {
+      if (track.current === active) setError('Камера не смогла снять кадр. Попробуйте «Сделать снимок».')
+    } finally {
+      if (track.current === active) setReadingStill(false)
+    }
   }
 
   function selectPhoto(input: HTMLInputElement) {
@@ -263,7 +296,7 @@ export function SerialInput({ initial, required }: { initial?: string; required?
     {camera && <>
       <div className="serial-view">
         <video className="serial-preview" ref={video} autoPlay muted playsInline aria-label="Камера для сканирования штрихкода" />
-        {options.point && <button type="button" className="serial-focus" aria-label="Выбрать точку фокуса" disabled={adjusting} onClick={event => {
+        {options.point && <button type="button" className="serial-focus" aria-label="Выбрать точку фокуса" disabled={adjusting || readingStill} onClick={event => {
           if (!video.current) return
           const point = event.detail === 0 ? { x: 0.5, y: 0.5 } : pointInPreview(video.current, event.clientX, event.clientY)
           if (point) focusAt(point)
@@ -280,12 +313,24 @@ export function SerialInput({ initial, required }: { initial?: string; required?
         </option>)}
       </select></label>}
       <small>Расположите одну полоску штрихкода вдоль зелёной линии. Оба края полоски должны быть видны.</small>
-      {(options.point || options.focus) && <button type="button" className="secondary" disabled={adjusting}
+      {(options.point || options.focus) && <button type="button" className="secondary" disabled={adjusting || readingStill}
         onClick={() => focusAt({ x: 0.5, y: 0.5 })}>
         <Focus size={17} /> Сфокусировать камеру
       </button>}
-      {!options.point && !options.focus && <small>У этой камеры в Telegram нет управления фокусом. Для близкого штрихкода используйте «Сделать снимок».</small>}
-      {options.torch && <button type="button" className="secondary" aria-pressed={torch} disabled={adjusting}
+      {manualFocus && <div className="form">
+        <label>Ручной фокус<input type="range" min={manualFocus.range.min} max={manualFocus.range.max}
+          step={manualFocus.range.step || 'any'} value={manualFocus.distance} disabled={adjusting || readingStill}
+          onChange={event => setManualFocus({ ...manualFocus, distance: event.currentTarget.valueAsNumber })} /></label>
+        <button type="button" className="secondary" disabled={adjusting || readingStill} onClick={() => {
+          void adjust({ focusMode: 'manual', focusDistance: manualFocus.distance, pointsOfInterest: undefined },
+            'Камера не применила ручной фокус. Попробуйте «Сделать снимок».')
+        }}>Применить фокус</button>
+      </div>}
+      {options.still && <button type="button" className="secondary" disabled={adjusting || readingStill}
+        onClick={() => void readStill()}>{readingStill ? 'Читаем кадр…' : 'Считать кадр'}</button>}
+      {previewReady && !options.point && !options.focus && !manualFocus &&
+        <small>У этой камеры в Telegram нет управления фокусом. Для близкого штрихкода используйте «Сделать снимок».</small>}
+      {options.torch && <button type="button" className="secondary" aria-pressed={torch} disabled={adjusting || readingStill}
         onClick={() => void adjust({ torch: !torch }, 'Не удалось переключить фонарик.')}>
         <Flashlight size={17} /> Фонарик
       </button>}

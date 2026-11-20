@@ -45,3 +45,19 @@ export function createBarcodeReader() {
     }
   }
 }
+
+export async function readBarcodePhoto(photo: Blob) {
+  const url = URL.createObjectURL(photo)
+  try {
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    const read = createBarcodeReader()
+    for (const angle of barcodeAngles) {
+      const value = read(image, angle)
+      if (value) return value
+    }
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
