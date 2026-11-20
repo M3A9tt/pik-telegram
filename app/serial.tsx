@@ -11,7 +11,7 @@ type FocusMode = 'continuous' | 'single-shot'
 type CameraConstraints = MediaTrackConstraintSet & {
   focusMode?: FocusMode; torch?: boolean; pointsOfInterest?: Point[]
 }
-type CameraOptions = { torch: boolean; point: boolean; continuous?: boolean; focus?: FocusMode; still?: StillCapture }
+type CameraOptions = { torch: boolean; point: boolean; continuous?: boolean; focus?: FocusMode }
 const noCameraControls: CameraOptions = { torch: false, point: false }
 
 function pointInPreview(preview: HTMLVideoElement, x: number, y: number): Point | undefined {
@@ -51,13 +51,15 @@ async function applyCameraSettings(track: MediaStreamTrack, change: CameraConstr
   if (!matches()) throw new Error('Camera settings were not applied')
 }
 
-export function SerialInput({ initial, required }: { initial?: string; required?: boolean }) {
+export function SerialInput({ initial, required, readOnly = false }: { initial?: string; required?: boolean; readOnly?: boolean }) {
   const [serial, setSerial] = useState(initial ?? '')
   const [camera, setCamera] = useState(false)
   const [cameraId, setCameraId] = useState('')
   const [cameraDevices, setCameraDevices] = useState<MediaDeviceInfo[]>([])
   const [error, setError] = useState('')
-  const [photo, setPhoto] = useState<File | null>(null)
+  const [photo, setPhoto] = useState<Blob | null>(null)
+  const [readingText, setReadingText] = useState(false)
+  const [printed, setPrinted] = useState(false)
   const photoInput = useRef<HTMLInputElement>(null)
   const nativePhotoInput = useRef<HTMLInputElement>(null)
   const [options, setOptions] = useState(noCameraControls)
@@ -74,13 +76,10 @@ export function SerialInput({ initial, required }: { initial?: string; required?
     if (!camera || !preview) return
     let stopped = false
     let stream: MediaStream | undefined
-    let scanTimer: ReturnType<typeof setTimeout> | undefined
     const hide = () => { if (document.hidden) setCamera(false) }
     document.addEventListener('visibilitychange', hide)
     async function start() {
       try {
-        const { barcodeAngles, createBarcodeReader } = await import('./barcode-reader')
-        if (stopped) return
         stream = await navigator.mediaDevices.getUserMedia({
           video: {
             ...(cameraId ? { deviceId: { exact: cameraId } } : { facingMode: { ideal: 'environment' } }),
@@ -116,34 +115,13 @@ export function SerialInput({ initial, required }: { initial?: string; required?
           } catch {}
         }
         if (stopped) return
-        const still = (window as Window & { ImageCapture?: StillCapture }).ImageCapture
         setOptions({
-          still: typeof still?.prototype?.takePhoto === 'function' ? still : undefined,
           torch: capabilities?.torch === true || (Array.isArray(capabilities?.torch) && capabilities.torch.includes(true)),
           point: Boolean(supported?.pointsOfInterest),
           continuous, focus,
         })
         setPreviewReady(true)
-        const read = createBarcodeReader()
-        let angleIndex = 0
-        function scan() {
-          if (stopped) return
-          try {
-            if (preview!.readyState >= 2) {
-              const value = read(preview!, barcodeAngles[angleIndex])
-              if (value) {
-                setSerial(value)
-                setCamera(false)
-                return
-              }
-              angleIndex = (angleIndex + 1) % barcodeAngles.length
-            }
-            scanTimer = setTimeout(scan, 180)
-          } catch {
-            unavailable()
-          }
-        }
-        scan()
+
       } catch {
         unavailable()
       }
@@ -167,7 +145,6 @@ export function SerialInput({ initial, required }: { initial?: string; required?
       setAdjusting(false)
       setReadingStill(false)
       setPreviewReady(false)
-      clearTimeout(scanTimer)
       preview.srcObject = null
       stream?.getTracks().forEach(track => track.stop())
     }
@@ -175,23 +152,42 @@ export function SerialInput({ initial, required }: { initial?: string; required?
 
   useEffect(() => {
     if (!photo) return
-    let cancelled = false
+    const controller = new AbortController()
+    const { signal } = controller
+    let timeout: ReturnType<typeof setTimeout>
     async function readPhoto() {
       try {
         const { readBarcodePhoto } = await import('./barcode-reader')
-        if (cancelled) return
-        const value = await readBarcodePhoto(photo!)
-        if (cancelled) return
-        if (value) setSerial(value)
-        else setError('Штрихкод на фото не считался. Выберите более резкий снимок или введите номер вручную.')
+        if (signal.aborted) return
+        const result = await Promise.race([
+          readBarcodePhoto(photo!, signal, () => { if (!signal.aborted) setReadingText(true) }),
+          new Promise<never>((_resolve, reject) => {
+            timeout = setTimeout(() => reject(new Error('Photo reading timed out')), 25_000)
+          }),
+        ])
+        if (signal.aborted) return
+        if (result) {
+          setSerial(result.value)
+          setPrinted(result.printed)
+        } else {
+          setError('Номер не считался. Снимите одну этикетку крупнее или введите номер вручную.')
+        }
       } catch {
-        if (!cancelled) setError('Не удалось открыть фото. Выберите другой снимок.')
+        if (!signal.aborted) setError('Не удалось обработать снимок. Повторите снимок или введите номер вручную.')
       } finally {
-        if (!cancelled) setPhoto(null)
+        clearTimeout(timeout)
+        if (!signal.aborted) {
+          setPhoto(null)
+          setReadingText(false)
+        }
+        controller.abort()
       }
     }
     void readPhoto()
-    return () => { cancelled = true }
+    return () => {
+      controller.abort()
+      clearTimeout(timeout)
+    }
   }, [photo])
 
   async function adjust(change: CameraConstraints, failure: string) {
@@ -224,25 +220,44 @@ export function SerialInput({ initial, required }: { initial?: string; required?
     void adjust(change, 'Эта камера не смогла перефокусироваться. Попробуйте другую камеру или сделайте снимок.')
   }
 
-  async function readStill() {
+  function processPhoto(image: Blob) {
+    setCamera(false)
+    setError('')
+    setPrinted(false)
+    setReadingText(false)
+    setPhoto(image)
+  }
+
+  async function takePhoto() {
     const active = track.current
-    if (!active || !options.still || adjusting || readingStill) return
+    const preview = video.current
+    if (!active || !preview || adjusting || readingStill) return
     setReadingStill(true)
     setError('')
     try {
-      const image = await new options.still(active).takePhoto()
-      if (track.current !== active) return
-      const { readBarcodePhoto } = await import('./barcode-reader')
-      const value = await readBarcodePhoto(image)
-      if (track.current !== active) return
-      if (value) {
-        setSerial(value)
-        setCamera(false)
-      } else {
-        setError('На кадре штрихкод не считался. Попробуйте «Сделать снимок».')
+      // Keep the preview frame available when the WebView cannot take a full-resolution photo.
+      const frame = document.createElement('canvas')
+      frame.width = preview.videoWidth
+      frame.height = preview.videoHeight
+      frame.getContext('2d')?.drawImage(preview, 0, 0)
+      const ImageCapture = (window as Window & { ImageCapture?: StillCapture }).ImageCapture
+      let image: Blob | null = null
+      if (typeof ImageCapture?.prototype?.takePhoto === 'function') {
+        let timeout: ReturnType<typeof setTimeout> | undefined
+        try {
+          image = await Promise.race([
+            new ImageCapture(active).takePhoto(),
+            new Promise<null>(resolve => { timeout = setTimeout(() => resolve(null), 3500) }),
+          ])
+        } catch {} finally { clearTimeout(timeout) }
       }
+      if (track.current !== active) return
+      if (!image?.size) image = await new Promise(resolve => frame.toBlob(resolve, 'image/jpeg', 0.94))
+      if (track.current !== active) return
+      if (!image?.size) throw new Error('No camera frame')
+      processPhoto(image)
     } catch {
-      if (track.current === active) setError('Камера не смогла снять кадр. Попробуйте «Сделать снимок».')
+      if (track.current === active) setError('Не удалось снять кадр. Попробуйте штатную камеру.')
     } finally {
       if (track.current === active) setReadingStill(false)
     }
@@ -251,17 +266,14 @@ export function SerialInput({ initial, required }: { initial?: string; required?
   function selectPhoto(input: HTMLInputElement) {
     const file = input.files?.[0]
     input.value = ''
-    if (!file) return
-    setCamera(false)
-    setError('')
-    setPhoto(file)
+    if (file) processPhoto(file)
   }
 
   return <>
-    <label>Серийный номер<input name="serial" value={serial} onChange={event => { setPhoto(null); setSerial(event.target.value) }}
+    <label>Серийный номер<input name="serial" value={serial} onChange={event => { setPhoto(null); setReadingText(false); setPrinted(false); setSerial(event.target.value) }}
       placeholder="SN-…" maxLength={120} autoComplete="off" autoCapitalize="off" spellCheck={false}
-      readOnly={Boolean(initial)} required={required} /></label>
-    {!initial && <div className="serial-camera" role="group" aria-label="Сканер штрихкода">
+      readOnly={readOnly} required={required} /></label>
+    {!readOnly && <div className="serial-camera" role="group" aria-label="Сканер штрихкода">
       <input ref={nativePhotoInput} type="file" accept="image/*" capture="environment" hidden
         onChange={event => selectPhoto(event.currentTarget)} />
       <input ref={photoInput} type="file" accept="image/*" hidden onChange={event => selectPhoto(event.currentTarget)} />
@@ -299,15 +311,17 @@ export function SerialInput({ initial, required }: { initial?: string; required?
             disabled={adjusting || readingStill} onClick={() => void adjust({ torch: !torch }, 'Не удалось переключить фонарик.')}>
             <Flashlight size={16} aria-hidden="true" /> Фонарик
           </button>}
-          {options.still && <button type="button" className="secondary" disabled={adjusting || readingStill}
-            onClick={() => void readStill()}>
-            <ScanLine size={16} aria-hidden="true" /> {readingStill ? 'Читаем кадр…' : 'Считать кадр'}
-          </button>}
+
         </div>
-        {previewReady && <small>Держите весь штрихкод в кадре.</small>}
+        {previewReady && <>
+          <small>Поместите в кадр один штрихкод и номер под ним.</small>
+          <button type="button" className="primary" disabled={adjusting || readingStill} onClick={() => void takePhoto()}>
+            <Camera size={18} aria-hidden="true" /> {readingStill ? 'Делаем снимок…' : 'Сфотографировать и распознать'}
+          </button>
+        </>}
       </> : <button type="button" className="secondary serial-open" disabled={Boolean(photo)}
         onClick={() => { setError(''); setCamera(true) }}>
-        <ScanLine size={18} aria-hidden="true" /> Сканировать камерой
+        <ScanLine size={18} aria-hidden="true" /> Открыть камеру
       </button>}
       <div className="serial-photo-actions">
         <button type="button" className="secondary" disabled={Boolean(photo)} onClick={() => {
@@ -315,12 +329,14 @@ export function SerialInput({ initial, required }: { initial?: string; required?
           setCamera(false)
           nativePhotoInput.current?.click()
         }}>
-          <Camera size={16} aria-hidden="true" /> Сделать снимок
+          <Camera size={16} aria-hidden="true" /> Штатная камера
         </button>
         <button type="button" className="secondary" disabled={Boolean(photo)} onClick={() => photoInput.current?.click()}>
-          <ImageIcon size={16} aria-hidden="true" /> {photo ? 'Читаем фото…' : 'Считать с фото'}
+          <ImageIcon size={16} aria-hidden="true" /> Считать с фото
         </button>
       </div>
+      {photo && <small role="status">{readingText ? 'Распознаём напечатанный номер…' : 'Читаем штрихкод со снимка…'}</small>}
+      {printed && <small role="status">Номер распознан с текста. Сверьте его с этикеткой перед сохранением.</small>}
       {error && <p className="form-error" role="alert">{error}</p>}
     </div>}
 

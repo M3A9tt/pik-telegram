@@ -1699,7 +1699,8 @@ test('камера и фото считывают короткие наклон�
   const path = '/api/counters/' + counter.id
   await page.getByRole('button', { name: 'Добавить по штрихкоду' }).click()
   const form = page.getByRole('dialog')
-  await form.getByRole('button', { name: 'Сканировать камерой' }).click()
+  await form.getByRole('button', { name: 'Открыть камеру' }).click()
+  await form.getByRole('button', { name: 'Сфотографировать и распознать' }).click()
   await expect(form.getByLabel('Серийный номер')).toHaveValue(serial)
   await expect(form.locator('video')).toHaveCount(0)
   await form.getByLabel('Серийный номер').clear()
@@ -1711,12 +1712,12 @@ test('камера и фото считывают короткие наклон�
   await form.getByLabel('Серийный номер').clear()
   await expect(form.locator('input[type="file"][capture]')).toHaveAttribute('capture', 'environment')
   const capture = page.waitForEvent('filechooser')
-  await form.getByRole('button', { name: 'Сделать снимок' }).click()
+  await form.getByRole('button', { name: 'Штатная камера' }).click()
   await (await capture).setFiles({ name: 'capture.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo!.split(',')[1], 'base64') })
   await expect(form.getByLabel('Серийный номер')).toHaveValue(serial)
   await form.getByLabel('Серийный номер').clear()
-  await form.getByRole('button', { name: 'Сканировать камерой' }).click()
-  await form.getByRole('button', { name: 'Считать кадр' }).click()
+  await form.getByRole('button', { name: 'Открыть камеру' }).click()
+  await form.getByRole('button', { name: 'Сфотографировать и распознать' }).click()
   await expect(form.getByLabel('Серийный номер')).toHaveValue(serial)
   await expect(form.locator('video')).toHaveCount(0)
   await form.getByRole('button', { name: 'Добавить штуку' }).click()
@@ -1739,6 +1740,86 @@ test('камера и фото считывают короткие наклон�
   const counts: Summary = await (await page.request.get('/api/summary?detail=defects&counter=' + counter.id)).json()
   expect([counts.total, counts.good, counts.defects]).toEqual([1, 0, 1])
   expect(counts.defectReports[0].serial).toBe(serial)
+})
+
+test('снимок из видоискателя распознаёт печатный номер, а сохранённый штрихкод можно исправить', async ({ page }) => {
+  const printed = 'SN-4726L00012816'
+  const corrected = 'SN-4726L00012818'
+  await page.addInitScript(serial => {
+    Object.defineProperty(window, 'ImageCapture', { value: undefined })
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 1280
+      canvas.height = 720
+      const context = canvas.getContext('2d')!
+      const draw = () => {
+        context.fillStyle = 'white'
+        context.fillRect(0, 0, canvas.width, canvas.height)
+        context.font = 'bold 62px monospace'
+        context.fillStyle = 'black'
+        context.fillText(serial, 225, 370)
+      }
+      draw()
+      const stream = canvas.captureStream(10)
+      const repaint = setInterval(() => {
+        if (stream.getVideoTracks()[0].readyState === 'ended') clearInterval(repaint)
+        else draw()
+      }, 100)
+      return stream
+    } })
+  }, printed)
+  await open(page, 900100)
+  await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
+  const response = await page.request.post('/api/counters', { data: { name: 'OCR с исправлением штрихкода', target: null } })
+  expect(response.ok()).toBeTruthy()
+  const counter: Counter = await response.json()
+  await page.reload()
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await page.getByRole('button', { name: 'Добавить по штрихкоду' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByRole('button', { name: 'Открыть камеру' }).click()
+  await form.getByRole('button', { name: 'Сфотографировать и распознать' }).click()
+  const serialInput = form.getByLabel('Серийный номер')
+  await expect(serialInput).toHaveValue(printed, { timeout: 18_000 })
+  await expect(form.getByText('Номер распознан с текста.', { exact: false })).toBeVisible()
+  const path = '/api/counters/' + counter.id
+  expect((await (await page.request.get(path)).json()).batch.good).toBe(0)
+  await form.getByRole('button', { name: 'Добавить штуку' }).click()
+  await expect(page.locator('.pending')).toHaveCount(0)
+  const { batch }: CountState = await (await page.request.get(path)).json()
+  expect(batch).toMatchObject({ good: 1, lastItemSerial: printed })
+
+  await page.getByRole('button', { name: 'Брак', exact: true }).click()
+  await form.getByLabel('Что забраковано').fill('Монитор')
+  await form.getByLabel('Что не так').fill('Скол')
+  await form.getByRole('button', { name: 'Подтвердить' }).click()
+  await expect(page.locator('.recent-defect')).toBeVisible()
+  const duplicate = 'SN-OTHER001'
+  expect((await page.request.post(path + '/actions', { data: {
+    kind: 'unit', id: randomUUID(), batchId: batch.id, serial: duplicate, tappedAt: Date.now(),
+  } })).ok()).toBeTruthy()
+  const editPath = '/api/items/' + batch.lastItem + '/serial'
+  const rejected = await page.request.patch(editPath, { data: { expected: printed, serial: duplicate.toLowerCase() } })
+  expect(rejected.status()).toBe(409)
+
+  await page.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await page.getByRole('button', { name: 'Поиск изделия' }).click()
+  await page.getByLabel('Серийный номер').fill(printed)
+  await page.getByRole('button', { name: 'Найти изделие' }).click()
+  await page.getByRole('article').filter({ hasText: counter.name })
+    .getByRole('button', { name: 'Изменить штрихкод' }).click()
+  await expect(serialInput).toHaveValue(printed)
+  await serialInput.fill(corrected)
+  await form.getByRole('button', { name: 'Сохранить штрихкод' }).click()
+  const card = page.getByRole('article').filter({ hasText: corrected })
+  await expect(card).toBeVisible()
+  await card.getByText('История штрихкода').click()
+  await expect(card).toContainText(printed + ' → ' + corrected)
+  const report: Summary = await (await page.request.get('/api/summary?detail=defects&counter=' + counter.id)).json()
+  expect(report.defectReports[0].serial).toBe(corrected)
+  expect([report.good, report.defects]).toEqual([1, 1])
+  const previous = await (await page.request.get('/api/items?serial=' + printed)).json()
+  expect(previous.items).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: batch.lastItem })]))
 })
 
 test('поздний брак по серийному номеру возвращается из ремонта один раз', async ({ page, browser }) => {
@@ -1911,10 +1992,10 @@ test('управление камерой поддерживает повтор�
   await page.locator('.counter-select select').selectOption(counter.id)
   await page.getByRole('button',{name:'Добавить по штрихкоду'}).click()
   const scanner = page.getByRole('group', { name: 'Сканер штрихкода' })
-  await scanner.getByRole('button',{name:'Сканировать камерой'}).click()
+  await scanner.getByRole('button',{name:'Открыть камеру'}).click()
   await expect(page.locator('html')).toHaveAttribute('data-camera-settings',/focusMode.*continuous/)
   await expect(scanner.getByRole('button', { name: 'Выключить камеру' })).toBeVisible()
-  await expect(scanner.getByRole('button', { name: 'Сделать снимок' })).toBeVisible()
+  await expect(scanner.getByRole('button', { name: 'Штатная камера' })).toBeVisible()
   await expect(scanner.getByRole('button', { name: 'Считать с фото' })).toBeVisible()
   await expect(scanner.getByRole('slider')).toHaveCount(0)
   const guide = await scanner.locator('.serial-guide').boundingBox()

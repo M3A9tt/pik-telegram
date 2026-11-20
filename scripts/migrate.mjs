@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
 import { defectListSchema } from '../lib/defect-list-schema.mjs'
 import { defectPositionsSchema } from '../lib/defect-positions-schema.mjs'
+import { serialEditsSchema } from '../lib/serial-edits-schema.mjs'
 import { repairSchema } from '../lib/repair-schema.mjs'
 
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required')
@@ -16,6 +17,7 @@ try {
   migrations.push({ name: 'repair schema reconciliation', sql: repairSchema })
   migrations.push({ name: 'defect numbering by counter', sql: defectListSchema, table: 'defect_list_ranges' })
   migrations.push({ name: 'persistent defect positions', sql: defectPositionsSchema, table: 'defect_list_positions' })
+  migrations.push({ name: 'item serial edits', sql: serialEditsSchema, table: 'item_serial_edits' })
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1
     if ((await db.query('SELECT FROM pik_migrations WHERE version = $1', [version])).rowCount) continue

@@ -122,6 +122,17 @@ export async function defectCode(db: PoolClient, number: string | null) {
   return rows[0]?.code
 }
 
+export async function ensureSerialAvailable(db: PoolClient, counterId: string, serial: string, except?: string) {
+  const existing = await db.query(`
+    SELECT FROM events e JOIN batches b ON b.id=e.batch_id
+    WHERE b.counter_id=$1 AND b.deleted_at IS NULL AND e.kind='unit' AND e.serial IS NOT NULL
+      AND upper(e.serial)=upper($2) AND ($3::uuid IS NULL OR e.id<>$3)
+      AND COALESCE((SELECT SUM(r.good_delta+r.defects_delta) FROM count_correction_entries r WHERE r.source_id=e.id),0)>=0
+    LIMIT 1
+  `, [counterId, serial, except ?? null])
+  if (existing.rowCount) throw new HttpError(409, 'Этот серийный номер уже учтён в счётчике.')
+}
+
 export async function record(db: PoolClient, counterId: string, actor: Member, action: Action) {
   // A tap and a shift transition by the same operator must agree about the break boundary.
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor.id])
@@ -130,12 +141,13 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     [counterId],
   )).rows[0]
   if (!counter) throw new HttpError(404, 'Счётчик не найден')
-  const prior = (await db.query(`SELECT e.actor, e.batch_id, e.kind, e.item_id, e.serial, e.defect_number, b.counter_id, b.close_defect_note
+  const prior = (await db.query(`SELECT e.actor, e.batch_id, e.kind, e.item_id, e.serial, e.defect_number, b.counter_id, b.close_defect_note,
+    (SELECT previous_serial FROM item_serial_edits WHERE item_id=COALESCE(e.item_id,e.id) ORDER BY id LIMIT 1) AS original_serial
     FROM events e JOIN batches b ON b.id = e.batch_id WHERE e.id = $1`, [action.id])).rows[0]
   if (prior) {
     if (prior.counter_id !== counterId || prior.actor !== actor.id || prior.batch_id !== action.batchId ||
         prior.kind !== action.kind || prior.item_id !== (action.itemId ?? null) ||
-        (action.serial !== undefined && prior.serial !== action.serial) ||
+        (action.serial !== undefined && prior.serial !== action.serial && prior.original_serial !== action.serial) ||
         (action.kind === 'close' && prior.close_defect_note !== (action.closure?.defectType ?? null))) {
       throw new HttpError(409, 'Идентификатор действия уже использован')
     }
@@ -182,14 +194,7 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     throw new HttpError(409, 'У последнего тапа уже другой серийный номер.')
   }
   if (serial && (action.kind === 'unit' || !batch.lastItemSerial)) {
-    const existing = await db.query(`
-      SELECT FROM events e JOIN batches b ON b.id=e.batch_id
-      WHERE b.counter_id=$1 AND b.deleted_at IS NULL AND e.kind='unit' AND e.serial IS NOT NULL
-        AND upper(e.serial)=upper($2)
-        AND COALESCE((SELECT SUM(r.good_delta+r.defects_delta) FROM count_correction_entries r WHERE r.source_id=e.id),0)>=0
-      LIMIT 1
-    `, [counterId, serial])
-    if (existing.rowCount) throw new HttpError(409, 'Этот серийный номер уже учтён в счётчике.')
+    await ensureSerialAvailable(db, counterId, serial)
     if (action.kind === 'defect') {
       await db.query('UPDATE events SET serial=$2 WHERE id=$1', [action.itemId, serial])
     }

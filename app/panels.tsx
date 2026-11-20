@@ -78,7 +78,7 @@ export function DefectEditor({ sets, serial, onClose, onSave }: { sets: boolean;
       })
     }}>
       <DefectFields />
-      <SerialInput initial={serial} />
+      <SerialInput initial={serial} readOnly={Boolean(serial)} />
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <div className="dialog-actions">
         <button type="button" className="secondary" onClick={onClose}>Отмена</button>

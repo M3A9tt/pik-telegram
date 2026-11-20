@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg'
-import { defectCode, HttpError, member } from './db'
+import { defectCode, ensureSerialAvailable, HttpError, member } from './db'
 import { findDefect, findReport, resolveTicket } from './defects'
 import type { DefectDetails, ItemHistory, Member, RepairStatus } from './types'
 
@@ -34,7 +34,14 @@ export async function searchItems(db: DB, viewer: Member, filters: { serial?: st
         (SELECT list_number FROM defect_ticket_edits WHERE defect_number=v.defect_number AND unit=0 ORDER BY revision DESC LIMIT 1),
         lower(r.span)) FROM defect_list_ranges r JOIN defect_lists l ON l.key=r.list_key
         WHERE r.defect_number=v.defect_number AND r.first_unit=0) AS defects,
-      COALESCE(fix.history,'[]'::jsonb) AS corrections
+      COALESCE(fix.history,'[]'::jsonb) AS corrections,
+      (b.deleted_at IS NULL AND COALESCE(fix.total,0)>=0 AND ($2::boolean OR ($3::boolean AND u.actor=$4))) AS "canEditSerial",
+      COALESCE((
+        SELECT jsonb_agg(jsonb_build_object('previous',h.previous_serial,'serial',h.serial,'editor',editor.name,'at',h.at)
+          ORDER BY h.id DESC)
+        FROM (SELECT * FROM item_serial_edits e WHERE e.item_id=u.id ORDER BY e.id DESC LIMIT 30) h
+        JOIN members editor ON editor.id=h.actor
+      ), '[]'::jsonb) AS "serialEdits"
     FROM matching u JOIN batches b ON b.id=u.batch_id JOIN counters c ON c.id=b.counter_id JOIN members m ON m.id=u.actor
     LEFT JOIN events v ON v.item_id=u.id AND v.kind='defect'
     LEFT JOIN LATERAL (
@@ -47,6 +54,32 @@ export async function searchItems(db: DB, viewer: Member, filters: { serial?: st
     ORDER BY u.recorded_at DESC,u.seq DESC
   `, [filters.serial ?? null,viewer.role==='admin',viewer.role==='operator',viewer.id,filters.offset,filters.counter ?? null])
   return { items: rows.slice(0,30), more: rows.length>30 }
+}
+
+export async function editItemSerial(db: PoolClient, editor: Member, itemId: string, expected: string | null, serial: string) {
+  const { rows: [item] } = await db.query<Unit>(`
+    SELECT e.batch_id,b.counter_id,e.actor,e.serial FROM events e JOIN batches b ON b.id=e.batch_id
+    WHERE e.id=$1 AND e.kind='unit'
+  `, [itemId])
+  if (!item) throw new HttpError(404, 'Изделие не найдено.')
+  if (editor.role !== 'admin' && (editor.role !== 'operator' || editor.id !== item.actor)) {
+    throw new HttpError(403, 'Серийный номер может исправить автор записи или администратор.')
+  }
+  await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [item.counter_id])
+  const { rows: [current] } = await db.query<{ serial: string | null; removed: boolean }>(`
+    SELECT e.serial, b.deleted_at IS NOT NULL OR COALESCE((
+      SELECT SUM(r.good_delta+r.defects_delta) FROM count_correction_entries r WHERE r.source_id=e.id
+    ),0)<0 AS removed
+    FROM events e JOIN batches b ON b.id=e.batch_id WHERE e.id=$1
+  `, [itemId])
+  if (current.removed) throw new HttpError(409, 'Изделие снято с учёта.')
+  if (current.serial === serial) return { serial }
+  if (current.serial !== expected) throw new HttpError(409, 'Номер уже изменили. Откройте запись снова.')
+  await ensureSerialAvailable(db, item.counter_id, serial, itemId)
+  await db.query('UPDATE events SET serial=$2 WHERE id=$1 OR item_id=$1', [itemId, serial])
+  await db.query('INSERT INTO item_serial_edits(item_id,actor,previous_serial,serial) VALUES ($1,$2,$3,$4)',
+    [itemId, editor.id, current.serial, serial])
+  return { serial }
 }
 
 export async function reportLateDefect(db: PoolClient, author: Member, itemId: string, request: DefectDetails & { id: string }) {

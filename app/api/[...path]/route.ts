@@ -7,7 +7,7 @@ import { correctCount, countHistory } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, transaction } from '../../../lib/db'
 import { editDefect, findDefect, swapDefectNumbers } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
-import { reportLateDefect, searchItems, transitionRepair } from '../../../lib/repair'
+import { editItemSerial, reportLateDefect, searchItems, transitionRepair } from '../../../lib/repair'
 import { ensureRepairSchema } from '../../../lib/repair-readiness'
 import { exportShift, shiftFiles } from '../../../lib/shift-export'
 import { profile } from '../../../lib/profiles'
@@ -67,7 +67,7 @@ async function handle(request: NextRequest, context: Context) {
     if (route === 'health' && method === 'GET') {
       await ensureRepairSchema()
       await database().query(`
-        SELECT 1 FROM members, defect_workflow, defect_accounting_exclusions, defect_list_ranges, defect_list_positions WHERE false
+        SELECT 1 FROM members, defect_workflow, defect_accounting_exclusions, defect_list_ranges, defect_list_positions, item_serial_edits WHERE false
       `)
       return json({ status: 'ok' })
     }
@@ -160,6 +160,13 @@ async function handle(request: NextRequest, context: Context) {
       }).refine(value => Boolean(value.serial) !== Boolean(value.counter))
         .parse(Object.fromEntries(request.nextUrl.searchParams))
       return json(await searchItems(db,user,input))
+    }
+
+    if (path[0] === 'items' && path[2] === 'serial' && path.length === 3 && method === 'PATCH') {
+      const item = id.parse(path[1])
+      const { expected, serial } = z.object({ expected: serialValue.nullable(), serial: serialValue }).parse(await body(request))
+      return json(await transaction(async client =>
+        editItemSerial(client, allow(await member(client, identity.id, true), 'operator'), item, expected, serial)))
     }
 
     if (path[0] === 'items' && path[2] === 'defect' && path.length === 3 && method === 'POST') {

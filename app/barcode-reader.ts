@@ -46,17 +46,22 @@ export function createBarcodeReader() {
   }
 }
 
-export async function readBarcodePhoto(photo: Blob) {
+export async function readBarcodePhoto(photo: Blob, signal: AbortSignal, readingText: () => void) {
   const url = URL.createObjectURL(photo)
   try {
     const image = new Image()
     image.src = url
     await image.decode()
+    signal.throwIfAborted()
     const read = createBarcodeReader()
     for (const angle of barcodeAngles) {
       const value = read(image, angle)
-      if (value) return value
+      if (value) return { value, printed: false }
     }
+    readingText()
+    const { readPrintedSerial } = await import('./serial-ocr')
+    const value = await readPrintedSerial(image, signal)
+    if (value) return { value, printed: true }
   } finally {
     URL.revokeObjectURL(url)
   }

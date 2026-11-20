@@ -33,6 +33,8 @@ export function ActionJournal({ entries,counters,onCounter,onAcknowledge,onClose
 export function ItemSearch({ onDefect }: { onDefect:(code:string)=>void }) {
   const [items,setItems] = useState<ItemHistory[]>([])
   const [active,setActive] = useState<ItemHistory>()
+  const [serialEdit, setSerialEdit] = useState<ItemHistory>()
+  const [replacement, setReplacement] = useState<string>()
   const [searched,setSearched] = useState('')
   const [more,setMore] = useState(false)
   const [busy,setBusy] = useState(false)
@@ -55,7 +57,7 @@ export function ItemSearch({ onDefect }: { onDefect:(code:string)=>void }) {
       const serial=String(new FormData(event.currentTarget).get('serial')).trim()
       if (serial) void search(serial)
     }}>
-      <SerialInput required />
+      <SerialInput required key={replacement ?? ''} initial={replacement} />
       <button className="primary" disabled={busy}>Найти изделие</button>
     </form>
     {error && <p role="alert">{error}</p>}
@@ -66,12 +68,24 @@ export function ItemSearch({ onDefect }: { onDefect:(code:string)=>void }) {
       {item.removed && <div>Снято с учёта</div>}
       {item.defects.map(code=><button className="link-button" key={code} onClick={()=>onDefect(code)}>{code}</button>)}
       {item.canReport && <button className="link-button" onClick={()=>setActive(item)}>Оформить поздний брак</button>}
+      {item.canEditSerial && <button className="link-button" onClick={() => setSerialEdit(item)}>Изменить штрихкод</button>}
+      {item.serialEdits.length > 0 && <details><summary>История штрихкода</summary>
+        <ul>{item.serialEdits.map((edit, index) => <li key={index}>
+          {edit.editor} · {new Date(edit.at).toLocaleString('ru-RU')}
+          <div>{edit.previous ?? 'Номер отсутствовал'} → {edit.serial}</div>
+        </li>)}</ul>
+      </details>}
       {!!item.corrections.length && <details><summary>Правки подсчёта</summary>
         <ul>{item.corrections.map((entry,index)=><li key={index}>{entry.author} · {new Date(entry.at).toLocaleString('ru-RU')}
           <div>{entry.reason} · годные {entry.good}, брак {entry.defects}</div></li>)}</ul>
       </details>}
     </article>)}</div>
     {more && <button className="secondary" disabled={busy} onClick={()=>void search(searched,items.length)}>Ещё изделия</button>}
+    {serialEdit && <SerialEditor item={serialEdit} onClose={() => setSerialEdit(undefined)} onSaved={serial => {
+      setSerialEdit(undefined)
+      setReplacement(serial)
+      void search(serial)
+    }} />}
     {active && <LateDefect key={active.id} item={active} onClose={()=>setActive(undefined)} onSaved={()=>{
       setActive(undefined)
       void search(searched)
@@ -86,13 +100,15 @@ export function PickDefectTap({ counter, onClose, onSaved }: {
   const [result, setResult] = useState<{ items: ItemHistory[]; more: boolean }>()
   const [error, setError] = useState('')
   const [active, setActive] = useState<ItemHistory>()
+  const [serialEdit, setSerialEdit] = useState<ItemHistory>()
+  const [revision, setRevision] = useState(0)
   useEffect(() => {
     let current = true
     void api<{ items: ItemHistory[]; more: boolean }>('items?' + new URLSearchParams({
       counter: counter.id, offset: String(offset),
     })).then(data => { if (current) setResult(data) }).catch(problem => { if (current) setError(message(problem)) })
     return () => { current = false }
-  }, [counter.id, offset])
+  }, [counter.id, offset, revision])
 
   function changePage(next: number) {
     setResult(undefined)
@@ -100,6 +116,11 @@ export function PickDefectTap({ counter, onClose, onSaved }: {
     setOffset(next)
   }
 
+  if (serialEdit) return <SerialEditor item={serialEdit} onClose={() => setSerialEdit(undefined)} onSaved={() => {
+    setSerialEdit(undefined)
+    setResult(undefined)
+    setRevision(current => current + 1)
+  }} />
   if (active) return <LateDefect key={active.id} item={active} onClose={() => setActive(undefined)} onSaved={onSaved} />
   return <Dialog title="Выбрать пик для брака" onClose={onClose}>
     <p>{counter.name}</p>
@@ -114,11 +135,32 @@ export function PickDefectTap({ counter, onClose, onSaved }: {
       {item.removed && <small>Снято с учёта</small>}
       {item.defects.length > 0 && <small>Брак · {item.defects.join(', ')}</small>}
       {item.canReport && <button className="link-button" onClick={() => setActive(item)}>Отметить этот пик как брак</button>}
+      {item.canEditSerial && <button className="link-button" onClick={() => setSerialEdit(item)}>{item.serial ? 'Изменить штрихкод' : 'Добавить штрихкод'}</button>}
     </article>)}</div>
     {(offset > 0 || result?.more) && <div className="pagination">
       <button className="secondary" disabled={offset === 0} onClick={() => changePage(offset - 30)}>Назад</button>
       <button className="secondary" disabled={!result?.more} onClick={() => changePage(offset + 30)}>Ещё пики</button>
     </div>}
+  </Dialog>
+}
+
+function SerialEditor({ item, onClose, onSaved }: { item: ItemHistory; onClose: () => void; onSaved: (serial: string) => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  return <Dialog title="Штрихкод изделия" onClose={onClose}>
+    <form className="form" onSubmit={event => {
+      event.preventDefault()
+      if (busy) return
+      const serial = String(new FormData(event.currentTarget).get('serial') ?? '').trim()
+      setBusy(true)
+      setError('')
+      void api<{ serial: string }>(`items/${item.id}/serial`, 'PATCH', { serial, expected: item.serial })
+        .then(result => onSaved(result.serial)).catch(problem => setError(message(problem))).finally(() => setBusy(false))
+    }}>
+      <SerialInput initial={item.serial ?? undefined} required />
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <button className="primary" disabled={busy}>Сохранить штрихкод</button>
+    </form>
   </Dialog>
 }
 
