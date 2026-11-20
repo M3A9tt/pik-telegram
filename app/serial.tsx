@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { Camera, Focus, Flashlight, Image as ImageIcon, ScanLine, X } from 'lucide-react'
+import { isTelegramAndroid } from '../lib/client'
 import { Dialog } from './dialog'
 
 type CameraCapabilities = MediaTrackCapabilities & { focusMode?: string[]; torch?: boolean | boolean[] }
@@ -54,6 +55,7 @@ async function applyCameraSettings(track: MediaStreamTrack, change: CameraConstr
 export function SerialInput({ initial, required, readOnly = false }: { initial?: string; required?: boolean; readOnly?: boolean }) {
   const [serial, setSerial] = useState(initial ?? '')
   const [camera, setCamera] = useState(false)
+  const [showPhoneCamera, setShowPhoneCamera] = useState(false)
   const [cameraId, setCameraId] = useState('')
   const [cameraDevices, setCameraDevices] = useState<MediaDeviceInfo[]>([])
   const [error, setError] = useState('')
@@ -70,6 +72,12 @@ export function SerialInput({ initial, required, readOnly = false }: { initial?:
   const cameraSettings = useRef<CameraConstraints>({})
   const track = useRef<MediaStreamTrack | null>(null)
   const video = useRef<HTMLVideoElement>(null)
+
+  useEffect(() => {
+    // Telegram on Android routes capture inputs to its file chooser.
+    setShowPhoneCamera(!isTelegramAndroid())
+  }, [])
+
 
   useEffect(() => {
     const preview = video.current
@@ -130,7 +138,7 @@ export function SerialInput({ initial, required, readOnly = false }: { initial?:
       if (stopped) return
       setError(cameraId
         ? 'Не удалось открыть выбранную камеру. Включите сканер снова, чтобы вернуться к автоматическому выбору.'
-        : 'Камера недоступна. Проверьте разрешение или снимите штрихкод штатной камерой.')
+        : 'Камера недоступна. Проверьте разрешение или выберите готовое фото.')
       setCamera(false)
       setCameraId('')
     }
@@ -257,7 +265,7 @@ export function SerialInput({ initial, required, readOnly = false }: { initial?:
       if (!image?.size) throw new Error('No camera frame')
       processPhoto(image)
     } catch {
-      if (track.current === active) setError('Не удалось снять кадр. Попробуйте штатную камеру.')
+      if (track.current === active) setError('Не удалось снять кадр. Повторите попытку или выберите готовое фото.')
     } finally {
       if (track.current === active) setReadingStill(false)
     }
@@ -274,8 +282,8 @@ export function SerialInput({ initial, required, readOnly = false }: { initial?:
       placeholder="SN-…" maxLength={120} autoComplete="off" autoCapitalize="off" spellCheck={false}
       readOnly={readOnly} required={required} /></label>
     {!readOnly && <div className="serial-camera" role="group" aria-label="Сканер штрихкода">
-      <input ref={nativePhotoInput} type="file" accept="image/*" capture="environment" hidden
-        onChange={event => selectPhoto(event.currentTarget)} />
+      {showPhoneCamera && <input ref={nativePhotoInput} type="file" accept="image/*" capture="environment" hidden
+        onChange={event => selectPhoto(event.currentTarget)} />}
       <input ref={photoInput} type="file" accept="image/*" hidden onChange={event => selectPhoto(event.currentTarget)} />
       {camera ? <>
         <div className="serial-view">
@@ -324,15 +332,15 @@ export function SerialInput({ initial, required, readOnly = false }: { initial?:
         <ScanLine size={18} aria-hidden="true" /> Открыть камеру
       </button>}
       <div className="serial-photo-actions">
-        <button type="button" className="secondary" disabled={Boolean(photo)} onClick={() => {
+        {showPhoneCamera && <button type="button" className="secondary" disabled={Boolean(photo)} onClick={() => {
           track.current?.stop()
           setCamera(false)
           nativePhotoInput.current?.click()
         }}>
           <Camera size={16} aria-hidden="true" /> Штатная камера
-        </button>
+        </button>}
         <button type="button" className="secondary" disabled={Boolean(photo)} onClick={() => photoInput.current?.click()}>
-          <ImageIcon size={16} aria-hidden="true" /> Считать с фото
+          <ImageIcon size={16} aria-hidden="true" /> Выбрать фото
         </button>
       </div>
       {photo && <small role="status">{readingText ? 'Распознаём напечатанный номер…' : 'Читаем штрихкод со снимка…'}</small>}

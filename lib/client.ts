@@ -5,6 +5,7 @@ declare global {
     TelegramWebviewProxy?: { postEvent: (event: string, data: string) => void }
     Telegram?: { WebApp?: {
       initData: string
+      platform?: string
       ready: () => void
       expand: () => void
       HapticFeedback?: { impactOccurred: (style: 'soft' | 'light') => void }
@@ -17,9 +18,19 @@ export function telegramLaunchData() {
   if (webApp?.initData) return webApp.initData
 
   // Telegram delivers the signed payload in the launch fragment. The server still verifies it.
+  return telegramLaunchParams().get('tgWebAppData') ?? ''
+}
+
+function telegramLaunchParams() {
   const hash = window.location.hash.slice(1)
   const queryStart = hash.indexOf('?')
-  return new URLSearchParams(queryStart < 0 ? hash : hash.slice(queryStart + 1)).get('tgWebAppData') ?? ''
+  return new URLSearchParams(queryStart < 0 ? hash : hash.slice(queryStart + 1))
+}
+
+export function isTelegramAndroid() {
+  const platform = window.Telegram?.WebApp?.platform || telegramLaunchParams().get('tgWebAppPlatform')
+  return platform === 'android' || (/Android/i.test(navigator.userAgent) &&
+    Boolean(window.TelegramWebviewProxy || /Telegram-Android/i.test(navigator.userAgent)))
 }
 
 export function notifyTelegramReady(initData: string) {
