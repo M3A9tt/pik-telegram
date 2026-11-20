@@ -1390,31 +1390,40 @@ test('брак может отметить только автор послед�
   await Promise.all([admin.close(), colleague.close()])
 })
 
-test('камера считывает Code 128, номер сохраняется в подсчёте и попадает в брак', async ({ page }) => {
-  const serial = 'SN-4726L00012770'
+test('камера и фото считывают короткие наклонные полосы Code 128, номер сохраняется в подсчёте и браке', async ({ page }) => {
+  const serial = 'SN-4726L00012816'
   // Code 128 for the serial above. Uppercase letters are bars and lowercase letters are spaces.
-  const pattern = 'BaAbAdBaCaAcAaCcBaAbBaCbBbAbCaCaBaCaBbCbAaBbCaAbAcBaCaAaCaDaBaBbBbBbBaBbCaBbAbAaBdAbAcBcAaBcCaAaB'
-  await page.addInitScript(bars => {
+  const pattern = 'BaAbAdBaCaAcAaCcBaAbBaCbBbAbCaCaBaCaBbCbAaBbCaAbAcBaCaAaCaDaBaBbBbBbBaBbCbBaAbAbCaBbAaBbAdBcCaAaB'
+  await page.addInitScript(({ bars, serial }) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 960
+    canvas.height = 1280
+    const context = canvas.getContext('2d')!
+    const draw = () => {
+      context.fillStyle = '#666'
+      context.fillRect(0, 0, canvas.width, canvas.height)
+      for (const top of [290, 385]) {
+        context.save()
+        context.translate(150, top)
+        context.rotate(Math.PI * 8 / 180)
+        context.fillStyle = '#eee'
+        context.fillRect(0, 0, 520, 76)
+        context.fillStyle = '#151515'
+        let left = 27
+        for (const bar of bars) {
+          const width = 2.55 * (bar.toLowerCase().charCodeAt(0) - 96)
+          if (bar === bar.toUpperCase()) context.fillRect(left, 8, width, 28)
+          left += width
+        }
+        context.font = 'bold 24px sans-serif'
+        context.fillText(serial, 100, 67)
+        context.restore()
+      }
+    }
+    draw()
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
       value: async () => {
-        const canvas = document.createElement('canvas')
-        canvas.width = 1000
-        canvas.height = 320
-        const context = canvas.getContext('2d')!
-        const draw = () => {
-          context.fillStyle = 'white'
-          context.fillRect(0, 0, 1000, 320)
-          let left = 70
-          for (const bar of bars) {
-            const width = 5 * (bar.toLowerCase().charCodeAt(0) - 96)
-            if (bar === bar.toUpperCase()) {
-              context.fillStyle = 'black'
-              context.fillRect(left, 50, width, 220)
-            }
-            left += width
-          }
-        }
-        draw()
+        document.documentElement.dataset.barcodePhoto = canvas.toDataURL('image/jpeg', 0.85)
         const stream = canvas.captureStream(10)
         const interval = setInterval(() => {
           if (stream.getVideoTracks()[0].readyState === 'ended') clearInterval(interval)
@@ -1423,7 +1432,7 @@ test('камера считывает Code 128, номер сохраняетс�
         return stream
       },
     })
-  }, pattern)
+  }, { bars: pattern, serial })
   await open(page, 900100)
   await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
   const created = await page.request.post('/api/counters', {
@@ -1439,6 +1448,12 @@ test('камера считывает Code 128, номер сохраняетс�
   await form.getByRole('button', { name: 'Сканировать камерой' }).click()
   await expect(form.getByLabel('Серийный номер')).toHaveValue(serial)
   await expect(form.locator('video')).toHaveCount(0)
+  await form.getByLabel('Серийный номер').clear()
+  const photo = await page.locator('html').getAttribute('data-barcode-photo')
+  const chooser = page.waitForEvent('filechooser')
+  await form.getByRole('button', { name: 'Считать с фото' }).click()
+  await (await chooser).setFiles({ name: 'label.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo!.split(',')[1], 'base64') })
+  await expect(form.getByLabel('Серийный номер')).toHaveValue(serial)
   await form.getByRole('button', { name: 'Добавить штуку' }).click()
   await expect(page.locator('.pending')).toHaveCount(0)
   const { batch }: CountState = await (await page.request.get(path)).json()
@@ -1596,11 +1611,12 @@ test('управление камерой включает фокус и фон�
       },100)
       let settings={}
       Object.defineProperties(track,{
-        getCapabilities:{value:()=>({focusMode:['continuous'],torch:true})},
+        getCapabilities:{value:()=>({focusMode:['continuous','single-shot'],torch:true})},
         getConstraints:{value:()=>settings},
         getSettings:{value:()=>settings},
-        applyConstraints:{value:async (value:object)=>{
-          settings={...settings,...value}
+        applyConstraints:{value:async ({advanced, pointsOfInterest: _ignored, ...value}: MediaTrackConstraints & {pointsOfInterest?: object})=>{
+          // This camera accepts the focus point only in an advanced constraint set.
+          settings={...value,...advanced?.[0]}
           document.documentElement.dataset.cameraSettings=JSON.stringify(settings)
         }},
         stop:{value:()=>{
@@ -1622,7 +1638,7 @@ test('управление камерой включает фокус и фон�
   await page.getByRole('button',{name:'Фонарик'}).click()
   await expect(page.getByRole('button',{name:'Фонарик'})).toHaveAttribute('aria-pressed','true')
   await page.getByRole('button',{name:'Сфокусировать камеру'}).click()
-  await expect(page.locator('html')).toHaveAttribute('data-camera-settings',/torch.*true.*pointsOfInterest/)
+  await expect(page.locator('html')).toHaveAttribute('data-camera-settings',/focusMode.*single-shot.*torch.*true.*pointsOfInterest/)
   await page.evaluate(()=>{
     Object.defineProperty(document,'hidden',{configurable:true,value:true})
     document.dispatchEvent(new Event('visibilitychange'))
