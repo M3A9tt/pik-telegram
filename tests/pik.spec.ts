@@ -1039,7 +1039,7 @@ test('массовое закрытие 20 партий записывает о�
   await Promise.all([admin.close(), operator.close()])
 })
 
-test('напоминание о сканере срабатывает при каждом тапе только у включённого счётчика', async ({ page, browser }) => {
+test('напоминание о последних 4 цифрах срабатывает при каждом тапе только у включённого счётчика', async ({ page, browser }) => {
   const admin = await browser.newContext()
   expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
   await enroll(page.context(), admin.request, Date.now(), 'operator', 'Оператор со сканером')
@@ -1048,16 +1048,16 @@ test('напоминание о сканере срабатывает при к�
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Название счётчика').fill('Сканирование')
   await dialog.getByLabel('Режим подсчёта').selectOption('piece')
-  const checkbox = dialog.getByLabel('Напоминать о штрихкоде при каждом тапе')
+  const checkbox = dialog.getByLabel('Напоминать о последних 4 цифрах при каждом тапе')
   await checkbox.check()
   await dialog.getByRole('button', { name: 'Создать счётчик' }).click()
-  await expect(page.locator('.scan-reminder')).toHaveText('Считайте штрихкод сканером')
+  await expect(page.locator('.scan-reminder')).toHaveText('Запишите последние 4 цифры с этикетки')
   const tap = page.getByRole('button', { name: '1 штука' })
   await tap.click()
   await expect(page.locator('.scan-reminder')).toHaveClass(/scan-pulse/)
-  await expect(page.getByText('Годных 1. Считайте штрихкод сканером.', { exact: true })).toHaveCount(1)
+  await expect(page.getByText('Годных 1. Запишите последние 4 цифры с этикетки.', { exact: true })).toHaveCount(1)
   await tap.click()
-  await expect(page.getByText('Годных 2. Считайте штрихкод сканером.', { exact: true })).toHaveCount(1)
+  await expect(page.getByText('Годных 2. Запишите последние 4 цифры с этикетки.', { exact: true })).toHaveCount(1)
   await expect(page.locator('.pending')).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Настройки счётчика' }).click()
@@ -1087,10 +1087,10 @@ test('оператор включает напоминание в правке �
   await expect(page.getByRole('status')).toHaveCount(0)
   await page.getByRole('button', { name: 'Исправить подсчёт' }).click()
   const form = page.getByRole('dialog')
-  const reminder = form.getByRole('checkbox', { name: 'Напоминать о штрихкоде при каждом тапе' })
+  const reminder = form.getByRole('checkbox', { name: 'Напоминать о последних 4 цифрах при каждом тапе' })
   await expect(reminder).not.toBeChecked()
   await reminder.check()
-  await expect(form.getByText('Считайте штрихкод сканером при каждом тапе.')).toBeVisible()
+  await expect(form.getByText('Запишите последние 4 цифры с этикетки при каждом тапе.')).toBeVisible()
   await form.getByLabel('Причина правки').fill('Нужно сканировать каждую этикетку')
   await form.getByRole('button', { name: 'Сохранить правку' }).click()
   await expect(form).toHaveCount(0)
@@ -1104,7 +1104,7 @@ test('оператор включает напоминание в правке �
   await expect(page.getByRole('heading', { name })).toBeVisible()
   await expect(page.getByText('Начало смены', { exact: true })).toBeVisible()
   await expect(page.getByText('Добавление единицы')).toBeVisible()
-  await expect(page.getByText('Напоминание о штрихкоде включено')).toBeVisible()
+  await expect(page.getByText('Напоминание о последних 4 цифрах включено')).toBeVisible()
   expect((await page.request.get('/api/profiles/900100')).status()).toBe(404)
 
   const adminPage = await admin.newPage()
@@ -1114,7 +1114,7 @@ test('оператор включает напоминание в правке �
     .getByRole('button', { name: 'Профиль сотрудника', exact: true }).click()
   await expect(adminPage.getByRole('heading', { name: 'Профиль сотрудника' })).toBeVisible()
   await expect(adminPage.getByRole('heading', { name })).toBeVisible()
-  await expect(adminPage.getByText('Напоминание о штрихкоде включено')).toBeVisible()
+  await expect(adminPage.getByText('Напоминание о последних 4 цифрах включено')).toBeVisible()
   await admin.close()
 })
 
@@ -1306,31 +1306,23 @@ test('старый брак редактируется по номеру с от
   await firstCard.getByRole('button', { name: 'Редактировать' }).click()
   const editor = page.getByRole('dialog')
   await editor.getByLabel('Номер брака').fill(newCode)
-  await editor.getByLabel('Серийный номер').fill('SN-GROUP0001')
+  await editor.getByLabel('Последние 4 цифры серийного номера').fill('0001')
   await editor.getByLabel('Что забраковано').fill(data.subject)
   await editor.getByLabel('Что не так').fill(data.detail)
   await editor.getByLabel('Статус').selectOption('closed')
   await editor.getByRole('button', { name: 'Сохранить запись' }).click()
   await expect(match.getByText('Закрыт', { exact: true })).toBeVisible()
   await expect(match.getByText(data.detail)).toBeVisible()
-  await expect(match).toContainText('SN-GROUP0001')
+  await expect(match).toContainText('0001')
   await expect(otherCard.getByText('Открыт', { exact: true })).toBeVisible()
 
   const closed: DefectTicket = await (await admin.request.get(ticketPath)).json()
   expect(closed).toMatchObject({
-    code: newCode, originalCode: first.code, memberName: author, subject: data.subject, serial: 'SN-GROUP0001', closed: true, revision: 1,
-    history: [{ editorName: author, before: { subject: null, closed: false, code: first.code }, after: { detail: data.detail, closed: true, code: newCode, serial: 'SN-GROUP0001' } }],
+    code: newCode, originalCode: first.code, memberName: author, subject: data.subject, serial: '0001', closed: true, revision: 1,
+    history: [{ editorName: author, before: { subject: null, closed: false, code: first.code }, after: { detail: data.detail, closed: true, code: newCode, serial: '0001' } }],
   })
   const other: DefectTicket = await (await page.request.get('/api/defects/' + encodeURIComponent(second.code))).json()
   expect(other).toMatchObject({ code: second.code, subject: null, serial: null, closed: false, revision: 0, history: [] })
-  const duplicateSerial = await admin.request.patch('/api/defects/' + encodeURIComponent(second.code), {
-    data: { ...data, serial: 'sn-group0001' },
-  })
-  expect(duplicateSerial.status()).toBe(409)
-  const duplicateTap = await page.request.post(path + '/actions', { data: {
-    id: randomUUID(), batchId: state.batch.id, kind: 'unit', serial: 'SN-GROUP0001', tappedAt: Date.now(),
-  } })
-  expect(duplicateTap.status()).toBe(409)
   const newPath = '/api/defects/' + encodeURIComponent(newCode)
   expect(await (await admin.request.get(newPath)).json()).toEqual(closed)
   expect(await (await admin.request.get('/api/defects/' + encodeURIComponent(newCode.toLowerCase()))).json()).toEqual(closed)
@@ -1349,7 +1341,7 @@ test('старый брак редактируется по номеру с от
   await expect(editor.getByText('Запись открыта повторно')).toBeVisible()
   await expect(editor.locator('.defect-history').getByText(colleagueName, { exact: true })).toBeVisible()
   await expect(editor.getByText('Запись закрыта', { exact: true })).toBeVisible()
-  await expect(editor.getByText('Серийный номер · Не указан → SN-GROUP0001')).toBeVisible()
+  await expect(editor.getByText('Серийный номер · Не указан → 0001')).toBeVisible()
   await expect(editor.getByText('Номер брака · ' + first.code + ' → ' + newCode)).toBeVisible()
   await editor.getByRole('button', { name: 'Закрыть', exact: true }).click()
   await page.getByLabel('Номер брака').fill(first.code)
@@ -1645,211 +1637,86 @@ test('итог за смену учитывает обе границы, сме�
 
 })
 
-test('камера и фото считывают короткие наклонные полосы Code 128, номер сохраняется в подсчёте и браке', async ({ page }) => {
-  const serial = 'SN-4726L00012816'
-  // Code 128 for the serial above. Uppercase letters are bars and lowercase letters are spaces.
-  const pattern = 'BaAbAdBaCaAcAaCcBaAbBaCbBbAbCaCaBaCaBbCbAaBbCaAbAcBaCaAaCaDaBaBbBbBbBaBbCbBaAbAbCaBbAaBbAdBcCaAaB'
-  await page.addInitScript(({ bars, serial }) => {
-    const canvas = document.createElement('canvas')
-    canvas.width = 960
-    canvas.height = 1280
-    const context = canvas.getContext('2d')!
-    const draw = () => {
-      context.fillStyle = '#666'
-      context.fillRect(0, 0, canvas.width, canvas.height)
-      for (const top of [290, 385]) {
-        context.save()
-        context.translate(150, top)
-        context.rotate(Math.PI * 8 / 180)
-        context.fillStyle = '#eee'
-        context.fillRect(0, 0, 520, 76)
-        context.fillStyle = '#151515'
-        let left = 27
-        for (const bar of bars) {
-          const width = 2.55 * (bar.toLowerCase().charCodeAt(0) - 96)
-          if (bar === bar.toUpperCase()) context.fillRect(left, 8, width, 28)
-          left += width
-        }
-        context.font = 'bold 24px sans-serif'
-        context.fillText(serial, 100, 67)
-        context.restore()
-      }
-    }
-    draw()
-    let opens = 0
-    Object.defineProperty(window, 'ImageCapture', { value: class {
-      takePhoto() {
-        return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9))
-      }
-    } })
-    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-      value: async () => {
-        document.documentElement.dataset.barcodePhoto = canvas.toDataURL('image/jpeg', 0.85)
-        opens++
-        const live = opens === 1 ? canvas : document.createElement('canvas')
-        const context = live.getContext('2d')!
-        const stream = live.captureStream(10)
-        const interval = setInterval(() => {
-          if (stream.getVideoTracks()[0].readyState === 'ended') clearInterval(interval)
-          else if (live === canvas) draw()
-          else context.fillRect(0, 0, live.width, live.height)
-        }, 100)
-        return stream
-      },
-    })
-  }, { bars: pattern, serial })
+test('четыре цифры сохраняются и редактируются в подсчёте и браке, поиск находит все совпадения', async ({ page }) => {
   await open(page, 900100)
   await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
-  const created = await page.request.post('/api/counters', {
-    data: { name: 'Подсчёт с серийным номером', target: null },
-  })
-  expect(created.ok(), await created.text()).toBeTruthy()
-  const counter: Counter = await created.json()
-  await page.reload()
-  await page.locator('.counter-select select').selectOption(counter.id)
-  const path = '/api/counters/' + counter.id
-  await page.getByRole('button', { name: 'Добавить по штрихкоду' }).click()
-  const form = page.getByRole('dialog')
-  await form.getByRole('button', { name: 'Открыть камеру' }).click()
-  await form.getByRole('button', { name: 'Сфотографировать и распознать' }).click()
-  await expect(form.getByLabel('Серийный номер')).toHaveValue(serial)
-  await expect(form.locator('video')).toHaveCount(0)
-  await form.getByLabel('Серийный номер').clear()
-  const photo = await page.locator('html').getAttribute('data-barcode-photo')
-  const chooser = page.waitForEvent('filechooser')
-  await form.getByRole('button', { name: 'Выбрать фото' }).click()
-  await (await chooser).setFiles({ name: 'label.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo!.split(',')[1], 'base64') })
-  await expect(form.getByLabel('Серийный номер')).toHaveValue(serial)
-  await form.getByLabel('Серийный номер').clear()
-  await expect(form.locator('input[type="file"][capture]')).toHaveAttribute('capture', 'environment')
-  const capture = page.waitForEvent('filechooser')
-  await form.getByRole('button', { name: 'Штатная камера' }).click()
-  await (await capture).setFiles({ name: 'capture.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo!.split(',')[1], 'base64') })
-  await expect(form.getByLabel('Серийный номер')).toHaveValue(serial)
-  await form.getByLabel('Серийный номер').clear()
-  await form.getByRole('button', { name: 'Открыть камеру' }).click()
-  await form.getByRole('button', { name: 'Сфотографировать и распознать' }).click()
-  await expect(form.getByLabel('Серийный номер')).toHaveValue(serial)
-  await expect(form.locator('video')).toHaveCount(0)
-  await form.getByRole('button', { name: 'Добавить штуку' }).click()
-  await expect(page.locator('.pending')).toHaveCount(0)
-  const { batch }: CountState = await (await page.request.get(path)).json()
-  expect(batch).toMatchObject({ good: 1, lastItemSerial: serial })
-  expect((await page.request.post(path + '/actions', { data: {
-    id: randomUUID(), batchId: batch.id, kind: 'unit', serial: serial.toLowerCase(), tappedAt: Date.now(),
-  } })).status()).toBe(409)
-
-  await page.getByRole('button', { name: 'Брак', exact: true }).click()
-  await expect(form.getByLabel('Серийный номер')).toHaveValue(serial)
-  await form.getByLabel('Что забраковано').fill('Экран')
-  await form.getByLabel('Что не так').fill('Скол')
-  await form.getByRole('button', { name: 'Подтвердить', exact: true }).click()
-  const notice = page.locator('.recent-defect')
-  await expect(notice).toBeVisible()
-  await notice.getByRole('button', { name: 'Отчёт о браке' }).click()
-  await expect(page.getByRole('article').filter({ hasText: 'Экран' })).toContainText(serial)
-  const counts: Summary = await (await page.request.get('/api/summary?detail=defects&counter=' + counter.id)).json()
-  expect([counts.total, counts.good, counts.defects]).toEqual([1, 0, 1])
-  expect(counts.defectReports[0].serial).toBe(serial)
-})
-
-test('снимок из видоискателя распознаёт печатный номер, а сохранённый штрихкод можно исправить', async ({ page }) => {
-  const printed = 'SN-4726L00012816'
-  const corrected = 'SN-4726L00012818'
-  await page.addInitScript(serial => {
-    Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Linux; Android 16) Telegram-Android' })
-    window.TelegramWebviewProxy = { postEvent() {} }
-    Object.defineProperty(window, 'ImageCapture', { value: undefined })
-    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
-      const canvas = document.createElement('canvas')
-      canvas.width = 1280
-      canvas.height = 720
-      const context = canvas.getContext('2d')!
-      const draw = () => {
-        context.fillStyle = 'white'
-        context.fillRect(0, 0, canvas.width, canvas.height)
-        context.font = 'bold 62px monospace'
-        context.fillStyle = 'black'
-        context.fillText(serial, 225, 370)
-      }
-      draw()
-      const stream = canvas.captureStream(10)
-      const repaint = setInterval(() => {
-        if (stream.getVideoTracks()[0].readyState === 'ended') clearInterval(repaint)
-        else draw()
-      }, 100)
-      return stream
-    } })
-  }, printed)
-  await open(page, 900100)
-  await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
-  const response = await page.request.post('/api/counters', { data: { name: 'OCR с исправлением штрихкода', target: null } })
+  const response = await page.request.post('/api/counters', { data: { name: 'Мониторы с коротким номером', target: null } })
   expect(response.ok()).toBeTruthy()
   const counter: Counter = await response.json()
+  const path = '/api/counters/' + counter.id
   await page.reload()
   await page.locator('.counter-select select').selectOption(counter.id)
-  await page.getByRole('button', { name: 'Добавить по штрихкоду' }).click()
+  await page.getByRole('button', { name: 'Добавить с 4 цифрами' }).click()
   const form = page.getByRole('dialog')
-  await expect(form.getByRole('button', { name: 'Штатная камера' })).toHaveCount(0)
-  await expect(form.getByRole('button', { name: 'Выбрать фото' })).toBeVisible()
-  await expect(form.locator('input[type="file"][capture]')).toHaveCount(0)
-  await form.getByRole('button', { name: 'Открыть камеру' }).click()
-  await form.getByRole('button', { name: 'Сфотографировать и распознать' }).click()
-  const serialInput = form.getByLabel('Серийный номер')
-  await expect(serialInput).toHaveValue(printed, { timeout: 18_000 })
-  await expect(form.getByText('Номер распознан с текста.', { exact: false })).toBeVisible()
-  const path = '/api/counters/' + counter.id
-  expect((await (await page.request.get(path)).json()).batch.good).toBe(0)
-  await form.getByRole('button', { name: 'Добавить штуку' }).click()
+  const input = form.getByLabel('Последние 4 цифры серийного номера')
+  const add = form.getByRole('button', { name: 'Добавить штуку' })
+  await expect(input).toHaveAttribute('inputmode', 'numeric')
+  await expect(form.locator('video, input[type="file"]')).toHaveCount(0)
+  await input.fill('012')
+  await add.click()
+  await expect(form).toBeVisible()
+  await input.fill('0123')
+  await add.click()
   await expect(page.locator('.pending')).toHaveCount(0)
   const { batch }: CountState = await (await page.request.get(path)).json()
-  expect(batch).toMatchObject({ good: 1, lastItemSerial: printed })
+  expect(batch).toMatchObject({ good: 1, lastItemSerial: '0123' })
 
   await page.getByRole('button', { name: 'Брак', exact: true }).click()
+  await expect(input).toHaveValue('0123')
   await form.getByLabel('Что забраковано').fill('Монитор')
   await form.getByLabel('Что не так').fill('Скол')
   await form.getByRole('button', { name: 'Подтвердить' }).click()
   await expect(page.locator('.recent-defect')).toBeVisible()
-  const duplicate = 'SN-OTHER001'
-  expect((await page.request.post(path + '/actions', { data: {
-    kind: 'unit', id: randomUUID(), batchId: batch.id, serial: duplicate, tappedAt: Date.now(),
-  } })).ok()).toBeTruthy()
-  const editPath = '/api/items/' + batch.lastItem + '/serial'
-  const rejected = await page.request.patch(editPath, { data: { expected: printed, serial: duplicate.toLowerCase() } })
-  expect(rejected.status()).toBe(409)
+
+  const legacy = 'SN-MONITOR000123'
+  const legacyId = randomUUID()
+  for (const [id, serial] of [[legacyId, legacy], [randomUUID(), '0123']]) {
+    const added = await page.request.post(path + '/actions', { data: {
+      kind: 'unit', id, batchId: batch.id, serial, tappedAt: Date.now(),
+    } })
+    expect(added.ok(), await added.text()).toBeTruthy()
+  }
+  const duplicate = await page.request.patch('/api/items/' + batch.lastItem + '/serial', {
+    data: { expected: '0123', serial: legacy.toLowerCase() },
+  })
+  expect(duplicate.status()).toBe(409)
 
   await page.getByRole('button', { name: 'Сводка', exact: true }).click()
   await page.getByRole('button', { name: 'Поиск изделия' }).click()
-  await page.getByLabel('Серийный номер').fill(printed)
+  await page.getByLabel('Последние 4 цифры серийного номера').fill('0123')
   await page.getByRole('button', { name: 'Найти изделие' }).click()
-  await page.getByRole('article').filter({ hasText: counter.name })
-    .getByRole('button', { name: 'Изменить штрихкод' }).click()
-  await expect(serialInput).toHaveValue(printed)
-  await serialInput.fill(corrected)
-  await form.getByRole('button', { name: 'Сохранить штрихкод' }).click()
-  const card = page.getByRole('article').filter({ hasText: corrected })
-  await expect(card).toBeVisible()
-  await card.getByText('История штрихкода').click()
-  await expect(card).toContainText(printed + ' → ' + corrected)
-  const report: Summary = await (await page.request.get('/api/summary?detail=defects&counter=' + counter.id)).json()
-  expect(report.defectReports[0].serial).toBe(corrected)
-  expect([report.good, report.defects]).toEqual([1, 1])
-  const previous = await (await page.request.get('/api/items?serial=' + printed)).json()
-  expect(previous.items).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: batch.lastItem })]))
+  const cards = page.getByRole('article').filter({ hasText: counter.name })
+  await expect(cards).toHaveCount(3)
+  const legacyCard = cards.filter({ hasText: legacy })
+  await legacyCard.getByRole('button', { name: 'Изменить 4 цифры' }).click()
+  await expect(input).toHaveValue('0123')
+  await form.getByRole('button', { name: 'Сохранить номер' }).click()
+  await expect(legacyCard).toBeVisible()
+  expect((await (await page.request.get('/api/items?serial=' + legacy)).json()).items)
+    .toMatchObject([{ id: legacyId, serial: legacy, serialEdits: [] }])
 
+  const summaryPath = '/api/summary?detail=defects&counter=' + counter.id
+  const report: Summary = await (await page.request.get(summaryPath)).json()
   const defectCode = report.defectReports[0].code
-  await card.getByRole('button', { name: defectCode }).click()
-  const finalSerial = 'SN-4726L00012819'
-  await expect(form.getByLabel('Серийный номер')).toHaveValue(corrected)
-  await form.getByLabel('Серийный номер').fill(finalSerial)
+  const linkedCard = cards.filter({ has: page.getByRole('button', { name: defectCode, exact: true }) })
+  await linkedCard.getByRole('button', { name: 'Изменить 4 цифры' }).click()
+  await input.fill('0456')
+  await form.getByRole('button', { name: 'Сохранить номер' }).click()
+  await linkedCard.getByText('История серийного номера').click()
+  await expect(linkedCard).toContainText('0123 → 0456')
+  await linkedCard.getByRole('button', { name: defectCode, exact: true }).click()
+  await expect(input).toHaveValue('0456')
+  await input.fill('0789')
   await form.getByRole('button', { name: 'Сохранить запись' }).click()
   await expect(form).toHaveCount(0)
   const ticket = await (await page.request.get('/api/defects/' + encodeURIComponent(defectCode))).json()
-  expect(ticket).toMatchObject({ serial: finalSerial, history: [
-    expect.objectContaining({ before: expect.objectContaining({ serial: corrected }), after: expect.objectContaining({ serial: finalSerial }) }),
+  expect(ticket).toMatchObject({ serial: '0789', history: [
+    expect.objectContaining({ before: expect.objectContaining({ serial: '0456' }), after: expect.objectContaining({ serial: '0789' }) }),
   ] })
-  const found = await (await page.request.get('/api/items?serial=' + finalSerial)).json()
-  expect(found.items).toMatchObject([expect.objectContaining({ id: batch.lastItem, serial: finalSerial })])
+  const found = await (await page.request.get('/api/items?serial=0789')).json()
+  expect(found.items).toMatchObject([{ id: batch.lastItem, serial: '0789' }])
+  const after: Summary = await (await page.request.get(summaryPath)).json()
+  expect([after.good, after.defects]).toEqual([2, 1])
 })
 
 test('поздний брак по серийному номеру возвращается из ремонта один раз', async ({ page, browser }) => {
@@ -1969,82 +1836,4 @@ test('ремонт одной единицы группового брака н�
   expect([final.good,final.defects,final.total]).toEqual([1,1,2])
   expect(final.defectReports.map(x=>[x.code,x.status])).toEqual([[first.code,'good'],[second.code,'new']])
   expect(await (await page.request.get('/api/defects/'+encodeURIComponent(third.code))).json()).toMatchObject({removed:true})
-})
-
-test('управление камерой поддерживает повторный фокус, переключение объектива и фонарик', async ({page})=>{
-  await page.addInitScript(()=>{
-    Object.defineProperty(navigator.mediaDevices,'getSupportedConstraints',{value:()=>({pointsOfInterest:true})})
-    Object.defineProperty(navigator.mediaDevices,'enumerateDevices',{value:async()=>[
-      {kind:'videoinput',deviceId:'wide',label:'Широкоугольная'},
-      {kind:'videoinput',deviceId:'main',label:'Основная'},
-    ]})
-    Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async({video}:MediaStreamConstraints)=>{
-      const requested = typeof video === 'object' && typeof video.deviceId === 'object' && 'exact' in video.deviceId
-        ? String(video.deviceId.exact) : 'auto'
-      document.documentElement.dataset.cameraDevice = requested
-      const canvas=document.createElement('canvas')
-      canvas.width=320
-      canvas.height=240
-      const stream=canvas.captureStream(10)
-      const track=stream.getVideoTracks()[0]
-      const context=canvas.getContext('2d')!
-      const painting=setInterval(()=>{
-        if(track.readyState==='ended') clearInterval(painting)
-        else context.fillRect(0,0,320,240)
-      },100)
-      let settings={}
-      Object.defineProperties(track,{
-        getCapabilities:{value:()=>({
-          focusMode:['continuous','single-shot','manual'],focusDistance:{min:0,max:5,step:1},torch:true,
-        })},
-        getConstraints:{value:()=>settings},
-        getSettings:{value:()=>settings},
-        applyConstraints:{value:async ({advanced, pointsOfInterest: _ignored, ...value}: MediaTrackConstraints & {pointsOfInterest?: object})=>{
-          // This camera accepts the focus point only in an advanced constraint set.
-          settings={...value,...advanced?.[0]}
-          const data=document.documentElement.dataset
-          data.cameraSettings=JSON.stringify(settings)
-          const mode = (settings as {focusMode?: string}).focusMode
-          if (mode) data.cameraModes=(data.cameraModes ?? '') + ' ' + mode
-        }},
-        stop:{value:()=>{
-          document.documentElement.dataset.cameraStopped=requested
-          MediaStreamTrack.prototype.stop.call(track)
-        }},
-      })
-      return stream
-    }})
-  })
-  await open(page,900100)
-  await expect(page.getByRole('button',{name:'Новый счётчик'})).toBeVisible()
-  const counter: Counter=await (await page.request.post('/api/counters',{data:{name:'Проверка фонарика',target:null}})).json()
-  await page.reload()
-  await page.locator('.counter-select select').selectOption(counter.id)
-  await page.getByRole('button',{name:'Добавить по штрихкоду'}).click()
-  const scanner = page.getByRole('group', { name: 'Сканер штрихкода' })
-  await scanner.getByRole('button',{name:'Открыть камеру'}).click()
-  await expect(page.locator('html')).toHaveAttribute('data-camera-settings',/focusMode.*continuous/)
-  await expect(scanner.getByRole('button', { name: 'Выключить камеру' })).toBeVisible()
-  await expect(scanner.getByRole('button', { name: 'Штатная камера' })).toBeVisible()
-  await expect(scanner.getByRole('button', { name: 'Выбрать фото' })).toBeVisible()
-  await expect(scanner.getByRole('slider')).toHaveCount(0)
-  const guide = await scanner.locator('.serial-guide').boundingBox()
-  const view = await scanner.locator('.serial-view').boundingBox()
-  expect(guide?.width).toBeCloseTo(Math.min(view!.width * 0.46, 172) - 10, 0)
-  await scanner.getByRole('button',{name:'Фонарик'}).click()
-  await expect(scanner.getByRole('button',{name:'Фонарик'})).toHaveAttribute('aria-pressed','true')
-  await scanner.getByRole('button',{name:'Автофокус'}).click()
-  await expect(page.locator('html')).toHaveAttribute('data-camera-settings',/focusMode.*single-shot.*torch.*true.*pointsOfInterest/)
-  await scanner.getByRole('button',{name:'Автофокус'}).click()
-  await expect(page.locator('html')).toHaveAttribute('data-camera-modes',/single-shot continuous continuous single-shot/)
-  await expect(page.locator('html')).not.toHaveAttribute('data-camera-settings',/focusDistance|manual/)
-  await scanner.getByRole('combobox',{name:'Камера',exact:true}).selectOption('main')
-  await expect(page.locator('html')).toHaveAttribute('data-camera-stopped','auto')
-  await expect(page.locator('html')).toHaveAttribute('data-camera-device','main')
-  await page.evaluate(()=>{
-    Object.defineProperty(document,'hidden',{configurable:true,value:true})
-    document.dispatchEvent(new Event('visibilitychange'))
-  })
-  await expect(page.locator('video')).toHaveCount(0)
-  await expect(page.locator('html')).toHaveAttribute('data-camera-stopped','main')
 })

@@ -123,6 +123,8 @@ export async function defectCode(db: PoolClient, number: string | null) {
 }
 
 export async function ensureSerialAvailable(db: PoolClient, counterId: string, serial: string, except?: string, defect?: { number: string; unit: number }) {
+  // Four-digit suffixes can belong to different products.
+  if (/^[0-9]{4}$/.test(serial)) return
   const existing = await db.query(`
     SELECT FROM events e JOIN batches b ON b.id=e.batch_id
     WHERE b.counter_id=$1 AND b.deleted_at IS NULL AND e.kind='unit' AND e.serial IS NOT NULL

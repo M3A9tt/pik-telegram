@@ -5,7 +5,7 @@ import type { RejectedAction } from '../lib/action-store'
 import { api, message } from '../lib/client'
 import { repairStatuses, type Counter, type DefectTicket, type ItemHistory, type Member } from '../lib/types'
 import { Dialog } from './dialog'
-import { SerialInput } from './serial'
+import { lastSerialDigits, SerialInput } from './serial'
 
 export function ActionJournal({ entries,counters,onCounter,onAcknowledge,onClose }: {
   entries: RejectedAction[]; counters: Counter[]; onCounter:(id:string)=>void
@@ -63,13 +63,13 @@ export function ItemSearch({ onDefect }: { onDefect:(code:string)=>void }) {
     {error && <p role="alert">{error}</p>}
     {searched && !items.length && <p>Совпадений не найдено.</p>}
     <div className="list">{items.map(item=><article className="card operation-card" key={item.id}>
-      <b>{item.serial} · {item.counter} · партия №{item.batch}</b>
-      <div>{item.operator} · {new Date(item.at).toLocaleString('ru-RU')}</div>
+      <b>{item.serial} · {item.counter} · пик №{item.number}</b>
+      <div>{item.operator} · {new Date(item.at).toLocaleString('ru-RU')}{item.mode === 'batch' && ` · Партия №${item.batch}`}</div>
       {item.removed && <div>Снято с учёта</div>}
       {item.defects.map(code=><button className="link-button" key={code} onClick={()=>onDefect(code)}>{code}</button>)}
       {item.canReport && <button className="link-button" onClick={()=>setActive(item)}>Оформить поздний брак</button>}
-      {item.canEditSerial && <button className="link-button" onClick={() => setSerialEdit(item)}>Изменить штрихкод</button>}
-      {item.serialEdits.length > 0 && <details><summary>История штрихкода</summary>
+      {item.canEditSerial && <button className="link-button" onClick={() => setSerialEdit(item)}>Изменить 4 цифры</button>}
+      {item.serialEdits.length > 0 && <details><summary>История серийного номера</summary>
         <ul>{item.serialEdits.map((edit, index) => <li key={index}>
           {edit.editor} · {new Date(edit.at).toLocaleString('ru-RU')}
           <div>{edit.previous ?? 'Номер отсутствовал'} → {edit.serial}</div>
@@ -83,8 +83,9 @@ export function ItemSearch({ onDefect }: { onDefect:(code:string)=>void }) {
     {more && <button className="secondary" disabled={busy} onClick={()=>void search(searched,items.length)}>Ещё изделия</button>}
     {serialEdit && <SerialEditor item={serialEdit} onClose={() => setSerialEdit(undefined)} onSaved={serial => {
       setSerialEdit(undefined)
-      setReplacement(serial)
-      void search(serial)
+      const digits = lastSerialDigits(serial)
+      setReplacement(digits)
+      void search(digits || serial)
     }} />}
     {active && <LateDefect key={active.id} item={active} onClose={()=>setActive(undefined)} onSaved={()=>{
       setActive(undefined)
@@ -135,7 +136,7 @@ export function PickDefectTap({ counter, onClose, onSaved }: {
       {item.removed && <small>Снято с учёта</small>}
       {item.defects.length > 0 && <small>Брак · {item.defects.join(', ')}</small>}
       {item.canReport && <button className="link-button" onClick={() => setActive(item)}>Отметить этот пик как брак</button>}
-      {item.canEditSerial && <button className="link-button" onClick={() => setSerialEdit(item)}>{item.serial ? 'Изменить штрихкод' : 'Добавить штрихкод'}</button>}
+      {item.canEditSerial && <button className="link-button" onClick={() => setSerialEdit(item)}>{item.serial ? 'Изменить 4 цифры' : 'Добавить 4 цифры'}</button>}
     </article>)}</div>
     {(offset > 0 || result?.more) && <div className="pagination">
       <button className="secondary" disabled={offset === 0} onClick={() => changePage(offset - 30)}>Назад</button>
@@ -147,7 +148,7 @@ export function PickDefectTap({ counter, onClose, onSaved }: {
 function SerialEditor({ item, onClose, onSaved }: { item: ItemHistory; onClose: () => void; onSaved: (serial: string) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  return <Dialog title="Штрихкод изделия" onClose={onClose}>
+  return <Dialog title="Серийный номер изделия" onClose={onClose}>
     <form className="form" onSubmit={event => {
       event.preventDefault()
       if (busy) return
@@ -159,7 +160,7 @@ function SerialEditor({ item, onClose, onSaved }: { item: ItemHistory; onClose: 
     }}>
       <SerialInput initial={item.serial ?? undefined} required />
       {error && <p className="form-error" role="alert">{error}</p>}
-      <button className="primary" disabled={busy}>Сохранить штрихкод</button>
+      <button className="primary" disabled={busy}>Сохранить номер</button>
     </form>
   </Dialog>
 }
@@ -184,7 +185,7 @@ function LateDefect({ item,onClose,onSaved }: { item:ItemHistory; onClose:()=>vo
     }}>
       <label>Что забраковано<input name="subject" maxLength={80} required /></label>
       <label>Что не так<textarea name="detail" maxLength={300} required /></label>
-      {!item.serial && <SerialInput compact />}
+      {!item.serial && <SerialInput />}
       {error && <p role="alert">{error}</p>}
       <button className="primary" disabled={busy}>Оформить брак</button>
     </form>

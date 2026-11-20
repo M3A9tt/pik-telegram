@@ -465,12 +465,12 @@ export default function Home() {
       </main>
       <div className="dock">
         {showScan && <div key={activeScan?.id ?? 'scan-ready'} className={'scan-reminder' + (activeScan ? ' scan-pulse' : '')}>
-          <Barcode size={20} /> Считайте штрихкод сканером
+          <Barcode size={20} /> Запишите последние 4 цифры с этикетки
         </div>}
-        <span className="sr-only" aria-live="polite">{activeScan && showScan && `Годных ${activeScan.good}. Считайте штрихкод сканером.`}</span>
+        <span className="sr-only" aria-live="polite">{activeScan && showScan && `Годных ${activeScan.good}. Запишите последние 4 цифры с этикетки.`}</span>
         {tab === 'count' && batch && !full && !paused && <button className="close-partial"
           disabled={countBlocked || pendingClose} onClick={() => setModal({ scan: batch.id })}>
-          <Barcode size={17} /> Добавить по штрихкоду
+          <Barcode size={17} /> Добавить с 4 цифрами
         </button>}
         {tab === 'count' && batch && !paused && !full && target !== null && (batch.good > 0 || batch.defects > 0) &&
           <button className="close-partial" disabled={countBlocked || pendingHere} onClick={() => requestClose(batch)}>

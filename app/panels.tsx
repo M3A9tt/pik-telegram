@@ -197,7 +197,7 @@ export function CounterEditor({ edit, onClose, onSaved }: {
       </select></label>}
       {byBatch && <label>{edit ? 'Норма для следующих партий' : 'Всего штук в партии'}<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit?.target ?? 100} required /></label>}
       <label className="check"><input type="checkbox" name="scanReminder" defaultChecked={edit?.scan_reminder} />
-        Напоминать о штрихкоде при каждом тапе</label>
+        Напоминать о последних 4 цифрах при каждом тапе</label>
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <button className="primary" disabled={form.busy}>{edit ? 'Сохранить' : bulk ? 'Создать счётчики' : 'Создать счётчик'}</button>
     </form>
@@ -269,9 +269,9 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
       {!deleting && !edit.closed && edit.scanReminder !== undefined && <>
         {mayConfigureScan && <label className="check">
           <input type="checkbox" checked={scanReminder} onChange={event => setScanReminder(event.target.checked)} />
-          Напоминать о штрихкоде при каждом тапе
+          Напоминать о последних 4 цифрах при каждом тапе
         </label>}
-        {scanReminder && <p className="edit-hint">Считайте штрихкод сканером при каждом тапе.</p>}
+        {scanReminder && <p className="edit-hint">Запишите последние 4 цифры с этикетки при каждом тапе.</p>}
       </>}
       <label>Причина правки<textarea name="reason" rows={2} minLength={3} maxLength={300} required /></label>
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
@@ -401,7 +401,7 @@ function DefectTicketEditor({ code, user, people, onClose, onSaved }: {
       <label>Номер брака<input name="code" defaultValue={ticket.code} maxLength={110} autoCapitalize="characters" required /></label>
       <DefectFields initial={ticket} />
       {ticket.canEditSerial && !ticket.removed
-        ? <SerialInput key={ticket.serial ?? ''} initial={ticket.serial ?? undefined} compact />
+        ? <SerialInput key={ticket.serial ?? ''} initial={ticket.serial ?? undefined} />
         : <small>{ticket.serial ? `Серийный номер · ${ticket.serial}` : 'Серийный номер не указан'}</small>}
       {!ticket.workflowVersion && <label>Статус карточки<select name="status" defaultValue={ticket.closed ? 'closed' : 'open'}>
         <option value="open">Открыт</option>
