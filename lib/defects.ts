@@ -82,7 +82,7 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
     SELECT page.id,page.at,"memberName","counterName",page.number,label,mode,"batchDeleted",COALESCE(serials.serial,page.serial) AS serial,
       COALESCE(latest.subject,page.subject) AS subject,COALESCE(latest.detail,page.detail) AS detail,
       COALESCE(work.status IN ('good','scrapped'),latest.closed,false) AS closed,COALESCE(latest.revision,0) AS revision,
-      COALESCE(work.status,CASE WHEN latest.closed THEN 'legacyClosed' ELSE 'new' END) AS status,
+      COALESCE(work.status,'new') AS status,
       COALESCE(work.version,0) AS "workflowVersion",work.assignee AS "assigneeId",assignee.name AS "assigneeName",
       page.actor AS "reporterId",
       $3::boolean AS "canEdit",
@@ -177,7 +177,7 @@ async function reserveNumber(db: PoolClient, target: Ticket, list: string, numbe
   return 'Б-' + prefix.name + '-' + number
 }
 
-export async function editDefect(db: PoolClient, editor: Member, lookupCode: string, input: DefectValues & { revision: number; expectedSerial?: string | null }) {
+export async function editDefect(db: PoolClient, editor: Member, lookupCode: string, input: Omit<DefectValues, 'closed'> & { revision: number; expectedSerial?: string | null }) {
   if (editor.role === 'viewer') throw new HttpError(403, 'Наблюдатель не может редактировать брак.')
   const ticket = await resolveTicket(db, lookupCode)
   // Serial writes share the counter lock with item edits, taps, and repair transitions.
@@ -189,13 +189,9 @@ export async function editDefect(db: PoolClient, editor: Member, lookupCode: str
   if (source) await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [source.counter])
   await db.query('SELECT pg_advisory_xact_lock(741060117, hashtext($1))', [ticket.number + ':' + ticket.unit])
   const report = await findReport(db, editor, ticket)
-  const before = { subject: report.subject, detail: report.detail, closed: report.closed, code: report.code }
-  const { subject, detail, closed } = input
+  const { subject, detail } = input
   const serial = input.serial ?? report.serial
   const serialChanged = serial !== report.serial
-  if (report.workflowVersion && closed !== report.closed) {
-    throw new HttpError(409, 'Измените состояние через маршрут ремонта.')
-  }
   const requested = parseListCode(input.code ?? report.code)
   if (!requested || BigInt(requested.number) > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new HttpError(400, 'Введите номер в формате Б-Название счётчика-Номер, например Б-Мониторы-16.')
@@ -204,7 +200,7 @@ export async function editDefect(db: PoolClient, editor: Member, lookupCode: str
   if ((report.subject && !subject) || (report.detail && !detail)) {
     throw new HttpError(400, 'Сохраните предмет и описание брака.')
   }
-  if (subject === before.subject && detail === before.detail && closed === before.closed && code === before.code && !serialChanged) {
+  if (subject === report.subject && detail === report.detail && code === report.code && !serialChanged) {
     return withHistory(db, report, ticket)
   }
   if (input.revision !== report.revision) throw new HttpError(409, 'Запись уже изменили. Откройте её снова.')
@@ -224,7 +220,7 @@ export async function editDefect(db: PoolClient, editor: Member, lookupCode: str
       `, [ticket.number,ticket.unit,source.counter,serial])
     }
   }
-  return withHistory(db, await saveDefectEdit(db, editor, ticket, report, { subject, detail, closed, code, serial }, requested.number), ticket)
+  return withHistory(db, await saveDefectEdit(db, editor, ticket, report, { subject, detail, closed: report.closed, code, serial }, requested.number), ticket)
 }
 
 async function saveDefectEdit(db: PoolClient, editor: Member, ticket: Ticket, report: DefectReport,

@@ -2,7 +2,7 @@ import type { PoolClient } from 'pg'
 import { defectCode, HttpError, member } from './db'
 import { editItemSerial } from './item-serials'
 import { findDefect, findReport, resolveTicket } from './defects'
-import type { DefectDetails, ItemHistory, Member, RepairStatus } from './types'
+import { repairActions, type DefectDetails, type ItemHistory, type Member, type RepairStep } from './types'
 
 type DB = Pick<PoolClient, 'query'>
 type Unit = {
@@ -94,7 +94,7 @@ export async function reportLateDefect(db: PoolClient, author: Member, itemId: s
 }
 
 export async function transitionRepair(db: PoolClient, author: Member, code: string, request: {
-  id: string; revision: number; status: Exclude<RepairStatus,'new'|'legacyClosed'>; assignee?: string; comment: string
+  id: string; revision: number; status: RepairStep; assignee?: string; comment: string
 }) {
   const ticket = await resolveTicket(db,code)
   const { rows: [source] } = await db.query<{
@@ -121,21 +121,19 @@ export async function transitionRepair(db: PoolClient, author: Member, code: str
     throw new HttpError(409,'Идентификатор действия уже использован.')
   }
   if (request.revision!==report.workflowVersion || report.removed) throw new HttpError(409,'Запись изменилась. Откройте её снова.')
-  const initial = report.status==='new' || report.status==='legacyClosed'
-  const canAssign = author.role==='admin' || report.reporterId===author.id
   const assignee = request.assignee ?? report.assigneeId ?? author.id
-  if (initial || (request.assignee && request.assignee!==report.assigneeId)) {
-    if (!canAssign) throw new HttpError(403,'Назначать ответственного может автор записи или администратор.')
+  const reassigning = request.status === report.status && assignee !== report.assigneeId &&
+    (report.status === 'repair' || report.status === 'inspection')
+  if (!reassigning && !repairActions[report.status].some(([status]) => status === request.status)) {
+    throw new HttpError(409,'Такой переход сейчас недоступен.')
+  }
+  if (request.assignee && assignee !== report.assigneeId && assignee !== author.id) {
+    if (author.role !== 'admin' && report.reporterId !== author.id) {
+      throw new HttpError(403,'Назначать другого сотрудника может автор записи или администратор.')
+    }
     const responsible = await member(db,assignee)
     if (!responsible?.active || responsible.role==='viewer') throw new HttpError(400,'Выберите действующего оператора или администратора.')
   }
-  if (!initial && author.role!=='admin' && report.assigneeId!==author.id &&
-      !(canAssign && request.status===report.status && assignee!==report.assigneeId)) {
-    throw new HttpError(403,'Этап может изменить ответственный или администратор.')
-  }
-  const allowed = initial ? ['repair'] : report.status==='repair' ? ['repair','inspection'] :
-    report.status==='inspection' ? ['inspection','repair','good','scrapped'] : []
-  if (!allowed.includes(request.status)) throw new HttpError(409,'Такой переход сейчас недоступен.')
   if (request.status==='good') {
     const shift = await activeShift(db,author.id)
     const { rows: [batch] } = await db.query(`SELECT b.good,b.defects,b.label,b.target,b.mode,c.name
@@ -145,7 +143,7 @@ export async function transitionRepair(db: PoolClient, author: Member, code: str
     const after = { ...before,good:before.good+1,defects:before.defects-1 }
     await db.query(`INSERT INTO count_corrections(id,batch_id,editor,shift_id,counter_name,reason,before_values,after_values,action)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,'edit')`,
-      [request.id,source.batch_id,author.id,shift,batch.name,'Возврат из ремонта · '+report.code+' · '+request.comment,before,after])
+      [request.id,source.batch_id,author.id,shift,batch.name,['Возврат из ремонта', report.code, request.comment].filter(Boolean).join(' · '),before,after])
     if (source.item_id) {
       await db.query(`INSERT INTO count_correction_entries(correction_id,source_id,actor,source_at,good_delta,defects_delta)
         VALUES($1,$2,$3,$4,1,-1)`,[request.id,source.item_id,source.actor,source.source_at])

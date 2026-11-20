@@ -323,7 +323,8 @@ export function AddCountEditor({ edit, onClose, onSaved }: {
 function DefectLookup({ updated, onEdit }: { updated?: DefectReport; onEdit: (code: string) => void }) {
   const form = useSubmit()
   const [match, setMatch] = useState<DefectReport>()
-  const shown = match && updated?.originalCode === match.originalCode && updated.revision > match.revision ? updated : match
+  const shown = match && updated?.originalCode === match.originalCode &&
+    updated.revision >= match.revision && updated.workflowVersion >= match.workflowVersion ? updated : match
   return <section className="defect-lookup">
     <form className="card form" onSubmit={event => {
       const code = String(new FormData(event.currentTarget).get('code') ?? '').trim()
@@ -350,8 +351,8 @@ function DefectCard({ item, onEdit, onUp, onDown, moving }: {
       <b>{item.subject || 'Предмет брака не указан'}</b>
       {item.detail && <p>{item.detail}</p>}
       <small>{item.serial ? `Серийный номер · ${item.serial}` : 'Серийный номер не указан'}</small>
-      <span className={'defect-status' + (item.closed ? ' defect-closed' : '')}>
-        {item.workflowVersion ? repairStatuses[item.status] : item.closed ? 'Закрыт' : 'Открыт'}
+      <span className={'defect-status' + (item.status === 'good' ? ' defect-good' : '')}>
+        {repairStatuses[item.status]}
       </span>
       {item.removed && <small>{item.batchDeleted ? 'Партия удалена' : 'Снято с учёта правкой'}</small>}
       <small>{item.counterName}{item.mode === 'batch' ? ` · Партия №${item.number}${item.label ? ' · ' + item.label : ''}` : ''}</small>
@@ -371,8 +372,8 @@ function DefectCard({ item, onEdit, onUp, onDown, moving }: {
   </article>
 }
 
-function DefectTicketEditor({ code, user, people, onClose, onSaved }: {
-  code: string; user: Member; people: Person[]; onClose: () => void; onSaved: (ticket: DefectTicket) => void
+function DefectTicketEditor({ code, user, onClose, onSaved, onRepair }: {
+  code: string; user: Member; onClose: () => void; onSaved: (ticket: DefectTicket) => void; onRepair: (ticket: DefectTicket) => void
 }) {
   const form = useSubmit()
   const [ticket, setTicket] = useState<DefectTicket>()
@@ -394,7 +395,7 @@ function DefectTicketEditor({ code, user, people, onClose, onSaved }: {
       void form.run(event, async () => {
         const { subject, detail } = defectDetails(fields)
         onSaved(await api<DefectTicket>(path, 'PATCH', {
-          subject: subject || null, detail: detail || null, closed: ticket.workflowVersion ? ticket.closed : fields.get('status') === 'closed',
+          subject: subject || null, detail: detail || null,
           code: String(fields.get('code')).trim(), revision: ticket.revision,
           serial: String(fields.get('serial') ?? '').trim() || undefined,
           expectedSerial: fields.has('serial') ? ticket.serial : undefined,
@@ -406,15 +407,11 @@ function DefectTicketEditor({ code, user, people, onClose, onSaved }: {
       {ticket.canEditSerial && !ticket.removed
         ? <SerialInput key={ticket.serial ?? ''} initial={ticket.serial ?? undefined} />
         : <small>{ticket.serial ? `Серийный номер · ${ticket.serial}` : 'Серийный номер не указан'}</small>}
-      {!ticket.workflowVersion && <label>Статус карточки<select name="status" defaultValue={ticket.closed ? 'closed' : 'open'}>
-        <option value="open">Открыт</option>
-        <option value="closed">Закрыт</option>
-      </select></label>}
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <button className="primary" disabled={form.busy || !ticket.canEdit}>Сохранить запись</button>
     </form>}
     {ticket && !ticket.canEdit && <p>{ticket.serial ? `Серийный номер · ${ticket.serial}` : 'Серийный номер не указан'}</p>}
-    {ticket && <RepairEditor ticket={ticket} user={user} people={people} onSaved={setTicket} />}
+    {ticket && <RepairEditor ticket={ticket} user={user} onSaved={updated => { setTicket(updated); onRepair(updated) }} />}
     {!!ticket?.history.length && <details className="defect-history">
       <summary>История изменений</summary>
       <ol>{ticket.history.map(change => <li key={change.revision}>
@@ -426,7 +423,6 @@ function DefectTicketEditor({ code, user, people, onClose, onSaved }: {
           <div>Серийный номер · {change.before.serial ?? 'Не указан'} → {change.after.serial ?? 'Не указан'}</div>}
         {change.before.subject !== change.after.subject && <div>Что забраковано · {change.before.subject ?? 'Не указано'} → {change.after.subject}</div>}
         {change.before.detail !== change.after.detail && <div>Описание · {change.before.detail ?? 'Не указано'} → {change.after.detail}</div>}
-        {change.before.closed !== change.after.closed && <div>{change.after.closed ? 'Запись закрыта' : 'Запись открыта повторно'}</div>}
       </li>)}</ol>
     </details>}
   </Dialog>
@@ -641,7 +637,10 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       </div>}
       </>}
     </>}
-    {defectCode && <DefectTicketEditor key={defectCode} code={defectCode} user={user} people={people} onClose={() => setDefectCode('')} onSaved={ticket => {
+    {defectCode && <DefectTicketEditor key={defectCode} code={defectCode} user={user} onClose={() => setDefectCode('')} onRepair={ticket => {
+      setUpdatedDefect(ticket)
+      setRevision(current => current + 1)
+    }} onSaved={ticket => {
       setUpdatedDefect(ticket)
       setDefectCode('')
       setRevision(current => current + 1)

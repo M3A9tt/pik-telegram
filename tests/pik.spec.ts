@@ -1355,7 +1355,7 @@ test('оператор закрывает неполную партию с бр�
   await admin.close()
 })
 
-test('старый брак редактируется по номеру с отдельным статусом и историей', async ({ page, browser }) => {
+test('старый брак редактируется по номеру с историей, прежний закрытый статус заменён статусом ремонта', async ({ page, browser }) => {
   const admin = await browser.newContext()
   const colleague = await browser.newContext()
   const viewer = await browser.newContext()
@@ -1387,6 +1387,9 @@ test('старый брак редактируется по номеру с от
   try {
     await db.query(`UPDATE count_corrections SET defect_subject=NULL,defect_detail=NULL,recorded_at=now()-interval '30 days'
       WHERE id=$1`, [correctionId])
+    await db.query(`INSERT INTO defect_ticket_edits
+      (defect_number,unit,revision,closed,before_values,editor)
+      SELECT defect_number,2,1,true,'{"closed":false}'::jsonb,editor FROM count_corrections WHERE id=$1`, [correctionId])
   } finally { await db.end() }
 
   const summaryPath = '/api/summary?detail=defects&counter=' + counter.id
@@ -1395,10 +1398,13 @@ test('старый брак редактируется по номеру с от
   const [first, second] = original.defectReports
   expect(first).toMatchObject({ quantity: 1, closed: false, subject: null })
   const ticketPath = '/api/defects/' + encodeURIComponent(first.code)
-  const data = { subject: 'Корпус К1', detail: 'Скол крепления', closed: true, revision: 0 }
+  const data = { subject: 'Корпус К1', detail: 'Скол крепления', revision: 0 }
   expect(await (await colleague.request.get(ticketPath)).json()).toMatchObject({ canEdit: true })
   expect(await (await viewer.request.get(ticketPath)).json()).toMatchObject({ canEdit: false })
   expect((await viewer.request.patch(ticketPath, { data })).status()).toBe(403)
+  expect((await viewer.request.post(ticketPath + '/workflow', { data: {
+    id: randomUUID(), revision: 0, status: 'repair',
+  } })).status()).toBe(403)
 
   await page.goto('/')
   await page.locator('.counter-select select').selectOption(counter.id)
@@ -1410,45 +1416,43 @@ test('старый брак редактируется по номеру с от
   const firstCard = cards.filter({ has: page.getByText('№ ' + first.code, { exact: true }) })
   const match = cards.filter({ has: page.getByText('№ ' + newCode, { exact: true }) })
   const otherCard = cards.filter({ has: page.getByText('№ ' + second.code, { exact: true }) })
-  await expect(firstCard.getByText('Открыт', { exact: true })).toBeVisible()
+  await expect(firstCard.getByText('Новый', { exact: true })).toBeVisible()
   await firstCard.getByRole('button', { name: 'Редактировать' }).click()
   const editor = page.getByRole('dialog')
   await editor.getByLabel('Номер брака').fill(newCode)
   await editor.getByLabel('Последние 7 цифр серийного номера').fill('0000001')
   await editor.getByLabel('Что забраковано').fill(data.subject)
   await editor.getByLabel('Что не так').fill(data.detail)
-  await editor.getByLabel('Статус').selectOption('closed')
+  await expect(editor.getByLabel('Статус карточки')).toHaveCount(0)
   await editor.getByRole('button', { name: 'Сохранить запись' }).click()
-  await expect(match.getByText('Закрыт', { exact: true })).toBeVisible()
+  await expect(match.getByText('Новый', { exact: true })).toBeVisible()
   await expect(match.getByText(data.detail)).toBeVisible()
   await expect(match).toContainText('0000001')
-  await expect(otherCard.getByText('Открыт', { exact: true })).toBeVisible()
+  await expect(otherCard.getByText('Новый', { exact: true })).toBeVisible()
 
-  const closed: DefectTicket = await (await admin.request.get(ticketPath)).json()
-  expect(closed).toMatchObject({
-    code: newCode, originalCode: first.code, memberName: author, subject: data.subject, serial: '0000001', closed: true, revision: 1,
-    history: [{ editorName: author, before: { subject: null, closed: false, code: first.code }, after: { detail: data.detail, closed: true, code: newCode, serial: '0000001' } }],
+  const saved: DefectTicket = await (await admin.request.get(ticketPath)).json()
+  expect(saved).toMatchObject({
+    code: newCode, originalCode: first.code, memberName: author, subject: data.subject, serial: '0000001', status: 'new', revision: 1,
+    history: [{ editorName: author, before: { subject: null, closed: false, code: first.code }, after: { detail: data.detail, closed: false, code: newCode, serial: '0000001' } }],
   })
   const other: DefectTicket = await (await page.request.get('/api/defects/' + encodeURIComponent(second.code))).json()
-  expect(other).toMatchObject({ code: second.code, subject: null, serial: null, closed: false, revision: 0, history: [] })
+  expect(other).toMatchObject({ code: second.code, subject: null, serial: null, closed: true, status: 'new', revision: 1 })
   const newPath = '/api/defects/' + encodeURIComponent(newCode)
-  expect(await (await admin.request.get(newPath)).json()).toEqual(closed)
-  expect(await (await admin.request.get('/api/defects/' + encodeURIComponent(newCode.toLowerCase()))).json()).toEqual(closed)
+  expect(await (await admin.request.get(newPath)).json()).toEqual(saved)
+  expect(await (await admin.request.get('/api/defects/' + encodeURIComponent(newCode.toLowerCase()))).json()).toEqual(saved)
   expect((await admin.request.patch(ticketPath, {
     data: { ...data, revision: 1, code: 'Б-Другой счётчик-16' },
   })).status()).toBe(400)
   for (const code of [first.code, newCode]) {
     expect((await admin.request.patch('/api/defects/' + encodeURIComponent(second.code), { data: { ...data, code } })).status()).toBe(409)
   }
-  expect((await admin.request.patch(ticketPath, { data: { ...data, closed: false } })).status()).toBe(409)
-  const reopened = await colleague.request.patch(ticketPath, { data: { ...data, closed: false, revision: 1 } })
-  expect(reopened.ok(), await reopened.text()).toBeTruthy()
-  expect(await reopened.json()).toMatchObject({ closed: false, revision: 2 })
+  expect((await admin.request.patch(ticketPath, { data: { ...data, detail: 'Уточнение' } })).status()).toBe(409)
+  const revised = await colleague.request.patch(ticketPath, { data: { ...data, detail: 'Уточнение', revision: 1 } })
+  expect(revised.ok(), await revised.text()).toBeTruthy()
+  expect(await revised.json()).toMatchObject({ status: 'new', revision: 2 })
   await match.getByRole('button', { name: 'Редактировать' }).click()
   await editor.getByText('История изменений', { exact: true }).click()
-  await expect(editor.getByText('Запись открыта повторно')).toBeVisible()
   await expect(editor.locator('.defect-history').getByText(colleagueName, { exact: true })).toBeVisible()
-  await expect(editor.getByText('Запись закрыта', { exact: true })).toBeVisible()
   await expect(editor.getByText('Серийный номер · Не указан → 0000001')).toBeVisible()
   await expect(editor.getByText('Номер брака · ' + first.code + ' → ' + newCode)).toBeVisible()
   await editor.getByRole('button', { name: 'Закрыть', exact: true }).click()
@@ -1876,13 +1880,25 @@ test('поздний брак по серийному номеру возвра�
   const before: Summary = await (await page.request.get(summaryPath)).json()
   expect([before.good,before.defects,before.total]).toEqual([0,1,1])
   const workflow='/api/defects/'+encodeURIComponent(before.defectReports[0].code)+'/workflow'
-  const start=await page.request.post(workflow,{data:{ id:randomUUID(),revision:0,status:'repair',
-    assignee:String(actor+1),comment:'Ремонт корпуса' }})
-  expect(start.ok(),await start.text()).toBeTruthy()
-  const inspect=await operator.request.post(workflow,{data:{ id:randomUUID(),revision:1,status:'inspection',comment:'Корпус заменён' }})
-  expect(inspect.ok(),await inspect.text()).toBeTruthy()
-  const result={id:randomUUID(),revision:2,status:'good',comment:'Проверка пройдена'}
-  expect((await page.request.post(workflow,{data:result})).status()).toBe(403)
+  const repairPage = await operator.newPage()
+  await repairPage.goto('/')
+  await repairPage.locator('.counter-select select').selectOption(first.id)
+  await repairPage.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await repairPage.getByRole('button', { name: 'Отчёт о браке' }).click()
+  const card = repairPage.getByRole('article').filter({ hasText: before.defectReports[0].code })
+  await card.getByRole('button', { name: 'Редактировать' }).click()
+  const repair = repairPage.getByRole('dialog').locator('.repair-workflow')
+  await expect(repair.getByLabel('Комментарий')).toHaveCount(0)
+  await expect(repair.getByLabel('Действие')).toHaveValue('repair')
+  await repair.getByRole('button', { name: 'Сохранить этап' }).click()
+  await expect(repair.getByRole('heading')).toHaveText('Ремонт · В ремонте')
+  await expect(repair.getByText('Ответственный · Ответственный за ремонт')).toBeVisible()
+  const inspect = await page.request.post(workflow, { data: { id: randomUUID(), revision: 1, status: 'inspection' } })
+  expect(inspect.ok(), await inspect.text()).toBeTruthy()
+  expect(await inspect.json()).toMatchObject({ status: 'inspection', workflow: expect.arrayContaining([
+    expect.objectContaining({ status: 'inspection', actorName: 'Автор позднего брака', comment: '' }),
+  ]) })
+  const result = { id: randomUUID(), revision: 2, status: 'good' }
   for(let attempt=0;attempt<2;attempt++) {
     const response=await operator.request.post(workflow,{data:result})
     expect(response.ok(),await response.text()).toBeTruthy()

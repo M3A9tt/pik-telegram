@@ -57,8 +57,16 @@ export type DefectTicketEdit = {
   revision: number; editorName: string; at: string
   before: DefectValues; after: DefectValues
 }
-export const repairStatuses = { new: 'Новый', legacyClosed: 'Закрыт до обновления', repair: 'В ремонте', inspection: 'На проверке', good: 'Годное', scrapped: 'Списано' } as const
+export const repairStatuses = { new: 'Новый', repair: 'В ремонте', inspection: 'На проверке', good: 'Годное', scrapped: 'Списано' } as const
 export type RepairStatus = keyof typeof repairStatuses
+export type RepairStep = Exclude<RepairStatus, 'new'>
+export const repairActions: Record<RepairStatus, ReadonlyArray<readonly [RepairStep, string]>> = {
+  new: [['repair', 'Принять в ремонт']],
+  repair: [['inspection', 'Передать на проверку']],
+  inspection: [['good', 'Подтвердить годность'], ['repair', 'Вернуть в ремонт'], ['scrapped', 'Списать']],
+  good: [],
+  scrapped: [],
+}
 export type DefectReport = {
   status: RepairStatus; workflowVersion: number; assigneeId: string | null; assigneeName: string | null; reporterId: string
   closed: boolean; revision: number; canEdit: boolean; canEditSerial: boolean

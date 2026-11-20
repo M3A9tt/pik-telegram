@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RejectedAction } from '../lib/action-store'
 import { api, message } from '../lib/client'
-import { repairStatuses, type Counter, type DefectTicket, type ItemHistory, type Member } from '../lib/types'
+import { repairActions, repairStatuses, type Counter, type DefectTicket, type ItemHistory, type Member } from '../lib/types'
 import { Dialog } from './dialog'
 import { lastSerialDigits, SerialInput } from './serial'
 
@@ -192,45 +192,32 @@ function LateDefect({ item,onClose,onSaved }: { item:ItemHistory; onClose:()=>vo
   </Dialog>
 }
 
-export function RepairEditor({ ticket,user,people,onSaved }: {
-  ticket:DefectTicket; user:Pick<Member,'id'|'role'>; people:{id:string;name:string}[]; onSaved:(ticket:DefectTicket)=>void
+export function RepairEditor({ ticket,user,onSaved }: {
+  ticket:DefectTicket; user:Pick<Member,'role'>; onSaved:(ticket:DefectTicket)=>void
 }) {
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
   const requestRef = useRef<{ data:string; id:string }>(undefined)
-  const canAssign = user.role==='admin' || ticket.reporterId===user.id
-  const canWork = user.role==='admin' || ticket.assigneeId===user.id
-  const initial = ticket.status==='new' || ticket.status==='legacyClosed'
-  const actions = initial ? (canAssign ? [['repair','Принять в ремонт']] : []) :
-    ticket.status === 'repair' ? (canWork ? [['inspection','Передать на проверку'],['repair','Обновить назначение']] :
-      canAssign ? [['repair','Обновить назначение']] : []) :
-    ticket.status === 'inspection' ? (canWork ? [['good','Подтвердить годность'],['repair','Вернуть в ремонт'],
-      ['scrapped','Списать'],['inspection','Обновить назначение']] : canAssign ? [['inspection','Обновить назначение']] : []) : []
+  const actions = repairActions[ticket.status]
   return <section className="repair-workflow">
     <h3>Ремонт · {repairStatuses[ticket.status]}</h3>
     {ticket.assigneeName && <p>Ответственный · {ticket.assigneeName}</p>}
     {!!ticket.workflow.length && <ol>{ticket.workflow.map((step,index)=><li key={index}>
       <b>{repairStatuses[step.status]}</b> · {step.actorName} · {new Date(step.at).toLocaleString('ru-RU')}
-      <div>{step.comment}</div>
+      {step.comment && <div>{step.comment}</div>}
     </li>)}</ol>}
     {!ticket.removed && user.role!=='viewer' && actions.length>0 && <form className="form" key={ticket.workflowVersion} onSubmit={event=>{
       event.preventDefault()
       const form = new FormData(event.currentTarget)
       setBusy(true)
       setError('')
-      const assignee=String(form.get('assignee')??'')
-      const request={revision:ticket.workflowVersion,status:form.get('step'),
-        comment:String(form.get('comment')).trim(),assignee:assignee||undefined}
+      const request={revision:ticket.workflowVersion,status:form.get('step')}
       const data = JSON.stringify(request)
       if (requestRef.current?.data!==data) requestRef.current = {data,id:crypto.randomUUID()}
       void api<DefectTicket>('defects/'+encodeURIComponent(ticket.code)+'/workflow','POST',{...request,id:requestRef.current.id})
         .then(onSaved).catch(error=>setError(message(error))).finally(()=>setBusy(false))
     }}>
-      {canAssign && <label>Ответственный<select name="assignee" defaultValue={ticket.assigneeId??user.id}>
-        <option value="">Назначить себя</option>{people.map(person=><option key={person.id} value={person.id}>{person.name}</option>)}
-      </select></label>}
       <label>Действие<select name="step">{actions.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
-      <label>Комментарий<textarea name="comment" required maxLength={240} /></label>
       {error && <p role="alert">{error}</p>}
       <button className="primary" disabled={busy}>Сохранить этап</button>
     </form>}

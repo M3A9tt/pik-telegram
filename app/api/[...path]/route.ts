@@ -194,7 +194,7 @@ async function handle(request: NextRequest, context: Context) {
 
     if (path[0] === 'defects' && path[2] === 'workflow' && path.length === 3 && method === 'POST') {
       const input = z.object({ id, revision: quantity, status:z.enum(['repair','inspection','good','scrapped']),
-        assignee:z.string().regex(/^\d{1,20}$/).optional(),comment:z.string().trim().min(1).max(240) }).parse(await body(request))
+        assignee:z.string().regex(/^\d{1,20}$/).optional(),comment:z.string().trim().max(240).default('') }).parse(await body(request))
       return json(await transaction(async client => transitionRepair(client,allow(await member(client,identity.id,true),'operator'),path[1],input)))
     }
 
@@ -218,7 +218,7 @@ async function handle(request: NextRequest, context: Context) {
       if (method === 'PATCH') {
         const input = defectReport.extend({
           subject: defectReport.shape.subject.nullable(), detail: defectReport.shape.detail.nullable(),
-          closed: z.boolean(), revision: quantity, code: z.string().trim().min(1).max(110).optional(),
+          revision: quantity, code: z.string().trim().min(1).max(110).optional(),
           serial: serialValue.optional(), expectedSerial: serialValue.nullable().optional(),
         }).parse(await body(request))
         return json(await transaction(async client => {

@@ -199,7 +199,7 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
 .batch-defect-note { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .defect-status { display: inline-block; border-radius: 8px; padding: 3px 7px; background: #fff1c4; color: #604300; font-size: 12px; font-weight: 700; }
-.defect-status.defect-closed { background: #e1f4dd; color: #26512a; }
+.defect-status.defect-good { background: #e1f4dd; color: #26512a; }
 .defect-edit { margin: 3px 0 0; min-height: 44px; }
 .defect-history { margin-top: 16px; font-size: 13px; overflow-wrap: anywhere; }
 .defect-history summary { color: #203a65; font-weight: 700; cursor: pointer; }
