@@ -47,6 +47,19 @@ function allow(user: Member | undefined, required?: Role) {
   return user
 }
 
+function telegramBotUsername() {
+  const username = process.env.TELEGRAM_BOT_USERNAME?.replace(/^@/, '')
+  return username && /^[A-Za-z0-9_]+$/.test(username) ? username : undefined
+}
+
+function telegramSignInRequired() {
+  const bot = telegramBotUsername()
+  return json({
+    error: 'Откройте «Пик» из чата с ботом в Telegram под своим рабочим аккаунтом.',
+    telegramAppUrl: bot ? `https://t.me/${bot}?startapp` : undefined,
+  }, 401)
+}
+
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } })
 }
@@ -76,7 +89,7 @@ async function handle(request: NextRequest, context: Context) {
     if (route === 'auth' && method === 'POST') {
       const { initData } = z.object({ initData: z.string().min(1).max(8192) }).parse(await body(request))
       const identity = telegramIdentity(initData)
-      if (!identity) throw new HttpError(401, 'Откройте приложение заново из Telegram.')
+      if (!identity) return telegramSignInRequired()
       if (identity.id === process.env.PIK_ADMIN_TELEGRAM_ID) {
         await database().query(`INSERT INTO members (id,name,job,role) VALUES ($1,$2,'Администратор','admin')
           ON CONFLICT (id) DO NOTHING`, [identity.id, identity.name])
@@ -87,7 +100,10 @@ async function handle(request: NextRequest, context: Context) {
     }
 
     const identity = session(request)
-    if (!identity) throw new HttpError(401, 'Откройте приложение из меню бота в Telegram.')
+    if (!identity) {
+      if (route === 'bootstrap' && method === 'GET') return telegramSignInRequired()
+      throw new HttpError(401, 'Откройте приложение из меню бота в Telegram.')
+    }
     const db = database()
     const user = await member(db, identity.id)
 
@@ -326,8 +342,8 @@ async function handle(request: NextRequest, context: Context) {
         kind: z.enum(['single', 'mass']).default('single'), role: role.optional(),
       }).refine(value => value.kind === 'mass' || Boolean(value.role)).parse(await body(request))
       const inviteRole = input.kind === 'mass' ? null : input.role
-      const bot = process.env.TELEGRAM_BOT_USERNAME?.replace(/^@/, '')
-      if (!bot || !/^[A-Za-z0-9_]+$/.test(bot)) throw new HttpError(503, 'Администратор ещё не настроил имя бота.')
+      const bot = telegramBotUsername()
+      if (!bot) throw new HttpError(503, 'Администратор ещё не настроил имя бота.')
       const invite = randomBytes(24).toString('base64url')
       return json(await transaction(async client => {
         allow(await member(client, identity.id, true), 'admin')

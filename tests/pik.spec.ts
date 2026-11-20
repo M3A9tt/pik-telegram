@@ -763,6 +763,18 @@ test('вход без загрузки SDK Telegram и внесение гото
   }
 })
 
+test('обычная ссылка предлагает открыть мини-приложение, админ входит с данными Telegram', async ({ page }) => {
+  await page.goto('/')
+  const launch = page.getByRole('link', { name: 'Открыть в Telegram' })
+  await expect(launch).toHaveAttribute('href', 'https://t.me/pik_test_bot?startapp')
+  await expect(page.getByText(/Если пользуетесь Telegram Web/)).toBeVisible()
+  expect((await page.request.get('/api/bootstrap')).status()).toBe(401)
+
+  await open(page, 900100)
+  await expect(page.getByRole('button', { name: 'Команда', exact: true })).toBeVisible()
+  await expect(launch).toHaveCount(0)
+})
+
 test('страница показывает диагностику через Telegram даже при недоступных файлах приложения', async ({ page }) => {
   await page.clock.install()
   await page.route(/\/_next\/static\/[^?]+\.js(?:\?|$)/, route => route.abort())

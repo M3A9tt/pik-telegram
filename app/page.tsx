@@ -21,6 +21,7 @@ export default function Home() {
   const [boot, setBoot] = useState<Bootstrap>()
   const [name, setName] = useState('')
   const [fatal, setFatal] = useState('')
+  const [telegramAppUrl, setTelegramAppUrl] = useState<string>()
   const [notice, notify] = useState<Notice>()
   const [tab, setTab] = useState<Tab>('count')
   const [summaryView, setSummaryView] = useState<'count' | 'defects' | 'corrections'>('count')
@@ -64,6 +65,7 @@ export default function Home() {
     const initData = telegramLaunchData()
     launchData.current = initData
     setFatal('')
+    setTelegramAppUrl(undefined)
     try {
       notifyTelegramReady(initData)
       if (initData) {
@@ -74,7 +76,9 @@ export default function Home() {
       const member = await refresh()
       if (attempt === connectAttempt.current && member?.role === 'viewer') setTab('summary')
     } catch (error) {
-      if (attempt === connectAttempt.current) setFatal(message(error))
+      if (attempt !== connectAttempt.current) return
+      setFatal(message(error))
+      if (error instanceof ApiError && error.status === 401) setTelegramAppUrl(error.telegramAppUrl)
     }
   }, [refresh])
 
@@ -369,8 +373,14 @@ export default function Home() {
     {fatal || !boot ? <main className="entry card">
       <h1>{fatal ? 'Откройте «Пик»' : 'Загрузка'}</h1>
       <p>{fatal || 'Подключаемся к счётчику.'}</p>
-      {fatal && <div className="entry-actions"><button className="primary" onClick={connect}>Повторить</button>
-        <a href="/connection" target="_blank" rel="noreferrer">Проверить соединение</a></div>}
+      {fatal && <>
+        {telegramAppUrl && <p>Если пользуетесь Telegram Web, откройте ссылку на «Пик» прямо в чате. Можно отправить её себе в «Избранное».</p>}
+        <div className="entry-actions">
+          {telegramAppUrl && <a className="primary" href={telegramAppUrl} target="_blank" rel="noreferrer">Открыть в Telegram</a>}
+          <button className={telegramAppUrl ? 'secondary' : 'primary'} onClick={connect}>Повторить</button>
+          <a href="/connection" target="_blank" rel="noreferrer">Проверить соединение</a>
+        </div>
+      </>}
     </main> : !user ? <main className="entry card">
       {boot.user === null && (boot.requestStatus === 'pending'
         ? <><h1>Заявка отправлена</h1><p>Администратор проверит имя, должность и назначит роль.</p>

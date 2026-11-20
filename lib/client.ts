@@ -39,7 +39,7 @@ export function notifyTelegramReady(initData: string) {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message) }
+  constructor(public status: number, message: string, public telegramAppUrl?: string) { super(message) }
 }
 
 export async function api<T>(path: string, method = 'GET', data?: unknown, timeout = 12000): Promise<T> {
@@ -48,7 +48,7 @@ export async function api<T>(path: string, method = 'GET', data?: unknown, timeo
     ...(data !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
   })
   const payload = await result.json()
-  if (!result.ok) throw new ApiError(result.status, payload.error || 'Не удалось сохранить действие.')
+  if (!result.ok) throw new ApiError(result.status, payload.error || 'Не удалось сохранить действие.', payload.telegramAppUrl)
   return payload
 }
 
