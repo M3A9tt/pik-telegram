@@ -926,7 +926,6 @@ test('оператор создаёт несколько счётчиков, з�
   await expect(page.locator('.batch-total strong')).toHaveText('4')
   await expect(page.locator('.stat').filter({ hasText: 'Годные в закрытых партиях' }).locator('strong')).toHaveText('3')
   await page.getByRole('button', { name: 'Отчёт о браке' }).click()
-  await page.getByLabel('Счётчик', { exact: true }).selectOption(counter.id)
   await expect(page.getByText('Кожух KP-01')).toBeVisible()
   const ids = await page.locator('.defect-number').allTextContents()
   expect(new Set(ids).size).toBe(3)
@@ -1156,8 +1155,7 @@ test('брак получает номер, а после снятия с учё
   }
 
   await saved.getByRole('button', { name: 'Отчёт о браке' }).click()
-  await expect(page.getByLabel('Счётчик')).toHaveValue('')
-  await page.getByLabel('Счётчик').selectOption(counter.id)
+  await expect(page.getByLabel('Счётчик')).toHaveValue(counter.id)
   const cards = page.getByRole('article').filter({ hasText: report.subject })
   await expect(cards).toHaveCount(3)
   const [first, , third] = (await cards.locator('.defect-number').allTextContents()).map(text => text.replace('№ ', ''))
@@ -1297,7 +1295,6 @@ test('старый брак редактируется по номеру с от
   await page.locator('.counter-select select').selectOption(counter.id)
   await page.getByRole('button', { name: 'Сводка', exact: true }).click()
   await page.getByRole('button', { name: 'Отчёт о браке' }).click()
-  await page.getByLabel('Счётчик', { exact: true }).selectOption(counter.id)
   const cards = page.getByRole('article')
   await expect(cards).toHaveCount(5)
   await expect(cards.locator('.defect-number')).toHaveText(original.defectReports.map(item => '№ ' + item.code))
@@ -1393,7 +1390,7 @@ test('брак может отметить только автор послед�
   await Promise.all([admin.close(), colleague.close()])
 })
 
-test('старый пик можно выбрать вручную, а общий отчёт совпадает для разных счётчиков', async ({ page, browser }) => {
+test('старый пик можно выбрать вручную, а отчёт открывается по выбранному счётчику', async ({ page, browser }) => {
   const admin = await browser.newContext()
   const colleague = await browser.newContext()
   expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
@@ -1444,13 +1441,18 @@ test('старый пик можно выбрать вручную, а общи�
   const otherPage = await colleague.newPage()
   await otherPage.goto('/')
   await otherPage.locator('.counter-select select').selectOption(second.id)
-  for (const person of [page, otherPage]) {
+  for (const [person, counter, subject, excluded] of [
+    [page, first, 'Выбранная деталь', ticket.subject],
+    [otherPage, second, ticket.subject, 'Выбранная деталь'],
+  ] as const) {
     await person.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'Сводка' }).click()
     await person.getByRole('button', { name: 'Отчёт о браке' }).click()
-    await expect(person.getByLabel('Счётчик', { exact: true })).toHaveValue('')
-    await expect(person.getByText('Выбранная деталь', { exact: true })).toBeVisible()
-    await expect(person.getByText(ticket.subject, { exact: true })).toBeVisible()
+    await expect(person.getByLabel('Счётчик', { exact: true })).toHaveValue(counter.id)
+    await expect(person.getByText(subject, { exact: true })).toBeVisible()
+    await expect(person.getByText(excluded, { exact: true })).toHaveCount(0)
   }
+  await otherPage.getByLabel('Счётчик', { exact: true }).selectOption(first.id)
+  await expect(otherPage.getByText('Выбранная деталь', { exact: true })).toBeVisible()
   expect(await page.locator('.defect-number').allTextContents()).toEqual(await otherPage.locator('.defect-number').allTextContents())
   await Promise.all([admin.close(), colleague.close()])
 })
