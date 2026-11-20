@@ -1,17 +1,15 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Camera, Focus, Flashlight } from 'lucide-react'
+import { Camera, Focus, Flashlight, Image as ImageIcon, ScanLine, X } from 'lucide-react'
 import { Dialog } from './dialog'
 
-type FocusRange = { min: number; max: number; step?: number }
-type CameraCapabilities = MediaTrackCapabilities & { focusMode?: string[]; focusDistance?: FocusRange; torch?: boolean | boolean[] }
+type CameraCapabilities = MediaTrackCapabilities & { focusMode?: string[]; torch?: boolean | boolean[] }
 type StillCapture = new (track: MediaStreamTrack) => { takePhoto(): Promise<Blob> }
 type Point = { x: number; y: number }
 type FocusMode = 'continuous' | 'single-shot'
-type ManualFocus = { range: FocusRange; distance: number }
 type CameraConstraints = MediaTrackConstraintSet & {
-  focusMode?: FocusMode | 'manual'; focusDistance?: number; torch?: boolean; pointsOfInterest?: Point[]
+  focusMode?: FocusMode; torch?: boolean; pointsOfInterest?: Point[]
 }
 type CameraOptions = { torch: boolean; point: boolean; continuous?: boolean; focus?: FocusMode; still?: StillCapture }
 const noCameraControls: CameraOptions = { torch: false, point: false }
@@ -34,15 +32,12 @@ async function applyCameraSettings(track: MediaStreamTrack, change: CameraConstr
   const base = { ...track.getConstraints() } as MediaTrackConstraints & CameraConstraints
   delete base.advanced
   delete base.focusMode
-  delete base.focusDistance
   delete base.pointsOfInterest
   delete base.torch
   const matches = () => {
     const actual = track.getSettings() as MediaTrackSettings & CameraConstraints
     return (change.torch === undefined || actual.torch === undefined || actual.torch === change.torch) &&
-      (change.focusMode === undefined || actual.focusMode === undefined || actual.focusMode === change.focusMode) &&
-      (change.focusDistance === undefined || (actual.focusDistance !== undefined &&
-        Math.abs(actual.focusDistance - change.focusDistance) < 0.001))
+      (change.focusMode === undefined || actual.focusMode === undefined || actual.focusMode === change.focusMode)
   }
   // Some camera drivers accept these controls only in an advanced constraint set.
   try {
@@ -69,7 +64,6 @@ export function SerialInput({ initial, required }: { initial?: string; required?
   const [torch, setTorch] = useState(false)
   const [adjusting, setAdjusting] = useState(false)
   const [readingStill, setReadingStill] = useState(false)
-  const [manualFocus, setManualFocus] = useState<ManualFocus>()
   const [previewReady, setPreviewReady] = useState(false)
   const cameraSettings = useRef<CameraConstraints>({})
   const track = useRef<MediaStreamTrack | null>(null)
@@ -122,12 +116,6 @@ export function SerialInput({ initial, required }: { initial?: string; required?
           } catch {}
         }
         if (stopped) return
-        const range = capabilities?.focusDistance
-        if (focusModes.includes('manual') && range && Number.isFinite(range.min) && Number.isFinite(range.max) && range.max > range.min) {
-          const { focusDistance } = activeTrack.getSettings() as MediaTrackSettings & CameraConstraints
-          setManualFocus({ range, distance: focusDistance !== undefined && focusDistance >= range.min && focusDistance <= range.max
-            ? focusDistance : range.min })
-        }
         const still = (window as Window & { ImageCapture?: StillCapture }).ImageCapture
         setOptions({
           still: typeof still?.prototype?.takePhoto === 'function' ? still : undefined,
@@ -178,7 +166,6 @@ export function SerialInput({ initial, required }: { initial?: string; required?
       setTorch(false)
       setAdjusting(false)
       setReadingStill(false)
-      setManualFocus(undefined)
       setPreviewReady(false)
       clearTimeout(scanTimer)
       preview.srcObject = null
@@ -232,7 +219,7 @@ export function SerialInput({ initial, required }: { initial?: string; required?
   }
 
   function focusAt(point: Point) {
-    const change: CameraConstraints = { focusMode: options.focus, focusDistance: undefined }
+    const change: CameraConstraints = { focusMode: options.focus }
     if (options.point) change.pointsOfInterest = [point]
     void adjust(change, 'Эта камера не смогла перефокусироваться. Попробуйте другую камеру или сделайте снимок.')
   }
@@ -274,68 +261,69 @@ export function SerialInput({ initial, required }: { initial?: string; required?
     <label>Серийный номер<input name="serial" value={serial} onChange={event => { setPhoto(null); setSerial(event.target.value) }}
       placeholder="SN-…" maxLength={120} autoComplete="off" autoCapitalize="off" spellCheck={false}
       readOnly={Boolean(initial)} required={required} /></label>
-    {!initial && <>
-      <button type="button" className="secondary" disabled={Boolean(photo)}
-        onClick={() => { setError(''); setCamera(current => !current) }}>
-        {camera ? 'Выключить камеру' : 'Сканировать камерой'}
-      </button>
+    {!initial && <div className="serial-camera" role="group" aria-label="Сканер штрихкода">
       <input ref={nativePhotoInput} type="file" accept="image/*" capture="environment" hidden
         onChange={event => selectPhoto(event.currentTarget)} />
       <input ref={photoInput} type="file" accept="image/*" hidden onChange={event => selectPhoto(event.currentTarget)} />
-      <button type="button" className="secondary" disabled={Boolean(photo)} onClick={() => {
-        track.current?.stop()
-        setCamera(false)
-        nativePhotoInput.current?.click()
-      }}>
-        <Camera size={17} /> Сделать снимок
-      </button>
-      <button type="button" className="secondary" disabled={Boolean(photo)} onClick={() => photoInput.current?.click()}>
-        {photo ? 'Читаем фото…' : 'Считать с фото'}
-      </button>
-    </>}
-    {camera && <>
-      <div className="serial-view">
-        <video className="serial-preview" ref={video} autoPlay muted playsInline aria-label="Камера для сканирования штрихкода" />
-        {options.point && <button type="button" className="serial-focus" aria-label="Выбрать точку фокуса" disabled={adjusting || readingStill} onClick={event => {
-          if (!video.current) return
-          const point = event.detail === 0 ? { x: 0.5, y: 0.5 } : pointInPreview(video.current, event.clientX, event.clientY)
-          if (point) focusAt(point)
-        }} />}
-        <span className="serial-guide" aria-hidden="true" />
+      {camera ? <>
+        <div className="serial-view">
+          <video className="serial-preview" ref={video} autoPlay muted playsInline aria-label="Камера для сканирования штрихкода" />
+          {options.point && <button type="button" className="serial-focus" aria-label="Выбрать точку фокуса"
+            disabled={adjusting || readingStill} onClick={event => {
+              if (!video.current) return
+              const point = event.detail === 0 ? { x: 0.5, y: 0.5 } : pointInPreview(video.current, event.clientX, event.clientY)
+              if (point) focusAt(point)
+            }} />}
+          {previewReady && <span className="serial-guide" aria-hidden="true" />}
+          {!previewReady && <span className="serial-loading" role="status">Открываем камеру…</span>}
+          <button type="button" className="serial-close" aria-label="Выключить камеру" onClick={() => setCamera(false)}>
+            <X size={20} aria-hidden="true" />
+          </button>
+        </div>
+        {cameraDevices.length > 1 && <select aria-label="Камера" value={cameraId}
+          disabled={!previewReady || adjusting || readingStill} onChange={event => {
+            setError('')
+            setCameraId(event.target.value)
+          }}>
+          <option value="">Камера · автоматически</option>
+          {cameraDevices.map((device, index) => <option key={device.deviceId} value={device.deviceId}>
+            {device.label || `Камера ${index + 1}`}
+          </option>)}
+        </select>}
+        <div className="serial-tools">
+          {(options.point || options.focus) && <button type="button" className="secondary"
+            disabled={adjusting || readingStill} onClick={() => focusAt({ x: 0.5, y: 0.5 })}>
+            <Focus size={16} aria-hidden="true" /> Автофокус
+          </button>}
+          {options.torch && <button type="button" className="secondary" aria-pressed={torch}
+            disabled={adjusting || readingStill} onClick={() => void adjust({ torch: !torch }, 'Не удалось переключить фонарик.')}>
+            <Flashlight size={16} aria-hidden="true" /> Фонарик
+          </button>}
+          {options.still && <button type="button" className="secondary" disabled={adjusting || readingStill}
+            onClick={() => void readStill()}>
+            <ScanLine size={16} aria-hidden="true" /> {readingStill ? 'Читаем кадр…' : 'Считать кадр'}
+          </button>}
+        </div>
+        {previewReady && <small>Держите весь штрихкод в кадре.</small>}
+      </> : <button type="button" className="secondary serial-open" disabled={Boolean(photo)}
+        onClick={() => { setError(''); setCamera(true) }}>
+        <ScanLine size={18} aria-hidden="true" /> Сканировать камерой
+      </button>}
+      <div className="serial-photo-actions">
+        <button type="button" className="secondary" disabled={Boolean(photo)} onClick={() => {
+          track.current?.stop()
+          setCamera(false)
+          nativePhotoInput.current?.click()
+        }}>
+          <Camera size={16} aria-hidden="true" /> Сделать снимок
+        </button>
+        <button type="button" className="secondary" disabled={Boolean(photo)} onClick={() => photoInput.current?.click()}>
+          <ImageIcon size={16} aria-hidden="true" /> {photo ? 'Читаем фото…' : 'Считать с фото'}
+        </button>
       </div>
-      {cameraDevices.length > 1 && <label>Камера<select value={cameraId} onChange={event => {
-        setError('')
-        setCameraId(event.target.value)
-      }}>
-        <option value="">Автоматически</option>
-        {cameraDevices.map((device, index) => <option key={device.deviceId} value={device.deviceId}>
-          {device.label || `Камера ${index + 1}`}
-        </option>)}
-      </select></label>}
-      <small>Наведите зелёную линию на середину одной полоски. Оба края штрихкода должны быть в кадре.</small>
-      {(options.point || options.focus) && <button type="button" className="secondary" disabled={adjusting || readingStill}
-        onClick={() => focusAt({ x: 0.5, y: 0.5 })}>
-        <Focus size={17} /> Сфокусировать камеру
-      </button>}
-      {manualFocus && <div className="form">
-        <label>Ручной фокус<input type="range" min={manualFocus.range.min} max={manualFocus.range.max}
-          step={manualFocus.range.step || 'any'} value={manualFocus.distance} disabled={adjusting || readingStill}
-          onChange={event => setManualFocus({ ...manualFocus, distance: event.currentTarget.valueAsNumber })} /></label>
-        <button type="button" className="secondary" disabled={adjusting || readingStill} onClick={() => {
-          void adjust({ focusMode: 'manual', focusDistance: manualFocus.distance, pointsOfInterest: undefined },
-            'Камера не применила ручной фокус. Попробуйте «Сделать снимок».')
-        }}>Применить фокус</button>
-      </div>}
-      {options.still && <button type="button" className="secondary" disabled={adjusting || readingStill}
-        onClick={() => void readStill()}>{readingStill ? 'Читаем кадр…' : 'Считать кадр'}</button>}
-      {previewReady && !options.point && !options.focus && !manualFocus &&
-        <small>У этой камеры в Telegram нет управления фокусом. Для близкого штрихкода используйте «Сделать снимок».</small>}
-      {options.torch && <button type="button" className="secondary" aria-pressed={torch} disabled={adjusting || readingStill}
-        onClick={() => void adjust({ torch: !torch }, 'Не удалось переключить фонарик.')}>
-        <Flashlight size={17} /> Фонарик
-      </button>}
-    </>}
-    {error && <p className="form-error" role="alert">{error}</p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </div>}
+
   </>
 }
 
