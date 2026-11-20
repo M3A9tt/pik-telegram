@@ -1,11 +1,11 @@
 import type { PoolClient } from 'pg'
-import { HttpError, member } from './db'
+import { defectCode, HttpError, member } from './db'
 import { findDefect, findReport, resolveTicket } from './defects'
 import type { DefectDetails, ItemHistory, Member, RepairStatus } from './types'
 
 type DB = Pick<PoolClient, 'query'>
 type Unit = {
-  id: string; batch_id: string; counter_id: string; actor: string; recorded_at: Date; serial: string
+  batch_id: string; counter_id: string; actor: string; serial: string | null
 }
 
 async function activeShift(db: DB, actor: string) {
@@ -14,44 +14,54 @@ async function activeShift(db: DB, actor: string) {
   return result.rows[0].id
 }
 
-export async function searchItems(db: DB, viewer: Member, serial: string, offset = 0) {
+export async function searchItems(db: DB, viewer: Member, filters: { serial?: string; counter?: string; offset: number }) {
   const { rows } = await db.query<ItemHistory>(`
-    SELECT u.id,u.serial,u.tapped_at AS at,m.name AS operator,c.name AS counter,b.number AS batch,
+    WITH matching AS (
+      SELECT u.id,u.seq,u.serial,u.tapped_at,u.recorded_at,u.batch_id,u.actor
+      FROM events u JOIN batches b ON b.id=u.batch_id
+      WHERE u.kind='unit' AND (
+        ($1::text IS NOT NULL AND u.serial IS NOT NULL AND upper(u.serial)=upper($1)) OR
+        ($6::uuid IS NOT NULL AND b.counter_id=$6)
+      )
+      ORDER BY u.recorded_at DESC,u.seq DESC LIMIT 31 OFFSET $5
+    )
+    SELECT u.id,u.seq::text AS number,u.serial,u.tapped_at AS at,m.name AS operator,c.name AS counter,b.number AS batch,b.mode,
       b.deleted_at IS NOT NULL OR COALESCE(fix.total,0)<0 AS removed,
-      (v.id IS NULL AND b.deleted_at IS NULL AND COALESCE(fix.total,0)=0 AND
+      (v.id IS NULL AND b.deleted_at IS NULL AND b.good>0 AND NOT COALESCE(fix."removedGood",false) AND
         ($2::boolean OR ($3::boolean AND u.actor=$4))) AS "canReport",
       ARRAY(SELECT 'Б-' || COALESCE(
         (SELECT public_number FROM defect_ticket_edits WHERE defect_number=v.defect_number AND unit=0 ORDER BY revision DESC LIMIT 1),
         lower(span)) FROM defect_public_ranges WHERE defect_number=v.defect_number AND first_unit=0) AS defects,
       COALESCE(fix.history,'[]'::jsonb) AS corrections
-    FROM events u JOIN batches b ON b.id=u.batch_id JOIN counters c ON c.id=b.counter_id JOIN members m ON m.id=u.actor
+    FROM matching u JOIN batches b ON b.id=u.batch_id JOIN counters c ON c.id=b.counter_id JOIN members m ON m.id=u.actor
     LEFT JOIN events v ON v.item_id=u.id AND v.kind='defect'
     LEFT JOIN LATERAL (
-      SELECT sum(e.good_delta+e.defects_delta) AS total,jsonb_agg(jsonb_build_object(
+      SELECT sum(e.good_delta+e.defects_delta) AS total,bool_or(e.good_delta<0) AS "removedGood",jsonb_agg(jsonb_build_object(
         'at',a.recorded_at,'author',x.name,'reason',a.reason,'good',e.good_delta,'defects',e.defects_delta
       ) ORDER BY a.recorded_at DESC,a.id) AS history
       FROM count_correction_entries e JOIN count_corrections a ON a.id=e.correction_id JOIN members x ON x.id=a.editor
       WHERE e.source_id=u.id
     ) fix ON true
-    WHERE u.kind='unit' AND u.serial IS NOT NULL AND upper(u.serial)=upper($1)
-    ORDER BY u.recorded_at DESC,u.id LIMIT 31 OFFSET $5
-  `, [serial,viewer.role==='admin',viewer.role==='operator',viewer.id,offset])
+    ORDER BY u.recorded_at DESC,u.seq DESC
+  `, [filters.serial ?? null,viewer.role==='admin',viewer.role==='operator',viewer.id,filters.offset,filters.counter ?? null])
   return { items: rows.slice(0,30), more: rows.length>30 }
 }
 
 export async function reportLateDefect(db: PoolClient, author: Member, itemId: string, request: DefectDetails & { id: string }) {
   const { rows: [item] } = await db.query<Unit>(`
-    SELECT e.id,e.batch_id,b.counter_id,e.actor,e.recorded_at,e.serial FROM events e JOIN batches b ON b.id=e.batch_id
-    WHERE e.id=$1 AND e.kind='unit' AND e.serial IS NOT NULL
+    SELECT e.batch_id,b.counter_id,e.actor,e.serial FROM events e JOIN batches b ON b.id=e.batch_id
+    WHERE e.id=$1 AND e.kind='unit'
   `, [itemId])
   if (!item) throw new HttpError(404, 'Изделие не найдено.')
   if (author.role !== 'admin' && (author.role !== 'operator' || author.id !== item.actor)) {
     throw new HttpError(403, 'Брак может оформить исходный оператор или администратор.')
   }
   await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [item.counter_id])
-  const past = await db.query('SELECT FROM events WHERE id=$1 AND item_id=$2 AND actor=$3 AND kind=\'defect\' AND defect_subject=$4 AND defect_detail=$5',
-    [request.id,itemId,author.id,request.subject,request.detail])
-  if (past.rowCount) return { ok:true }
+  const { rows: [past] } = await db.query<{ defect_number: string }>(`
+    SELECT defect_number FROM events WHERE id=$1 AND item_id=$2 AND actor=$3
+      AND kind='defect' AND defect_subject=$4 AND defect_detail=$5
+  `, [request.id,itemId,author.id,request.subject,request.detail])
+  if (past) return { ok:true, defectCode: await defectCode(db, past.defect_number) }
   if ((await db.query('SELECT FROM events WHERE id=$1',[request.id])).rowCount) {
     throw new HttpError(409,'Идентификатор действия уже использован.')
   }
@@ -59,10 +69,12 @@ export async function reportLateDefect(db: PoolClient, author: Member, itemId: s
     AND NOT EXISTS (SELECT FROM events WHERE item_id=$2 AND kind='defect')
     AND NOT EXISTS (SELECT FROM count_correction_entries WHERE source_id=$2 AND good_delta<0)`, [item.batch_id,itemId])
   if (!eligible.rowCount) throw new HttpError(409, 'Изделие уже забраковано или снято с учёта.')
-  await db.query(`INSERT INTO events(id,batch_id,actor,kind,item_id,tapped_at,defect_subject,defect_detail,serial)
-    VALUES($1,$2,$3,'defect',$4,clock_timestamp(),$5,$6,$7)`, [request.id,item.batch_id,author.id,itemId,request.subject,request.detail,item.serial])
+  const { rows: [defect] } = await db.query<{ defect_number: string }>(`
+    INSERT INTO events(id,batch_id,actor,kind,item_id,tapped_at,defect_subject,defect_detail,serial)
+    VALUES($1,$2,$3,'defect',$4,clock_timestamp(),$5,$6,$7) RETURNING defect_number
+  `, [request.id,item.batch_id,author.id,itemId,request.subject,request.detail,item.serial])
   await db.query('UPDATE batches SET good=good-1,defects=defects+1 WHERE id=$1',[item.batch_id])
-  return { ok:true }
+  return { ok:true, defectCode: await defectCode(db, defect.defect_number) }
 }
 
 export async function transitionRepair(db: PoolClient, author: Member, code: string, request: {

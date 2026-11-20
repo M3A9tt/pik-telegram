@@ -154,9 +154,12 @@ async function handle(request: NextRequest, context: Context) {
     }
 
     if (route === 'items' && method === 'GET') {
-      const input = z.object({ serial: serialValue, offset: z.coerce.number().int().min(0).max(100_000).default(0) })
+      const input = z.object({
+        serial: serialValue.optional(), counter: id.optional(),
+        offset: z.coerce.number().int().min(0).max(100_000).default(0),
+      }).refine(value => Boolean(value.serial) !== Boolean(value.counter))
         .parse(Object.fromEntries(request.nextUrl.searchParams))
-      return json(await searchItems(db,user,input.serial,input.offset))
+      return json(await searchItems(db,user,input))
     }
 
     if (path[0] === 'items' && path[2] === 'defect' && path.length === 3 && method === 'POST') {

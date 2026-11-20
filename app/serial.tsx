@@ -312,7 +312,7 @@ export function SerialInput({ initial, required }: { initial?: string; required?
           {device.label || `Камера ${index + 1}`}
         </option>)}
       </select></label>}
-      <small>Расположите одну полоску штрихкода вдоль зелёной линии. Оба края полоски должны быть видны.</small>
+      <small>Наведите зелёную линию на середину одной полоски. Оба края штрихкода должны быть в кадре.</small>
       {(options.point || options.focus) && <button type="button" className="secondary" disabled={adjusting || readingStill}
         onClick={() => focusAt({ x: 0.5, y: 0.5 })}>
         <Focus size={17} /> Сфокусировать камеру

@@ -9,7 +9,7 @@ import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, Counter
 import { SerialCountEditor } from './serial'
 import { Profile } from './profile'
 import { acknowledgeAction, completeAction, loadActions, saveAction, type RejectedAction } from '../lib/action-store'
-import { ActionJournal } from './operations'
+import { ActionJournal, PickDefectTap } from './operations'
 import { ShiftPanel } from './shifts'
 
 type Tab = 'count' | 'summary' | 'team' | 'profile'
@@ -37,7 +37,7 @@ export default function Home() {
   const [shift, setShift] = useState<ShiftState>()
   const [shiftError, setShiftError] = useState('')
   const [retrying, setRetrying] = useState(false)
-  const [modal, setModal] = useState<'create' | { edit: Counter } | { correction: CountEdit; counterId: string; kind: 'edit' | 'add' | 'fill' } | { item: string; batch: string; serial?: string } | { scan: string } | { closing: Batch }>()
+  const [modal, setModal] = useState<'create' | { edit: Counter } | { correction: CountEdit; counterId: string; kind: 'edit' | 'add' | 'fill' } | { item: string; batch: string; serial?: string } | { scan: string } | { closing: Batch } | { defectHistory: Counter }>()
   const [scanPulse, setScanPulse] = useState<{ id: string; counterId: string; good: number }>()
   const [clock, setClock] = useState(() => Date.now())
   const launchData = useRef('')
@@ -437,6 +437,9 @@ export default function Home() {
             <button className="link-button" disabled={pendingHere} onClick={() => editCount("add")}>
               <Plus size={17} /> Добавить подсчитанное
             </button>
+            <button className="link-button" disabled={pendingHere} onClick={() => setModal({ defectHistory: selected })}>
+              <CircleAlert size={17} /> Брак из сохранённых пиков
+            </button>
             {batch.mode === 'batch' && <button className="link-button" disabled={pendingHere || shiftPending} onClick={() => editCount('fill')}>
               <Layers3 size={17} /> Массовый ввод партий
             </button>}
@@ -523,6 +526,11 @@ export default function Home() {
       else notify({ text: 'Подсчёт изменился. Откройте сканирование снова.', tone: 'error' })
       setModal(undefined)
     }} />}
+    {typeof modal === 'object' && 'defectHistory' in modal && <PickDefectTap counter={modal.defectHistory}
+      onClose={() => setModal(undefined)} onSaved={code => {
+        if (code) setRecentDefect({ counter: modal.defectHistory.id, code })
+        finishCountEdit(modal.defectHistory.id)
+      }} />}
     {typeof modal === 'object' && 'item' in modal && <DefectEditor sets={sets} serial={modal.serial}
       onClose={() => setModal(undefined)} onSave={(report, serial) => {
         add('defect', modal.batch, modal.item, report, undefined, serial)

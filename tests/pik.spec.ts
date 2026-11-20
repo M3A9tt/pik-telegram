@@ -926,6 +926,7 @@ test('оператор создаёт несколько счётчиков, з�
   await expect(page.locator('.batch-total strong')).toHaveText('4')
   await expect(page.locator('.stat').filter({ hasText: 'Годные в закрытых партиях' }).locator('strong')).toHaveText('3')
   await page.getByRole('button', { name: 'Отчёт о браке' }).click()
+  await page.getByLabel('Счётчик', { exact: true }).selectOption(counter.id)
   await expect(page.getByText('Кожух KP-01')).toBeVisible()
   const ids = await page.locator('.defect-number').allTextContents()
   expect(new Set(ids).size).toBe(3)
@@ -1295,6 +1296,7 @@ test('старый брак редактируется по номеру с от
   await page.locator('.counter-select select').selectOption(counter.id)
   await page.getByRole('button', { name: 'Сводка', exact: true }).click()
   await page.getByRole('button', { name: 'Отчёт о браке' }).click()
+  await page.getByLabel('Счётчик', { exact: true }).selectOption(counter.id)
   const cards = page.getByRole('article')
   await expect(cards).toHaveCount(5)
   await expect(cards.locator('.defect-number')).toHaveText(original.defectReports.map(item => '№ ' + item.code))
@@ -1387,6 +1389,68 @@ test('брак может отметить только автор послед�
   const report = await mark(colleague.request, second)
   expect(report.ok(), await report.text()).toBeTruthy()
   expect(await report.json()).toMatchObject({ batch: { good: 1, defects: 1 }, defectCode: expect.stringMatching(/^Б-\d+$/) })
+  await Promise.all([admin.close(), colleague.close()])
+})
+
+test('старый пик можно выбрать вручную, а общий отчёт совпадает для разных счётчиков', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  const colleague = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Автор выбранного пика')
+  await enroll(colleague, admin.request, actor + 1, 'operator', 'Коллега с другим счётчиком')
+  const counters: Counter[] = []
+  for (const name of ['Выбор сохранённого пика', 'Другой счётчик для отчёта']) {
+    const created = await admin.request.post('/api/counters', { data: { name, target: null } })
+    expect(created.ok()).toBeTruthy()
+    counters.push(await created.json())
+  }
+  const [first, second] = counters
+  async function addTap(request: APIRequestContext, counter: Counter) {
+    const { batch }: CountState = await (await request.get('/api/counters/' + counter.id)).json()
+    const id = randomUUID()
+    expect((await request.post('/api/counters/' + counter.id + '/actions', {
+      data: { id, kind: 'unit', batchId: batch.id, tappedAt: Date.now() },
+    })).ok()).toBeTruthy()
+    return id
+  }
+  const chosen = await addTap(page.request, first)
+  const newer = await addTap(colleague.request, first)
+  const other = await addTap(colleague.request, second)
+  const ticket = { id: randomUUID(), subject: 'Деталь соседнего счётчика', detail: 'Смята кромка' }
+  const forbidden = await colleague.request.post('/api/items/' + chosen + '/defect', { data: ticket })
+  expect(forbidden.status()).toBe(403)
+  const recorded = await colleague.request.post('/api/items/' + other + '/defect', { data: ticket })
+  expect(recorded.ok()).toBeTruthy()
+
+  await page.goto('/')
+  await page.locator('.counter-select select').selectOption(first.id)
+  await page.getByRole('button', { name: 'Брак из сохранённых пиков' }).click()
+  const history = page.getByRole('dialog')
+  await expect(history.getByRole('article').first()).toContainText('Коллега с другим счётчиком')
+  await expect(history.getByRole('article').first().getByRole('button')).toHaveCount(0)
+  await history.getByRole('button', { name: 'Отметить этот пик как брак' }).click()
+  await history.getByLabel('Что забраковано').fill('Выбранная деталь')
+  await history.getByLabel('Что не так').fill('Трещина')
+  await history.getByRole('button', { name: 'Оформить брак' }).click()
+  await expect(page.locator('.recent-defect')).toContainText(/Б-\d+/)
+  const { items }: { items: { id: string; defects: string[] }[] } =
+    await (await page.request.get('/api/items?counter=' + first.id)).json()
+  expect(items.map(item => [item.id, item.defects.length])).toEqual([[newer, 0], [chosen, 1]])
+  const { batch }: CountState = await (await page.request.get('/api/counters/' + first.id)).json()
+  expect(batch).toMatchObject({ good: 1, defects: 1 })
+
+  const otherPage = await colleague.newPage()
+  await otherPage.goto('/')
+  await otherPage.locator('.counter-select select').selectOption(second.id)
+  for (const person of [page, otherPage]) {
+    await person.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'Сводка' }).click()
+    await person.getByRole('button', { name: 'Отчёт о браке' }).click()
+    await expect(person.getByLabel('Счётчик', { exact: true })).toHaveValue('')
+    await expect(person.getByText('Выбранная деталь', { exact: true })).toBeVisible()
+    await expect(person.getByText(ticket.subject, { exact: true })).toBeVisible()
+  }
+  expect(await page.locator('.defect-number').allTextContents()).toEqual(await otherPage.locator('.defect-number').allTextContents())
   await Promise.all([admin.close(), colleague.close()])
 })
 

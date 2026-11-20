@@ -85,7 +85,7 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
   return { batch, unit, close, breaks, scanReminder, lastAddition }
 }
 
-async function defectCode(db: PoolClient, number: string | null) {
+export async function defectCode(db: PoolClient, number: string | null) {
   if (!number) return undefined
   const { rows } = await db.query<{ code: string }>(`
     SELECT 'Б-' || COALESCE(

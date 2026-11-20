@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { RejectedAction } from '../lib/action-store'
 import { api, message } from '../lib/client'
 import { repairStatuses, type Counter, type DefectTicket, type ItemHistory, type Member } from '../lib/types'
@@ -79,19 +79,63 @@ export function ItemSearch({ onDefect }: { onDefect:(code:string)=>void }) {
   </section>
 }
 
-function LateDefect({ item,onClose,onSaved }: { item:ItemHistory; onClose:()=>void;onSaved:()=>void }) {
+export function PickDefectTap({ counter, onClose, onSaved }: {
+  counter: Counter; onClose: () => void; onSaved: (code?: string) => void
+}) {
+  const [offset, setOffset] = useState(0)
+  const [result, setResult] = useState<{ items: ItemHistory[]; more: boolean }>()
+  const [error, setError] = useState('')
+  const [active, setActive] = useState<ItemHistory>()
+  useEffect(() => {
+    let current = true
+    void api<{ items: ItemHistory[]; more: boolean }>('items?' + new URLSearchParams({
+      counter: counter.id, offset: String(offset),
+    })).then(data => { if (current) setResult(data) }).catch(problem => { if (current) setError(message(problem)) })
+    return () => { current = false }
+  }, [counter.id, offset])
+
+  function changePage(next: number) {
+    setResult(undefined)
+    setError('')
+    setOffset(next)
+  }
+
+  if (active) return <LateDefect key={active.id} item={active} onClose={() => setActive(undefined)} onSaved={onSaved} />
+  return <Dialog title="Выбрать пик для брака" onClose={onClose}>
+    <p>{counter.name}</p>
+    {!result && !error && <p>Загружаем пики…</p>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {result && !result.items.length && <p>Сохранённых пиков пока нет.</p>}
+    <div className="list">{result?.items.map(item => <article className="card operation-card" key={item.id}>
+      <b>Пик №{item.number}</b>
+      <div>{item.operator} · <time dateTime={item.at}>{new Date(item.at).toLocaleString('ru-RU')}</time>
+        {item.mode === 'batch' && ` · Партия №${item.batch}`}</div>
+      {item.serial && <small>Серийный номер · {item.serial}</small>}
+      {item.removed && <small>Снято с учёта</small>}
+      {item.defects.length > 0 && <small>Брак · {item.defects.join(', ')}</small>}
+      {item.canReport && <button className="link-button" onClick={() => setActive(item)}>Отметить этот пик как брак</button>}
+    </article>)}</div>
+    {(offset > 0 || result?.more) && <div className="pagination">
+      <button className="secondary" disabled={offset === 0} onClick={() => changePage(offset - 30)}>Назад</button>
+      <button className="secondary" disabled={!result?.more} onClick={() => changePage(offset + 30)}>Ещё пики</button>
+    </div>}
+  </Dialog>
+}
+
+function LateDefect({ item,onClose,onSaved }: { item:ItemHistory; onClose:()=>void;onSaved:(code?:string)=>void }) {
   const [id] = useState(()=>crypto.randomUUID())
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
   return <Dialog title="Оформить поздний брак" onClose={onClose}>
-    <p>{item.serial} · {item.counter} · партия №{item.batch}</p>
+    <p>Пик №{item.number} · {item.operator} · {new Date(item.at).toLocaleString('ru-RU')} · {item.counter}
+      {item.mode === 'batch' && ` · Партия №${item.batch}`}{item.serial && ` · ${item.serial}`}</p>
     <form className="form" onSubmit={event=>{
       event.preventDefault()
       const form = new FormData(event.currentTarget)
       setBusy(true)
       setError('')
-      void api('items/'+item.id+'/defect','POST',{ id,subject:String(form.get('subject')).trim(),detail:String(form.get('detail')).trim() })
-        .then(onSaved).catch(error=>setError(message(error))).finally(()=>setBusy(false))
+      void api<{ defectCode?: string }>('items/'+item.id+'/defect','POST',{ id,subject:String(form.get('subject')).trim(),detail:String(form.get('detail')).trim() })
+        .then(result => onSaved(result.defectCode)).catch(error=>setError(message(error))).finally(()=>setBusy(false))
     }}>
       <label>Что забраковано<input name="subject" maxLength={80} required /></label>
       <label>Что не так<textarea name="detail" maxLength={300} required /></label>

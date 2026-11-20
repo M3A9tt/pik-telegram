@@ -200,7 +200,7 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
 .serial-view { position: relative; background: var(--ink); border-radius: 12px; overflow: hidden; }
 .serial-view video { display: block; }
 .serial-focus { position: absolute; inset: 0; border: 0; background: transparent; }
-.serial-guide { position: absolute; inset: 50% 9% auto; border-top: 2px solid #c6ff52; pointer-events: none; }
+.serial-guide { position: absolute; top: 50%; left: 50%; width: min(46%, 180px); transform: translateX(-50%); border-top: 2px solid #c6ff52; pointer-events: none; }
 .operation-card { padding: 14px; overflow-wrap: anywhere; }
 .operation-card + .operation-card { margin-top: 8px; }
 .repair-workflow { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }

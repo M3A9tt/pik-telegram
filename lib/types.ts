@@ -71,7 +71,7 @@ export type DefectTicket = DefectReport & {
   workflow: { status: RepairStatus; at: string; actorName: string; assigneeName: string; comment: string }[]
 }
 export type ItemHistory = {
-  id: string; serial: string; at: string; operator: string; counter: string; batch: number; removed: boolean
+  id: string; number: string; serial: string | null; at: string; operator: string; counter: string; batch: number; mode: CounterMode; removed: boolean
   canReport: boolean; defects: string[]
   corrections: { at: string; author: string; reason: string; good: number; defects: number }[]
 }

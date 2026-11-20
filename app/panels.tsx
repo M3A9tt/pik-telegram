@@ -408,6 +408,8 @@ function DefectTicketEditor({ code, user, people, onClose, onSaved }: {
   </Dialog>
 }
 
+const defaultSummaryFilters = { counter: '', actor: '', period: 'all', from: '', to: '' }
+
 export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounter, initialView, onChanged, onForbidden }: {
   user: Member; counters: Counter[]; canAdjust: boolean; canEdit: boolean; initialCounter?: string; initialView: 'count' | 'defects' | 'corrections'
   onChanged: () => void; onForbidden: (text: string) => void
@@ -417,11 +419,14 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [updatedDefect, setUpdatedDefect] = useState<DefectReport>()
   const [revision, setRevision] = useState(0)
   const [view, setView] = useState<'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items'>(initialView)
-  const [counter, setCounter] = useState(initialCounter ?? '')
-  const [actor, setActor] = useState('')
-  const [period, setPeriod] = useState('all')
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
+  const [summaryFilters, setSummaryFilters] = useState({ ...defaultSummaryFilters, counter: initialCounter ?? '' })
+  const [defectFilters, setDefectFilters] = useState(defaultSummaryFilters)
+  const { counter, actor, period, from, to } = view === 'defects' ? defectFilters : summaryFilters
+  function updateFilter(key: keyof typeof defaultSummaryFilters, value: string) {
+    const update = view === 'defects' ? setDefectFilters : setSummaryFilters
+    update(current => ({ ...current, [key]: value }))
+    setOffset(0)
+  }
   const [offset, setOffset] = useState(0)
   const [people, setPeople] = useState<Person[]>([])
   const [report, setReport] = useState<{ key: string; stats: Summary }>()
@@ -489,17 +494,17 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       <button className="secondary" aria-pressed={view === 'items'} onClick={() => setView('items')}>Поиск изделия</button>
     </div>
     {view!=='items' && <div className="filters card">
-      <label>Счётчик<select aria-label="Счётчик" value={counter} onChange={event => { setCounter(event.target.value); setOffset(0) }}>
+      <label>Счётчик<select aria-label="Счётчик" value={counter} onChange={event => updateFilter('counter', event.target.value)}>
         <option value="">Все счётчики</option>{counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
-      <label>Сотрудник<select aria-label="Сотрудник" value={actor} onChange={event => { setActor(event.target.value); setOffset(0) }}>
+      <label>Сотрудник<select aria-label="Сотрудник" value={actor} onChange={event => updateFilter('actor', event.target.value)}>
         <option value="">Вся команда</option>{people.map(person => <option key={person.id} value={person.id}>{person.name} · {person.job}</option>)}
       </select></label>
-      <label>Период<select value={period} onChange={event => { setPeriod(event.target.value); setOffset(0) }}>
+      <label>Период<select value={period} onChange={event => updateFilter('period', event.target.value)}>
         <option value="all">Всё время</option><option value="today">Сегодня</option><option value="week">Последние 7 дней</option><option value="custom">Выбрать даты</option>
       </select></label>
-      {period === 'custom' && <><label>С даты<input type="date" value={from} onChange={event => { setFrom(event.target.value); setOffset(0) }} /></label>
-        <label>По дату<input type="date" value={to} onChange={event => { setTo(event.target.value); setOffset(0) }} /></label></>}
+      {period === 'custom' && <><label>С даты<input type="date" value={from} onChange={event => updateFilter('from', event.target.value)} /></label>
+        <label>По дату<input type="date" value={to} onChange={event => updateFilter('to', event.target.value)} /></label></>}
     </div>}
     {view==='items' && <ItemSearch onDefect={setDefectCode} />}
     {view === 'defects' && <DefectLookup updated={updatedDefect} onEdit={setDefectCode} />}
