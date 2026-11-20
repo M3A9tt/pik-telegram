@@ -29,9 +29,10 @@ export async function searchItems(db: DB, viewer: Member, filters: { serial?: st
       b.deleted_at IS NOT NULL OR COALESCE(fix.total,0)<0 AS removed,
       (v.id IS NULL AND b.deleted_at IS NULL AND b.good>0 AND NOT COALESCE(fix."removedGood",false) AND
         ($2::boolean OR ($3::boolean AND u.actor=$4))) AS "canReport",
-      ARRAY(SELECT 'Б-' || COALESCE(
-        (SELECT public_number FROM defect_ticket_edits WHERE defect_number=v.defect_number AND unit=0 ORDER BY revision DESC LIMIT 1),
-        lower(span)) FROM defect_public_ranges WHERE defect_number=v.defect_number AND first_unit=0) AS defects,
+      ARRAY(SELECT 'Б-' || l.name || '-' || COALESCE(
+        (SELECT list_number FROM defect_ticket_edits WHERE defect_number=v.defect_number AND unit=0 ORDER BY revision DESC LIMIT 1),
+        lower(r.span)) FROM defect_list_ranges r JOIN defect_lists l ON l.key=r.list_key
+        WHERE r.defect_number=v.defect_number AND r.first_unit=0) AS defects,
       COALESCE(fix.history,'[]'::jsonb) AS corrections
     FROM matching u JOIN batches b ON b.id=u.batch_id JOIN counters c ON c.id=b.counter_id JOIN members m ON m.id=u.actor
     LEFT JOIN events v ON v.item_id=u.id AND v.kind='defect'

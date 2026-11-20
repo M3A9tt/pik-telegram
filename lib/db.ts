@@ -88,11 +88,12 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
 export async function defectCode(db: PoolClient, number: string | null) {
   if (!number) return undefined
   const { rows } = await db.query<{ code: string }>(`
-    SELECT 'Б-' || COALESCE(
-      (SELECT public_number FROM defect_ticket_edits WHERE defect_number=$1 AND unit=0 ORDER BY revision DESC LIMIT 1),
-      lower(span)
+    SELECT 'Б-' || l.name || '-' || COALESCE(
+      (SELECT list_number FROM defect_ticket_edits WHERE defect_number=$1 AND unit=0 ORDER BY revision DESC LIMIT 1),
+      lower(r.span)
     ) AS code
-    FROM defect_public_ranges WHERE defect_number=$1 AND first_unit=0
+    FROM defect_list_ranges r JOIN defect_lists l ON l.key=r.list_key
+    WHERE r.defect_number=$1 AND r.first_unit=0
   `, [number])
   return rows[0]?.code
 }

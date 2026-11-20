@@ -30,27 +30,28 @@ const defects = `
     FROM count_corrections a WHERE defect_number IS NOT NULL
   ), rows AS (
     SELECT a.at,c.name,b.number,a.serial,'Регистрация брака'::text AS action,
-      string_agg(CASE WHEN upper(r.span)-lower(r.span)=1 THEN 'Б-'||lower(r.span)
-        ELSE 'Б-'||lower(r.span)||' — Б-'||(upper(r.span)-1) END,', ' ORDER BY lower(r.span)) AS code,
+      CASE WHEN upper(r.span)-lower(r.span)=1 THEN 'Б-'||l.name||'-'||lower(r.span)
+        ELSE 'Б-'||l.name||'-'||lower(r.span)||' — Б-'||l.name||'-'||(upper(r.span)-1) END AS code,
       a.subject,a.detail
     FROM actions a JOIN shifts s ON s.id=$1 JOIN batches b ON b.id=a.batch_id JOIN counters c ON c.id=b.counter_id
-    JOIN defect_public_ranges r ON r.defect_number=a.defect_number
+    JOIN defect_list_ranges r ON r.defect_number=a.defect_number
+    JOIN defect_lists l ON l.key=r.list_key
     WHERE a.actor=s.actor AND a.at>=s.started_at AND a.at<COALESCE(s.ended_at,now())
       AND ($2::uuid IS NULL OR c.id=$2)
-    GROUP BY a.at,c.name,b.number,a.serial,a.defect_number,a.subject,a.detail
     UNION ALL
     SELECT w.at,c.name,b.number,e.serial,
       CASE w.status WHEN 'repair' THEN 'В ремонте' WHEN 'inspection' THEN 'На проверке'
         WHEN 'good' THEN 'Возврат в годные' ELSE 'Списано' END,
-      'Б-' || COALESCE((SELECT public_number FROM defect_ticket_edits
+      'Б-' || l.name || '-' || COALESCE((SELECT list_number FROM defect_ticket_edits
         WHERE defect_number=w.defect_number AND unit=w.unit ORDER BY revision DESC LIMIT 1),
         lower(r.span)+w.unit-r.first_unit),NULL,w.comment
     FROM defect_workflow w JOIN shifts s ON s.id=$1
     LEFT JOIN events e ON e.defect_number=w.defect_number
     LEFT JOIN count_corrections a ON a.defect_number=w.defect_number
     JOIN batches b ON b.id=COALESCE(e.batch_id,a.batch_id) JOIN counters c ON c.id=b.counter_id
-    JOIN defect_public_ranges r ON r.defect_number=w.defect_number
+    JOIN defect_list_ranges r ON r.defect_number=w.defect_number
       AND w.unit>=r.first_unit AND w.unit-r.first_unit<upper(r.span)-lower(r.span)
+    JOIN defect_lists l ON l.key=r.list_key
     WHERE w.actor=s.actor AND w.at>=s.started_at AND w.at<COALESCE(s.ended_at,now())
       AND ($2::uuid IS NULL OR c.id=$2)
   )

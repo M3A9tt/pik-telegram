@@ -329,7 +329,7 @@ function DefectLookup({ updated, onEdit }: { updated?: DefectReport; onEdit: (co
         setMatch(await api<DefectReport>('defects/' + encodeURIComponent(code)))
       })
     }}>
-      <label>Номер брака<input name="code" placeholder="Б-42" maxLength={34} autoCapitalize="characters" required /></label>
+      <label>Номер брака<input name="code" placeholder="Б-Мониторы-16" maxLength={110} autoCapitalize="characters" required /></label>
       <button className="secondary" disabled={form.busy}>Найти брак</button>
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
     </form>
@@ -364,6 +364,7 @@ function DefectTicketEditor({ code, user, people, onClose, onSaved }: {
   const [ticket, setTicket] = useState<DefectTicket>()
   const [error, setError] = useState('')
   const path = 'defects/' + encodeURIComponent(code)
+  const listPrefix = ticket?.originalCode.replace(/\d+$/, '')
   useEffect(() => {
     let active = true
     void api<DefectTicket>(path)
@@ -384,7 +385,7 @@ function DefectTicketEditor({ code, user, people, onClose, onSaved }: {
         }))
       })
     }}>
-      <label>Номер брака<input name="code" defaultValue={ticket.code} maxLength={34} autoCapitalize="characters" required /></label>
+      <label>Номер брака<input name="code" defaultValue={ticket.code} maxLength={110} autoCapitalize="characters" required /></label>
       <DefectFields initial={ticket} />
       {!ticket.workflowVersion && <label>Статус карточки<select name="status" defaultValue={ticket.closed ? 'closed' : 'open'}>
         <option value="open">Открыт</option>
@@ -398,7 +399,8 @@ function DefectTicketEditor({ code, user, people, onClose, onSaved }: {
       <summary>История изменений</summary>
       <ol>{ticket.history.map(change => <li key={change.revision}>
         <b>{change.editorName}</b> · {new Date(change.at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}
-        {change.before.code && change.after.code && change.before.code !== change.after.code &&
+        {listPrefix && change.before.code?.startsWith(listPrefix) && change.after.code?.startsWith(listPrefix) &&
+          change.before.code !== change.after.code &&
           <div>Номер брака · {change.before.code} → {change.after.code}</div>}
         {change.before.subject !== change.after.subject && <div>Что забраковано · {change.before.subject ?? 'Не указано'} → {change.after.subject}</div>}
         {change.before.detail !== change.after.detail && <div>Описание · {change.before.detail ?? 'Не указано'} → {change.after.detail}</div>}

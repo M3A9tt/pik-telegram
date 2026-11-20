@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
+import { defectListSchema } from '../lib/defect-list-schema.mjs'
 import { repairSchema } from '../lib/repair-schema.mjs'
 
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required')
@@ -12,13 +13,16 @@ try {
   const migrations = ['schema.sql', 'batch-totals.sql', 'shifts.sql', 'piece-counters.sql', 'count-corrections.sql', 'counter-modes.sql', 'personal-counters.sql', 'bulk-counts.sql', 'bulk-entry.sql', 'mass-invites.sql', 'scan-reminders.sql', 'profile-activity.sql', 'defect-numbers.sql', 'batch-close-notes.sql', 'defect-ticket-edits.sql', 'defect-ticket-numbers.sql', 'defect-number-continuation.sql', 'flat-defect-numbers.sql', 'serial-numbers.sql', { name: 'repair schema', sql: repairSchema }]
   // Reconcile databases whose migration ledger already contained version 20 before the repair tables existed.
   migrations.push({ name: 'repair schema reconciliation', sql: repairSchema })
+  migrations.push({ name: 'defect numbering by counter', sql: defectListSchema, table: 'defect_list_ranges' })
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1
     if ((await db.query('SELECT FROM pik_migrations WHERE version = $1', [version])).rowCount) continue
+    const installed = typeof migration !== 'string' && migration.table &&
+      (await db.query('SELECT to_regclass($1) IS NOT NULL AS present', [migration.table])).rows[0].present
     const sql = typeof migration === 'string'
       ? await readFile(new URL('../lib/' + migration, import.meta.url), 'utf8')
       : migration.sql
-    await db.query(sql)
+    if (!installed) await db.query(sql)
     await db.query('INSERT INTO pik_migrations VALUES ($1)', [version])
     console.log(`Applied migration ${version}: ${typeof migration === 'string' ? migration : migration.name}`)
   }

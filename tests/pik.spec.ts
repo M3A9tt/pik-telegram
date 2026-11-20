@@ -94,7 +94,7 @@ test('оператор считает, отмечает брак, восстан
   await page.getByRole('button', { name: 'Подтвердить' }).click()
   await expect(page.locator('.score strong')).toHaveText('2')
   await expect(page.locator('.count-details')).toContainText('Годные 1')
-  await expect(page.locator('.recent-defect strong')).toHaveText('Брак записан · Б-11')
+  await expect(page.locator('.recent-defect strong')).toHaveText('Брак записан · Б-' + title + '-1')
   await expect(page.getByRole('button', { name: 'Брак', exact: true })).toBeDisabled()
   await tap.click()
   await expect(page.getByRole('progressbar', { name: 'Готовность партии' })).toHaveAttribute('value', '3')
@@ -1139,7 +1139,7 @@ test('брак получает номер, а после снятия с учё
   await form.getByLabel('Что не так').fill('Сломан разъём')
   await form.getByRole('button', { name: 'Подтвердить' }).click()
   const saved = page.locator('.recent-defect')
-  await expect(saved).toContainText(/Брак записан · Б-\d+/)
+  await expect(saved).toContainText(/Брак записан · Б-.+-\d+/)
   const singleCode = (await saved.locator('strong').innerText()).split(' · ')[1]
 
   const editPath = '/api/batches/' + state.batch.id
@@ -1159,8 +1159,8 @@ test('брак получает номер, а после снятия с учё
   const cards = page.getByRole('article').filter({ hasText: report.subject })
   await expect(cards).toHaveCount(3)
   const [first, , third] = (await cards.locator('.defect-number').allTextContents()).map(text => text.replace('№ ', ''))
-  expect(first).toMatch(/^Б-\d+$/)
-  expect(third).toBe('Б-' + (BigInt(first.slice(2)) + 2n))
+  expect(first).toMatch(/^Б-.+-\d+$/)
+  expect([first, third]).toEqual(['Б-' + counter.name + '-2', 'Б-' + counter.name + '-4'])
   const lookup = (code: string) => '/api/defects/' + encodeURIComponent(code)
   expect(await (await admin.request.get(lookup(first))).json()).toMatchObject({ code: first, quantity: 1, removed: false })
   expect(await (await admin.request.get(lookup(third))).json()).toMatchObject({ code: third, quantity: 1, removed: false })
@@ -1172,7 +1172,7 @@ test('брак получает номер, а после снятия с учё
   expect(await (await admin.request.get(lookup(first))).json()).toMatchObject({ removed: false })
   const removed: DefectReport = await (await admin.request.get(lookup(third))).json()
   expect(removed).toMatchObject({ code: third, removed: true, subject: report.subject })
-  expect((await admin.request.get(lookup('Б-' + (BigInt(third.slice(2)) + 1n)))).status()).toBe(404)
+  expect((await admin.request.get(lookup('Б-' + counter.name + '-5'))).status()).toBe(404)
 
   await page.getByLabel('Номер брака').fill(singleCode)
   await page.getByRole('button', { name: 'Найти брак' }).click()
@@ -1272,12 +1272,12 @@ test('старый брак редактируется по номеру с от
     report: { subject: 'Корпуса', detail: 'Скол' },
   } })).ok()).toBeTruthy()
   const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
-  let newCode = ''
+  const newNumber = 16n
+  const prefix = 'Б-' + counter.name + '-'
+  const newCode = prefix + newNumber
   try {
     await db.query(`UPDATE count_corrections SET defect_subject=NULL,defect_detail=NULL,recorded_at=now()-interval '30 days'
       WHERE id=$1`, [correctionId])
-    const next = await db.query<{ number: string }>('SELECT next_number + 50 AS number FROM defect_public_cursor')
-    newCode = 'Б-' + next.rows[0].number
   } finally { await db.end() }
 
   const summaryPath = '/api/summary?detail=defects&counter=' + counter.id
@@ -1322,6 +1322,10 @@ test('старый брак редактируется по номеру с от
   expect(other).toMatchObject({ code: second.code, subject: null, closed: false, revision: 0, history: [] })
   const newPath = '/api/defects/' + encodeURIComponent(newCode)
   expect(await (await admin.request.get(newPath)).json()).toEqual(closed)
+  expect(await (await admin.request.get('/api/defects/' + encodeURIComponent(newCode.toLowerCase()))).json()).toEqual(closed)
+  expect((await admin.request.patch(ticketPath, {
+    data: { ...data, revision: 1, code: 'Б-Другой счётчик-16' },
+  })).status()).toBe(400)
   for (const code of [first.code, newCode]) {
     expect((await admin.request.patch('/api/defects/' + encodeURIComponent(second.code), { data: { ...data, code } })).status()).toBe(409)
   }
@@ -1350,8 +1354,8 @@ test('старый брак редактируется по номеру с от
   for (const offset of [0, 30]) {
     const result: Summary = await (await page.request.get(summaryPath + '&offset=' + offset)).json()
     expect(result.defectReports).toHaveLength(30)
-    expect(result.defectReports[0].code).toBe('Б-' + (BigInt(newCode.slice(2)) + BigInt(offset + 1)))
-    expect(result.defectReports[29].code).toBe('Б-' + (BigInt(newCode.slice(2)) + BigInt(offset + 30)))
+    expect(result.defectReports[0].code).toBe(prefix + (newNumber + BigInt(offset + 1)))
+    expect(result.defectReports[29].code).toBe(prefix + (newNumber + BigInt(offset + 30)))
     expect(result.defectMore).toBe(true)
   }
   await Promise.all([admin.close(), colleague.close(), viewer.close()])
@@ -1386,7 +1390,7 @@ test('брак может отметить только автор послед�
   await expect(page.getByRole('button', { name: 'Брак', exact: true })).toBeDisabled()
   const report = await mark(colleague.request, second)
   expect(report.ok(), await report.text()).toBeTruthy()
-  expect(await report.json()).toMatchObject({ batch: { good: 1, defects: 1 }, defectCode: expect.stringMatching(/^Б-\d+$/) })
+  expect(await report.json()).toMatchObject({ batch: { good: 1, defects: 1 }, defectCode: expect.stringMatching(/^Б-.+-\d+$/) })
   await Promise.all([admin.close(), colleague.close()])
 })
 
@@ -1420,6 +1424,7 @@ test('старый пик можно выбрать вручную, а отчё�
   expect(forbidden.status()).toBe(403)
   const recorded = await colleague.request.post('/api/items/' + other + '/defect', { data: ticket })
   expect(recorded.ok()).toBeTruthy()
+  expect(await recorded.json()).toMatchObject({ defectCode: 'Б-' + second.name + '-1' })
 
   await page.goto('/')
   await page.locator('.counter-select select').selectOption(first.id)
@@ -1431,7 +1436,7 @@ test('старый пик можно выбрать вручную, а отчё�
   await history.getByLabel('Что забраковано').fill('Выбранная деталь')
   await history.getByLabel('Что не так').fill('Трещина')
   await history.getByRole('button', { name: 'Оформить брак' }).click()
-  await expect(page.locator('.recent-defect')).toContainText(/Б-\d+/)
+  await expect(page.locator('.recent-defect')).toContainText('Б-' + first.name + '-1')
   const { items }: { items: { id: string; defects: string[] }[] } =
     await (await page.request.get('/api/items?counter=' + first.id)).json()
   expect(items.map(item => [item.id, item.defects.length])).toEqual([[newer, 0], [chosen, 1]])

@@ -67,7 +67,7 @@ async function handle(request: NextRequest, context: Context) {
     if (route === 'health' && method === 'GET') {
       await ensureRepairSchema()
       await database().query(`
-        SELECT 1 FROM members, defect_workflow, defect_accounting_exclusions WHERE false
+        SELECT 1 FROM members, defect_workflow, defect_accounting_exclusions, defect_list_ranges WHERE false
       `)
       return json({ status: 'ok' })
     }
@@ -184,7 +184,7 @@ async function handle(request: NextRequest, context: Context) {
       if (method === 'PATCH') {
         const input = defectReport.extend({
           subject: defectReport.shape.subject.nullable(), detail: defectReport.shape.detail.nullable(),
-          closed: z.boolean(), revision: quantity, code: z.string().trim().min(1).max(34).optional(),
+          closed: z.boolean(), revision: quantity, code: z.string().trim().min(1).max(110).optional(),
         }).parse(await body(request))
         return json(await transaction(async client => {
           const editor = allow(await member(client, identity.id, true), 'operator')
