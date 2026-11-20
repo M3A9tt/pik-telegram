@@ -64,7 +64,9 @@ async function handle(request: NextRequest, context: Context) {
   const method = request.method
   try {
     if (route === 'health' && method === 'GET') {
-      await database().query('SELECT 1 FROM members LIMIT 1')
+      await database().query(`
+        SELECT 1 FROM members, defect_workflow, defect_accounting_exclusions WHERE false
+      `)
       return json({ status: 'ok' })
     }
 
