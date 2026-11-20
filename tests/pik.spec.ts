@@ -1156,7 +1156,8 @@ test('брак получает номер, а после снятия с учё
   }
 
   await saved.getByRole('button', { name: 'Отчёт о браке' }).click()
-  await expect(page.getByLabel('Счётчик')).toHaveValue(counter.id)
+  await expect(page.getByLabel('Счётчик')).toHaveValue('')
+  await page.getByLabel('Счётчик').selectOption(counter.id)
   const cards = page.getByRole('article').filter({ hasText: report.subject })
   await expect(cards).toHaveCount(3)
   const [first, , third] = (await cards.locator('.defect-number').allTextContents()).map(text => text.replace('№ ', ''))
