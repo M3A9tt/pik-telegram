@@ -4,7 +4,7 @@ import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, BarChart3, Barcode, ChevronDown, CircleAlert, Clock3, Layers3, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
-import type { Batch, BatchClosure, CountEdit, CountState, Counter, DailyCounts, DefectDetails, JoinForm, Kind, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
+import type { Batch, BatchClosure, CountEdit, CountState, Counter, DefectDetails, JoinForm, Kind, Member, ShiftBreak, ShiftCounts, ShiftKind, ShiftState } from '../lib/types'
 import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
 import { SerialCountEditor } from './serial'
 import { Profile } from './profile'
@@ -219,6 +219,9 @@ export default function Home() {
     return () => { clearInterval(timer); window.removeEventListener('online', drain) }
   }, [drain])
 
+  const currentShiftId = shift?.last?.id
+  const currentShiftEndedAt = shift?.last?.endedAt
+
   const loadCounter = useCallback(async (id: string) => {
     if (worker.current || queueRef.current.some(item => 'counter' in item && item.counter === id)) return
     const before = version.current
@@ -240,7 +243,7 @@ export default function Home() {
     update()
     const timer = window.setInterval(update, 3000)
     return () => clearInterval(timer)
-  }, [counterId, loadCounter, refresh, tab, user])
+  }, [counterId, currentShiftId, currentShiftEndedAt, loadCounter, refresh, tab, user])
 
   const canTrackShift = Boolean(user && user.role !== 'viewer' && !fatal)
   useEffect(() => {
@@ -425,7 +428,8 @@ export default function Home() {
                 })}</time></small>
               </div> : <span>Добавлений пока нет</span>}
             </div>
-            {view.daily && <DailyTotal counts={view.daily} sets={sets} />}
+            {view.shiftTotals && (!shift || view.shiftTotals.shiftId === currentShiftId) &&
+              <ShiftTotal counts={view.shiftTotals} sets={sets} />}
           </div>
           <div className={target === null ? "time-grid single" : "time-grid"}>
             <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} breaks={breaks} paused={paused} />
@@ -540,7 +544,7 @@ export default function Home() {
   </div>
 }
 
-function DailyTotal({ counts, sets }: { counts: DailyCounts; sets: boolean }) {
+function ShiftTotal({ counts, sets }: { counts: ShiftCounts; sets: boolean }) {
   const hasPieces = counts.pieces.good !== 0 || counts.pieces.defects !== 0
   const hasSets = counts.sets.good !== 0 || counts.sets.defects !== 0
   const rows = [
@@ -548,13 +552,13 @@ function DailyTotal({ counts, sets }: { counts: DailyCounts; sets: boolean }) {
     { key: 'sets', label: 'Комплекты', totals: counts.sets, show: hasSets || (!hasPieces && sets) },
   ]
   const showUnits = (hasPieces && hasSets) || (sets ? hasPieces : hasSets)
-  return <div className="daily-total" role="group" aria-label="За сутки">
-    <span className="daily-total-title">За сутки</span>
-    <div className="daily-total-values">{rows.filter(row => row.show).map(({ key, label, totals }) =>
-      <div className="daily-total-row" key={key}>
-        {showUnits && <span className="daily-total-unit">{label}</span>}
+  return <div className="shift-total" role="group" aria-label="За смену">
+    <span className="shift-total-title">За смену</span>
+    <div className="shift-total-values">{rows.filter(row => row.show).map(({ key, label, totals }) =>
+      <div className="shift-total-row" key={key}>
+        {showUnits && <span className="shift-total-unit">{label}</span>}
         <span>Годные <b>{totals.good.toLocaleString('ru-RU')}</b></span>
-        <span>Брак <b className="daily-total-defects">{totals.defects.toLocaleString('ru-RU')}</b></span>
+        <span>Брак <b className="shift-total-defects">{totals.defects.toLocaleString('ru-RU')}</b></span>
       </div>
     )}</div>
   </div>

@@ -13,9 +13,9 @@ export type DefectDetails = { subject: string; detail: string }
 export type BatchClosure = { good: number; defects: number; defectType?: string }
 export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string; modeVersion?: number; report?: DefectDetails; serial?: string; closure?: BatchClosure }
 export type LastAddition = Pick<Member, 'name' | 'job'> & { at: string }
-export type DailyCounts = { pieces: CountTotals; sets: CountTotals }
+export type ShiftCounts = { shiftId: string; pieces: CountTotals; sets: CountTotals }
 export type CountState = {
-  batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; daily?: DailyCounts
+  batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; shiftTotals?: ShiftCounts
 }
 export type HistoryItem = {
   id: string; number: number; label: string; target: number; counterName: string

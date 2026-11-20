@@ -1463,7 +1463,7 @@ test('старый пик можно выбрать вручную, а отчё�
   await Promise.all([admin.close(), colleague.close()])
 })
 
-test('группа Мониторы 2–6 реверсируется один раз, стрелки сохраняют обмен, итог за сутки доступен из подсчёта', async ({ page }) => {
+test('группа Мониторы 2–6 реверсируется один раз, стрелки сохраняют обмен, итог за смену доступен из подсчёта', async ({ page }) => {
   await open(page, 900100)
   await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
   const shift = await (await page.request.get('/api/shift')).json()
@@ -1506,7 +1506,7 @@ test('группа Мониторы 2–6 реверсируется один р
   expect(await (await page.request.get(ticket(7))).json()).toMatchObject({ detail: 'Группа 2' })
   await page.reload()
   await page.locator('.counter-select select').selectOption(counter.id)
-  await expect(page.getByRole('group', { name: 'За сутки' })).toContainText('Брак 7')
+  await expect(page.getByRole('group', { name: 'За смену' })).toContainText('Брак 7')
   await page.getByRole('navigation').getByRole('button', { name: 'Сводка' }).click()
   await page.getByLabel('Период').selectOption('day')
   await expect(page.getByLabel('Счётчик')).toHaveValue(counter.id)
@@ -1524,23 +1524,31 @@ test('группа Мониторы 2–6 реверсируется один р
   expect(await (await page.request.get(ticket(3))).json()).toMatchObject({ detail: 'Исходный №6' })
 })
 
-test('суточный итог находится над таймерами и совпадает со сводкой после смены единиц и правки', async ({ page }) => {
+test('итог за смену учитывает обе границы, смену единиц и правку', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 680 })
   await open(page, 900100)
   await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
   const shift = await (await page.request.get('/api/shift')).json()
-  if (!shift.last || shift.last.endedAt) {
+  let expected = shift.version
+  if (shift.last && !shift.last.endedAt) {
+    expected = randomUUID()
     expect((await page.request.post('/api/shift/actions', {
-      data: { id: randomUUID(), kind: 'start', expected: null, tappedAt: Date.now() },
+      data: { id: expected, kind: 'end', expected: shift.version, tappedAt: Date.now() },
     })).ok()).toBeTruthy()
   }
+  const shiftId = randomUUID()
+  const started = await page.request.post('/api/shift/actions', {
+    data: { id: shiftId, kind: 'start', expected, tappedAt: Date.now() },
+  })
+  expect(started.ok(), await started.text()).toBeTruthy()
+  const startedAt = (await started.json()).last.startedAt
   const create = async (name: string, target: number | null): Promise<Counter> => {
     const result = await page.request.post('/api/counters', { data: { name, target } })
     expect(result.ok()).toBeTruthy()
     return result.json()
   }
-  const counter = await create('Сутки со сменой единиц', 2)
-  const empty = await create('Пустой суточный итог', null)
+  const counter = await create('Смена со сменой единиц', 2)
+  const empty = await create('Пустой итог смены', null)
   const endpoint = '/api/counters/' + counter.id
   const load = async (): Promise<CountState> => (await page.request.get(endpoint)).json()
   const first = (await load()).batch
@@ -1556,7 +1564,7 @@ test('суточный итог находится над таймерами и 
   } })).ok()).toBeTruthy()
   const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
   try {
-    await db.query("UPDATE events SET recorded_at=now()-interval '25 hours' WHERE id=$1", [oldTap])
+    await db.query("UPDATE events SET recorded_at=$2::timestamptz-interval '1 second' WHERE id=$1", [oldTap, startedAt])
   } finally { await db.end() }
 
   const second = (await load()).batch
@@ -1574,25 +1582,25 @@ test('суточный итог находится над таймерами и 
   } })
   expect(add.ok(), await add.text()).toBeTruthy()
 
-  const day: Summary = await (await page.request.get('/api/summary?' + new URLSearchParams({
-    counter: counter.id, from: new Date(Date.now() - 86_400_000).toISOString(),
+  const shiftSummary: Summary = await (await page.request.get('/api/summary?' + new URLSearchParams({
+    counter: counter.id, from: startedAt,
   }))).json()
   const current = await load()
-  expect(current.daily).toEqual({
-    pieces: { good: day.good, defects: day.defects, total: day.total },
-    sets: day.sets,
+  expect(current.shiftTotals).toEqual({
+    shiftId, pieces: { good: shiftSummary.good, defects: shiftSummary.defects, total: shiftSummary.total },
+    sets: shiftSummary.sets,
   })
-  expect(current.daily).toEqual({
-    pieces: { good: 1, defects: 0, total: 1 },
+  expect(current.shiftTotals).toEqual({
+    shiftId, pieces: { good: 1, defects: 0, total: 1 },
     sets: { good: 1_000_000, defects: 25, total: 1_000_025 },
   })
 
   await page.reload()
   await page.locator('.counter-select select').selectOption(counter.id)
-  const panel = page.locator('.count-card').getByRole('group', { name: 'За сутки' })
+  const panel = page.locator('.count-card').getByRole('group', { name: 'За смену' })
   await expect(panel).toBeVisible()
-  await expect(panel.locator('.daily-total-row').filter({ hasText: 'Штуки' })).toContainText('Годные 1')
-  await expect(panel.locator('.daily-total-row').filter({ hasText: 'Комплекты' })).toContainText('Годные 1 000 000')
+  await expect(panel.locator('.shift-total-row').filter({ hasText: 'Штуки' })).toContainText('Годные 1')
+  await expect(panel.locator('.shift-total-row').filter({ hasText: 'Комплекты' })).toContainText('Годные 1 000 000')
   await expect(page.getByRole('button', { name: 'Итог за сутки' })).toHaveCount(0)
   const layout = await panel.evaluate(el => {
     const timers = el.closest('.count-card')?.nextElementSibling
@@ -1606,6 +1614,24 @@ test('суточный итог находится над таймерами и 
   await expect(panel).toContainText('Годные 0')
   await expect(panel).toContainText('Брак 0')
   await expect(panel).not.toContainText('Комплекты')
+
+  const endId = randomUUID()
+  const ended = await page.request.post('/api/shift/actions', {
+    data: { id: endId, kind: 'end', expected: shiftId, tappedAt: Date.now() },
+  })
+  expect(ended.ok(), await ended.text()).toBeTruthy()
+  await expect(page.getByRole('button', { name: 'Начать смену' })).toBeVisible()
+  const afterShift = await page.request.post(endpoint + '/actions', { data: {
+    id: randomUUID(), batchId: second.id, kind: 'unit', modeVersion: second.modeVersion + 1, tappedAt: Date.now(),
+  } })
+  expect(afterShift.ok(), await afterShift.text()).toBeTruthy()
+  expect((await load()).shiftTotals).toEqual(current.shiftTotals)
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await expect(panel).toContainText('Брак 25')
+  await page.getByRole('button', { name: 'Начать смену' }).click()
+  await expect(panel).toContainText('Годные 0')
+  await expect(panel).toContainText('Брак 0')
+
 })
 
 test('камера и фото считывают короткие наклонные полосы Code 128, номер сохраняется в подсчёте и браке', async ({ page }) => {

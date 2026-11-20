@@ -1,5 +1,5 @@
 import { Pool, type PoolClient } from 'pg'
-import type { Action, Batch, CountState, Counter, DailyCounts, LastAddition, Member, ShiftBreak } from './types'
+import type { Action, Batch, CountState, Counter, LastAddition, Member, ShiftBreak, ShiftCounts } from './types'
 import { countContributionsSql } from './count-contributions'
 
 const globalDatabase = globalThis as typeof globalThis & { pikPool?: Pool }
@@ -36,21 +36,26 @@ export async function member(db: Pool | PoolClient, id: string, lock = false) {
   return (await db.query<Member>(`SELECT *, ${countEditPermission} FROM members WHERE id = $1${lock ? ' FOR SHARE' : ''}`, [id])).rows[0]
 }
 
-export async function countState(db: Pool | PoolClient, counterId: string, actor: Member, includeDaily = true): Promise<CountState> {
-  const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; daily: DailyCounts | null }>(`
+export async function countState(db: Pool | PoolClient, counterId: string, actor: Member, includeShiftTotals = true): Promise<CountState> {
+  const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; shiftTotals: ShiftCounts | null }>(`
     WITH scoped_batches AS (
       SELECT id, mode, closed_at FROM batches WHERE counter_id=$1 AND deleted_at IS NULL
     ), contributions AS (
       ${countContributionsSql}
-    ), daily AS (
+    ), current_shift AS (
+      SELECT s.id, s.started_at, s.ended_at
+      FROM shifts s JOIN shift_actions a ON a.id = s.id
+      WHERE $3::boolean AND s.actor = $2
+      ORDER BY a.seq DESC LIMIT 1
+    ), shift_totals AS (
       SELECT
         COALESCE(sum(good) FILTER (WHERE mode <> 'set'),0) AS good,
         COALESCE(sum(defects) FILTER (WHERE mode <> 'set'),0) AS defects,
         COALESCE(sum(good) FILTER (WHERE mode = 'set'),0) AS sets_good,
         COALESCE(sum(defects) FILTER (WHERE mode = 'set'),0) AS sets_defects
-      FROM contributions
-      WHERE $3::boolean AND source_at >= statement_timestamp() - interval '24 hours'
-        AND source_at < statement_timestamp()
+      FROM contributions CROSS JOIN current_shift
+      WHERE source_at >= current_shift.started_at
+        AND source_at < COALESCE(current_shift.ended_at, statement_timestamp())
     ), state AS (
       SELECT b.id, b.number, b.label, b.target, b.mode, b.mode_version AS "modeVersion", c.scan_reminder AS "scanReminder",
         b.good, b.defects, CASE WHEN last.actor=$2 AND NOT last.removed THEN last.id END AS "lastItem",
@@ -91,15 +96,16 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
           ) a WHERE b.counter_id=$1 AND b.deleted_at IS NULL
         ) additions ORDER BY at DESC LIMIT 1
       ) addition JOIN members m ON m.id=addition.actor
-    ) AS "lastAddition", CASE WHEN $3::boolean THEN json_build_object(
-      'pieces', json_build_object('good',daily.good,'defects',daily.defects,'total',daily.good+daily.defects),
-      'sets', json_build_object('good',daily.sets_good,'defects',daily.sets_defects,'total',daily.sets_good+daily.sets_defects)
-    ) END AS daily
-    FROM state CROSS JOIN daily
-  `, [counterId, actor.id, includeDaily])
+    ) AS "lastAddition", CASE WHEN current_shift.id IS NOT NULL THEN json_build_object(
+      'shiftId',current_shift.id,
+      'pieces', json_build_object('good',shift_totals.good,'defects',shift_totals.defects,'total',shift_totals.good+shift_totals.defects),
+      'sets', json_build_object('good',shift_totals.sets_good,'defects',shift_totals.sets_defects,'total',shift_totals.sets_good+shift_totals.sets_defects)
+    ) END AS "shiftTotals"
+    FROM state CROSS JOIN shift_totals LEFT JOIN current_shift ON true
+  `, [counterId, actor.id, includeShiftTotals])
   if (!result.rows[0]) throw new HttpError(404, 'Счётчик не найден')
-  const { unit, close, breaks, scanReminder, lastAddition, daily, ...batch } = result.rows[0]
-  return { batch, unit, close, breaks, scanReminder, lastAddition, daily: daily ?? undefined }
+  const { unit, close, breaks, scanReminder, lastAddition, shiftTotals, ...batch } = result.rows[0]
+  return { batch, unit, close, breaks, scanReminder, lastAddition, shiftTotals: shiftTotals ?? undefined }
 }
 
 export async function defectCode(db: PoolClient, number: string | null) {
