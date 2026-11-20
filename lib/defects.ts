@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg'
-import { database, HttpError } from './db'
+import { database, ensureSerialAvailable, HttpError } from './db'
+import { editItemSerial } from './item-serials'
 import type { DefectReport, DefectTicket, DefectTicketEdit, DefectValues, Member } from './types'
 
 type Filters = { counter?: string; actor?: string; from?: string; to?: string; offset: number }
@@ -42,10 +43,11 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
   const result = await db.query<DefectReport>(`
     WITH sources AS (
       SELECT e.id,e.defect_number,e.item_id AS source_id,e.actor,e.recorded_at AS at,
-        e.defect_subject AS subject,e.defect_detail AS detail,e.serial,e.batch_id,1 AS original
-      FROM events e WHERE e.defect_number IS NOT NULL AND ($1::bigint IS NULL OR e.defect_number=$1)
+        e.defect_subject AS subject,e.defect_detail AS detail,e.serial,e.batch_id,1 AS original,unit.actor AS item_actor
+      FROM events e LEFT JOIN events unit ON unit.id=e.item_id
+      WHERE e.defect_number IS NOT NULL AND ($1::bigint IS NULL OR e.defect_number=$1)
       UNION ALL
-      SELECT c.id,c.defect_number,e.source_id,e.actor,c.recorded_at,c.defect_subject,c.defect_detail,NULL::text,c.batch_id,e.defects_delta
+      SELECT c.id,c.defect_number,e.source_id,e.actor,c.recorded_at,c.defect_subject,c.defect_detail,NULL::text,c.batch_id,e.defects_delta,NULL::text
       FROM count_corrections c JOIN count_correction_entries e ON e.correction_id=c.id AND e.source_id=c.id
       WHERE e.defects_delta > 0 AND c.defect_number IS NOT NULL AND ($1::bigint IS NULL OR c.defect_number=$1)
     ), reports AS (
@@ -77,13 +79,14 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
       ) AS position
       WHERE skipped < $8::bigint+31 AND skipped+upper(units)-lower(units) > $8::bigint
     )
-    SELECT page.id,page.at,"memberName","counterName",page.number,label,mode,"batchDeleted",page.serial,
+    SELECT page.id,page.at,"memberName","counterName",page.number,label,mode,"batchDeleted",COALESCE(serials.serial,page.serial) AS serial,
       COALESCE(latest.subject,page.subject) AS subject,COALESCE(latest.detail,page.detail) AS detail,
       COALESCE(work.status IN ('good','scrapped'),latest.closed,false) AS closed,COALESCE(latest.revision,0) AS revision,
       COALESCE(work.status,CASE WHEN latest.closed THEN 'legacyClosed' ELSE 'new' END) AS status,
       COALESCE(work.version,0) AS "workflowVersion",work.assignee AS "assigneeId",assignee.name AS "assigneeName",
       page.actor AS "reporterId",
       $3::boolean AS "canEdit",
+      ($3::boolean AND ($9::boolean OR page.item_actor IS NULL OR page.item_actor=$10)) AS "canEditSerial",
       1 AS quantity,
       'Б-' || list.name || '-' || (lower(numbering.span)+page.unit-numbering.first_unit) AS "originalCode",
       'Б-' || list.name || '-' || COALESCE(placement.number,latest.list_number,lower(numbering.span)+page.unit-numbering.first_unit) AS code,
@@ -96,6 +99,7 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
     FROM page JOIN defect_list_ranges numbering ON numbering.defect_number=page.defect_number
       AND page.unit >= numbering.first_unit AND page.unit-numbering.first_unit < upper(numbering.span)-lower(numbering.span)
     JOIN defect_lists list ON list.key=numbering.list_key
+    LEFT JOIN defect_position_serials serials ON serials.defect_number=page.defect_number AND serials.unit=page.unit
     LEFT JOIN defect_list_positions placement ON placement.defect_number=page.defect_number AND placement.unit=page.unit
     LEFT JOIN LATERAL (
       SELECT subject,detail,closed,revision,list_number FROM defect_ticket_edits
@@ -109,7 +113,7 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
     LEFT JOIN members assignee ON assignee.id=work.assignee
     ORDER BY page.at DESC,page.id DESC,page.unit
   `, [ticket?.number ?? null, ticket?.unit ?? 0, viewer.role !== 'viewer',
-    filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset])
+    filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset, viewer.role === 'admin', viewer.id])
   return result.rows
 }
 
@@ -127,7 +131,7 @@ export async function findReport(db: Queryable, viewer: Member, ticket: Ticket) 
 async function withHistory(db: Queryable, report: DefectReport, ticket: Ticket): Promise<DefectTicket> {
   const history = await db.query<DefectTicketEdit>(`
     SELECT e.revision,m.name AS "editorName",e.edited_at AS at,e.before_values AS before,
-      json_build_object('subject',e.subject,'detail',e.detail,'closed',e.closed,'code',e.code) AS after
+      json_build_object('subject',e.subject,'detail',e.detail,'closed',e.closed,'code',e.code,'serial',e.serial) AS after
     FROM defect_ticket_edits e JOIN members m ON m.id=e.editor
     WHERE e.defect_number=$1 AND e.unit=$2 AND e.revision <= $3 ORDER BY e.revision DESC LIMIT 30
   `, [ticket.number, ticket.unit, report.revision])
@@ -173,13 +177,22 @@ async function reserveNumber(db: PoolClient, target: Ticket, list: string, numbe
   return 'Б-' + prefix.name + '-' + number
 }
 
-export async function editDefect(db: PoolClient, editor: Member, lookupCode: string, input: DefectValues & { revision: number }) {
+export async function editDefect(db: PoolClient, editor: Member, lookupCode: string, input: DefectValues & { revision: number; expectedSerial?: string | null }) {
   if (editor.role === 'viewer') throw new HttpError(403, 'Наблюдатель не может редактировать брак.')
   const ticket = await resolveTicket(db, lookupCode)
+  // Serial writes share the counter lock with item edits, taps, and repair transitions.
+  const source = input.serial === undefined ? undefined : (await db.query<{ counter: string; item: string | null }>(`
+    SELECT b.counter_id AS counter,e.item_id AS item FROM events e JOIN batches b ON b.id=e.batch_id WHERE e.defect_number=$1
+    UNION ALL
+    SELECT b.counter_id,NULL::uuid FROM count_corrections c JOIN batches b ON b.id=c.batch_id WHERE c.defect_number=$1
+  `, [ticket.number])).rows[0]
+  if (source) await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [source.counter])
   await db.query('SELECT pg_advisory_xact_lock(741060117, hashtext($1))', [ticket.number + ':' + ticket.unit])
   const report = await findReport(db, editor, ticket)
   const before = { subject: report.subject, detail: report.detail, closed: report.closed, code: report.code }
   const { subject, detail, closed } = input
+  const serial = input.serial ?? report.serial
+  const serialChanged = serial !== report.serial
   if (report.workflowVersion && closed !== report.closed) {
     throw new HttpError(409, 'Измените состояние через маршрут ремонта.')
   }
@@ -191,22 +204,38 @@ export async function editDefect(db: PoolClient, editor: Member, lookupCode: str
   if ((report.subject && !subject) || (report.detail && !detail)) {
     throw new HttpError(400, 'Сохраните предмет и описание брака.')
   }
-  if (subject === before.subject && detail === before.detail && closed === before.closed && code === before.code) {
+  if (subject === before.subject && detail === before.detail && closed === before.closed && code === before.code && !serialChanged) {
     return withHistory(db, report, ticket)
   }
   if (input.revision !== report.revision) throw new HttpError(409, 'Запись уже изменили. Откройте её снова.')
-  return withHistory(db, await saveDefectEdit(db, editor, ticket, report, { subject, detail, closed, code }, requested.number), ticket)
+  if (serialChanged && serial && source) {
+    if (!report.canEditSerial) throw new HttpError(403, 'Серийный номер может исправить автор пика или администратор.')
+    if (report.removed) throw new HttpError(409, 'Позиция снята с учёта.')
+    if (input.expectedSerial !== undefined && input.expectedSerial !== report.serial) {
+      throw new HttpError(409, 'Номер уже изменили. Откройте запись снова.')
+    }
+    if (source.item) {
+      await editItemSerial(db, editor, source.item, report.serial, serial)
+    } else {
+      await ensureSerialAvailable(db, source.counter, serial, undefined, ticket)
+      await db.query(`
+        INSERT INTO defect_position_serials (defect_number,unit,counter_id,serial) VALUES ($1,$2,$3,$4)
+        ON CONFLICT (defect_number,unit) DO UPDATE SET serial=excluded.serial
+      `, [ticket.number,ticket.unit,source.counter,serial])
+    }
+  }
+  return withHistory(db, await saveDefectEdit(db, editor, ticket, report, { subject, detail, closed, code, serial }, requested.number), ticket)
 }
 
 async function saveDefectEdit(db: PoolClient, editor: Member, ticket: Ticket, report: DefectReport,
-  after: Pick<DefectReport, 'subject' | 'detail' | 'closed' | 'code'>, number: string) {
-  const before = { subject: report.subject, detail: report.detail, closed: report.closed, code: report.code }
-  const { subject, detail, closed, code } = after
+  after: Pick<DefectReport, 'subject' | 'detail' | 'closed' | 'code' | 'serial'>, number: string) {
+  const before = { subject: report.subject, detail: report.detail, closed: report.closed, code: report.code, serial: report.serial }
+  const { subject, detail, closed, code, serial } = after
   const revision = report.revision + 1
   await db.query(`
-    INSERT INTO defect_ticket_edits (defect_number,unit,revision,subject,detail,closed,before_values,editor,code,list_number)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-  `, [ticket.number, ticket.unit, revision, subject, detail, closed, before, editor.id, code, number])
+    INSERT INTO defect_ticket_edits (defect_number,unit,revision,subject,detail,closed,before_values,editor,code,list_number,serial)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+  `, [ticket.number, ticket.unit, revision, subject, detail, closed, before, editor.id, code, number, serial])
   return { ...report, ...after, revision }
 }
 

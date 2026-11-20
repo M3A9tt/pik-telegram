@@ -39,7 +39,19 @@ const defects = `
     WHERE a.actor=s.actor AND a.at>=s.started_at AND a.at<COALESCE(s.ended_at,now())
       AND ($2::uuid IS NULL OR c.id=$2)
     UNION ALL
-    SELECT w.at,c.name,b.number,e.serial,
+    SELECT a.at,c.name,b.number,p.serial,'Серийный номер позиции',
+      'Б-' || l.name || '-' || COALESCE(
+        (SELECT number FROM defect_list_positions WHERE defect_number=p.defect_number AND unit=p.unit),
+        (SELECT list_number FROM defect_ticket_edits WHERE defect_number=p.defect_number AND unit=p.unit ORDER BY revision DESC LIMIT 1),
+        lower(r.span)+p.unit-r.first_unit),a.subject,a.detail
+    FROM actions a JOIN shifts s ON s.id=$1 JOIN batches b ON b.id=a.batch_id JOIN counters c ON c.id=b.counter_id
+    JOIN defect_position_serials p ON p.defect_number=a.defect_number
+    JOIN defect_list_ranges r ON r.defect_number=a.defect_number
+    JOIN defect_lists l ON l.key=r.list_key
+    WHERE a.actor=s.actor AND a.at>=s.started_at AND a.at<COALESCE(s.ended_at,now())
+      AND ($2::uuid IS NULL OR c.id=$2)
+    UNION ALL
+    SELECT w.at,c.name,b.number,COALESCE(e.serial,p.serial),
       CASE w.status WHEN 'repair' THEN 'В ремонте' WHEN 'inspection' THEN 'На проверке'
         WHEN 'good' THEN 'Возврат в годные' ELSE 'Списано' END,
       'Б-' || l.name || '-' || COALESCE(
@@ -50,6 +62,7 @@ const defects = `
     FROM defect_workflow w JOIN shifts s ON s.id=$1
     LEFT JOIN events e ON e.defect_number=w.defect_number
     LEFT JOIN count_corrections a ON a.defect_number=w.defect_number
+    LEFT JOIN defect_position_serials p ON p.defect_number=w.defect_number AND p.unit=w.unit
     JOIN batches b ON b.id=COALESCE(e.batch_id,a.batch_id) JOIN counters c ON c.id=b.counter_id
     JOIN defect_list_ranges r ON r.defect_number=w.defect_number
       AND w.unit>=r.first_unit AND w.unit-r.first_unit<upper(r.span)-lower(r.span)

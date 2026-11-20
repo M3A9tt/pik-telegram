@@ -176,11 +176,15 @@ function LateDefect({ item,onClose,onSaved }: { item:ItemHistory; onClose:()=>vo
       const form = new FormData(event.currentTarget)
       setBusy(true)
       setError('')
-      void api<{ defectCode?: string }>('items/'+item.id+'/defect','POST',{ id,subject:String(form.get('subject')).trim(),detail:String(form.get('detail')).trim() })
+      void api<{ defectCode?: string }>('items/'+item.id+'/defect','POST',{
+        id, subject: String(form.get('subject')).trim(), detail: String(form.get('detail')).trim(),
+        serial: String(form.get('serial') ?? '').trim() || undefined,
+      })
         .then(result => onSaved(result.defectCode)).catch(error=>setError(message(error))).finally(()=>setBusy(false))
     }}>
       <label>Что забраковано<input name="subject" maxLength={80} required /></label>
       <label>Что не так<textarea name="detail" maxLength={300} required /></label>
+      {!item.serial && <SerialInput compact />}
       {error && <p role="alert">{error}</p>}
       <button className="primary" disabled={busy}>Оформить брак</button>
     </form>

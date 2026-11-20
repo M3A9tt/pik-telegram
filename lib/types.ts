@@ -52,7 +52,7 @@ export type Correction = {
 export type SharedCorrection = Correction & { editorName: string; otherParticipants: string[] }
 export type CorrectionReport = { history: SharedCorrection[]; more: boolean }
 
-export type DefectValues = { subject: string | null; detail: string | null; closed: boolean; code?: string }
+export type DefectValues = { subject: string | null; detail: string | null; closed: boolean; code?: string; serial?: string | null }
 export type DefectTicketEdit = {
   revision: number; editorName: string; at: string
   before: DefectValues; after: DefectValues
@@ -61,7 +61,7 @@ export const repairStatuses = { new: 'Новый', legacyClosed: 'Закрыт �
 export type RepairStatus = keyof typeof repairStatuses
 export type DefectReport = {
   status: RepairStatus; workflowVersion: number; assigneeId: string | null; assigneeName: string | null; reporterId: string
-  closed: boolean; revision: number; canEdit: boolean
+  closed: boolean; revision: number; canEdit: boolean; canEditSerial: boolean
   code: string; originalCode: string; removed: boolean; batchDeleted: boolean
   id: string; counterName: string; number: number; label: string; mode: CounterMode
   subject: string | null; detail: string | null; serial: string | null; memberName: string; quantity: number; at: string

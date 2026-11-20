@@ -346,7 +346,7 @@ function DefectCard({ item, onEdit, onUp, onDown, moving }: {
       <strong className="defect-number">№ {item.code}</strong>
       <b>{item.subject || 'Предмет брака не указан'}</b>
       {item.detail && <p>{item.detail}</p>}
-      {item.serial && <small>Серийный номер · {item.serial}</small>}
+      <small>{item.serial ? `Серийный номер · ${item.serial}` : 'Серийный номер не указан'}</small>
       <span className={'defect-status' + (item.closed ? ' defect-closed' : '')}>
         {item.workflowVersion ? repairStatuses[item.status] : item.closed ? 'Закрыт' : 'Открыт'}
       </span>
@@ -393,11 +393,16 @@ function DefectTicketEditor({ code, user, people, onClose, onSaved }: {
         onSaved(await api<DefectTicket>(path, 'PATCH', {
           subject: subject || null, detail: detail || null, closed: ticket.workflowVersion ? ticket.closed : fields.get('status') === 'closed',
           code: String(fields.get('code')).trim(), revision: ticket.revision,
+          serial: String(fields.get('serial') ?? '').trim() || undefined,
+          expectedSerial: fields.has('serial') ? ticket.serial : undefined,
         }))
       })
     }}>
       <label>Номер брака<input name="code" defaultValue={ticket.code} maxLength={110} autoCapitalize="characters" required /></label>
       <DefectFields initial={ticket} />
+      {ticket.canEditSerial && !ticket.removed
+        ? <SerialInput key={ticket.serial ?? ''} initial={ticket.serial ?? undefined} compact />
+        : <small>{ticket.serial ? `Серийный номер · ${ticket.serial}` : 'Серийный номер не указан'}</small>}
       {!ticket.workflowVersion && <label>Статус карточки<select name="status" defaultValue={ticket.closed ? 'closed' : 'open'}>
         <option value="open">Открыт</option>
         <option value="closed">Закрыт</option>
@@ -405,6 +410,7 @@ function DefectTicketEditor({ code, user, people, onClose, onSaved }: {
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <button className="primary" disabled={form.busy || !ticket.canEdit}>Сохранить запись</button>
     </form>}
+    {ticket && !ticket.canEdit && <p>{ticket.serial ? `Серийный номер · ${ticket.serial}` : 'Серийный номер не указан'}</p>}
     {ticket && <RepairEditor ticket={ticket} user={user} people={people} onSaved={setTicket} />}
     {!!ticket?.history.length && <details className="defect-history">
       <summary>История изменений</summary>
@@ -413,6 +419,8 @@ function DefectTicketEditor({ code, user, people, onClose, onSaved }: {
         {listPrefix && change.before.code?.startsWith(listPrefix) && change.after.code?.startsWith(listPrefix) &&
           change.before.code !== change.after.code &&
           <div>Номер брака · {change.before.code} → {change.after.code}</div>}
+        {change.before.serial !== undefined && change.before.serial !== change.after.serial &&
+          <div>Серийный номер · {change.before.serial ?? 'Не указан'} → {change.after.serial ?? 'Не указан'}</div>}
         {change.before.subject !== change.after.subject && <div>Что забраковано · {change.before.subject ?? 'Не указано'} → {change.after.subject}</div>}
         {change.before.detail !== change.after.detail && <div>Описание · {change.before.detail ?? 'Не указано'} → {change.after.detail}</div>}
         {change.before.closed !== change.after.closed && <div>{change.after.closed ? 'Запись закрыта' : 'Запись открыта повторно'}</div>}

@@ -1306,21 +1306,31 @@ test('старый брак редактируется по номеру с от
   await firstCard.getByRole('button', { name: 'Редактировать' }).click()
   const editor = page.getByRole('dialog')
   await editor.getByLabel('Номер брака').fill(newCode)
+  await editor.getByLabel('Серийный номер').fill('SN-GROUP0001')
   await editor.getByLabel('Что забраковано').fill(data.subject)
   await editor.getByLabel('Что не так').fill(data.detail)
   await editor.getByLabel('Статус').selectOption('closed')
   await editor.getByRole('button', { name: 'Сохранить запись' }).click()
   await expect(match.getByText('Закрыт', { exact: true })).toBeVisible()
   await expect(match.getByText(data.detail)).toBeVisible()
+  await expect(match).toContainText('SN-GROUP0001')
   await expect(otherCard.getByText('Открыт', { exact: true })).toBeVisible()
 
   const closed: DefectTicket = await (await admin.request.get(ticketPath)).json()
   expect(closed).toMatchObject({
-    code: newCode, originalCode: first.code, memberName: author, subject: data.subject, closed: true, revision: 1,
-    history: [{ editorName: author, before: { subject: null, closed: false, code: first.code }, after: { detail: data.detail, closed: true, code: newCode } }],
+    code: newCode, originalCode: first.code, memberName: author, subject: data.subject, serial: 'SN-GROUP0001', closed: true, revision: 1,
+    history: [{ editorName: author, before: { subject: null, closed: false, code: first.code }, after: { detail: data.detail, closed: true, code: newCode, serial: 'SN-GROUP0001' } }],
   })
   const other: DefectTicket = await (await page.request.get('/api/defects/' + encodeURIComponent(second.code))).json()
-  expect(other).toMatchObject({ code: second.code, subject: null, closed: false, revision: 0, history: [] })
+  expect(other).toMatchObject({ code: second.code, subject: null, serial: null, closed: false, revision: 0, history: [] })
+  const duplicateSerial = await admin.request.patch('/api/defects/' + encodeURIComponent(second.code), {
+    data: { ...data, serial: 'sn-group0001' },
+  })
+  expect(duplicateSerial.status()).toBe(409)
+  const duplicateTap = await page.request.post(path + '/actions', { data: {
+    id: randomUUID(), batchId: state.batch.id, kind: 'unit', serial: 'SN-GROUP0001', tappedAt: Date.now(),
+  } })
+  expect(duplicateTap.status()).toBe(409)
   const newPath = '/api/defects/' + encodeURIComponent(newCode)
   expect(await (await admin.request.get(newPath)).json()).toEqual(closed)
   expect(await (await admin.request.get('/api/defects/' + encodeURIComponent(newCode.toLowerCase()))).json()).toEqual(closed)
@@ -1339,6 +1349,7 @@ test('старый брак редактируется по номеру с от
   await expect(editor.getByText('Запись открыта повторно')).toBeVisible()
   await expect(editor.locator('.defect-history').getByText(colleagueName, { exact: true })).toBeVisible()
   await expect(editor.getByText('Запись закрыта', { exact: true })).toBeVisible()
+  await expect(editor.getByText('Серийный номер · Не указан → SN-GROUP0001')).toBeVisible()
   await expect(editor.getByText('Номер брака · ' + first.code + ' → ' + newCode)).toBeVisible()
   await editor.getByRole('button', { name: 'Закрыть', exact: true }).click()
   await page.getByLabel('Номер брака').fill(first.code)
@@ -1825,6 +1836,20 @@ test('снимок из видоискателя распознаёт печат
   expect([report.good, report.defects]).toEqual([1, 1])
   const previous = await (await page.request.get('/api/items?serial=' + printed)).json()
   expect(previous.items).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: batch.lastItem })]))
+
+  const defectCode = report.defectReports[0].code
+  await card.getByRole('button', { name: defectCode }).click()
+  const finalSerial = 'SN-4726L00012819'
+  await expect(form.getByLabel('Серийный номер')).toHaveValue(corrected)
+  await form.getByLabel('Серийный номер').fill(finalSerial)
+  await form.getByRole('button', { name: 'Сохранить запись' }).click()
+  await expect(form).toHaveCount(0)
+  const ticket = await (await page.request.get('/api/defects/' + encodeURIComponent(defectCode))).json()
+  expect(ticket).toMatchObject({ serial: finalSerial, history: [
+    expect.objectContaining({ before: expect.objectContaining({ serial: corrected }), after: expect.objectContaining({ serial: finalSerial }) }),
+  ] })
+  const found = await (await page.request.get('/api/items?serial=' + finalSerial)).json()
+  expect(found.items).toMatchObject([expect.objectContaining({ id: batch.lastItem, serial: finalSerial })])
 })
 
 test('поздний брак по серийному номеру возвращается из ремонта один раз', async ({ page, browser }) => {

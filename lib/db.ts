@@ -122,14 +122,21 @@ export async function defectCode(db: PoolClient, number: string | null) {
   return rows[0]?.code
 }
 
-export async function ensureSerialAvailable(db: PoolClient, counterId: string, serial: string, except?: string) {
+export async function ensureSerialAvailable(db: PoolClient, counterId: string, serial: string, except?: string, defect?: { number: string; unit: number }) {
   const existing = await db.query(`
     SELECT FROM events e JOIN batches b ON b.id=e.batch_id
     WHERE b.counter_id=$1 AND b.deleted_at IS NULL AND e.kind='unit' AND e.serial IS NOT NULL
       AND upper(e.serial)=upper($2) AND ($3::uuid IS NULL OR e.id<>$3)
       AND COALESCE((SELECT SUM(r.good_delta+r.defects_delta) FROM count_correction_entries r WHERE r.source_id=e.id),0)>=0
+    UNION ALL
+    SELECT FROM defect_position_serials p
+    JOIN count_corrections c ON c.defect_number=p.defect_number JOIN batches b ON b.id=c.batch_id
+    WHERE p.counter_id=$1 AND upper(p.serial)=upper($2) AND b.deleted_at IS NULL
+      AND ($4::bigint IS NULL OR (p.defect_number,p.unit)<>($4,$5))
+      AND NOT EXISTS (SELECT FROM defect_accounting_exclusions x
+        WHERE x.defect_number=p.defect_number AND NOT x.repaired AND x.units @> p.unit::bigint)
     LIMIT 1
-  `, [counterId, serial, except ?? null])
+  `, [counterId, serial, except ?? null, defect?.number ?? null, defect?.unit ?? null])
   if (existing.rowCount) throw new HttpError(409, 'Этот серийный номер уже учтён в счётчике.')
 }
 

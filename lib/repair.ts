@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg'
-import { defectCode, ensureSerialAvailable, HttpError, member } from './db'
+import { defectCode, HttpError, member } from './db'
+import { editItemSerial } from './item-serials'
 import { findDefect, findReport, resolveTicket } from './defects'
 import type { DefectDetails, ItemHistory, Member, RepairStatus } from './types'
 
@@ -56,33 +57,7 @@ export async function searchItems(db: DB, viewer: Member, filters: { serial?: st
   return { items: rows.slice(0,30), more: rows.length>30 }
 }
 
-export async function editItemSerial(db: PoolClient, editor: Member, itemId: string, expected: string | null, serial: string) {
-  const { rows: [item] } = await db.query<Unit>(`
-    SELECT e.batch_id,b.counter_id,e.actor,e.serial FROM events e JOIN batches b ON b.id=e.batch_id
-    WHERE e.id=$1 AND e.kind='unit'
-  `, [itemId])
-  if (!item) throw new HttpError(404, 'Изделие не найдено.')
-  if (editor.role !== 'admin' && (editor.role !== 'operator' || editor.id !== item.actor)) {
-    throw new HttpError(403, 'Серийный номер может исправить автор записи или администратор.')
-  }
-  await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [item.counter_id])
-  const { rows: [current] } = await db.query<{ serial: string | null; removed: boolean }>(`
-    SELECT e.serial, b.deleted_at IS NOT NULL OR COALESCE((
-      SELECT SUM(r.good_delta+r.defects_delta) FROM count_correction_entries r WHERE r.source_id=e.id
-    ),0)<0 AS removed
-    FROM events e JOIN batches b ON b.id=e.batch_id WHERE e.id=$1
-  `, [itemId])
-  if (current.removed) throw new HttpError(409, 'Изделие снято с учёта.')
-  if (current.serial === serial) return { serial }
-  if (current.serial !== expected) throw new HttpError(409, 'Номер уже изменили. Откройте запись снова.')
-  await ensureSerialAvailable(db, item.counter_id, serial, itemId)
-  await db.query('UPDATE events SET serial=$2 WHERE id=$1 OR item_id=$1', [itemId, serial])
-  await db.query('INSERT INTO item_serial_edits(item_id,actor,previous_serial,serial) VALUES ($1,$2,$3,$4)',
-    [itemId, editor.id, current.serial, serial])
-  return { serial }
-}
-
-export async function reportLateDefect(db: PoolClient, author: Member, itemId: string, request: DefectDetails & { id: string }) {
+export async function reportLateDefect(db: PoolClient, author: Member, itemId: string, request: DefectDetails & { id: string; serial?: string }) {
   const { rows: [item] } = await db.query<Unit>(`
     SELECT e.batch_id,b.counter_id,e.actor,e.serial FROM events e JOIN batches b ON b.id=e.batch_id
     WHERE e.id=$1 AND e.kind='unit'
@@ -104,10 +79,15 @@ export async function reportLateDefect(db: PoolClient, author: Member, itemId: s
     AND NOT EXISTS (SELECT FROM events WHERE item_id=$2 AND kind='defect')
     AND NOT EXISTS (SELECT FROM count_correction_entries WHERE source_id=$2 AND good_delta<0)`, [item.batch_id,itemId])
   if (!eligible.rowCount) throw new HttpError(409, 'Изделие уже забраковано или снято с учёта.')
+  if (request.serial) {
+    const { rows: [current] } = await db.query<{ serial: string | null }>('SELECT serial FROM events WHERE id=$1', [itemId])
+    if (current.serial && current.serial !== request.serial) throw new HttpError(409, 'У изделия уже другой серийный номер.')
+    if (!current.serial) await editItemSerial(db, author, itemId, null, request.serial)
+  }
   const { rows: [defect] } = await db.query<{ defect_number: string }>(`
     INSERT INTO events(id,batch_id,actor,kind,item_id,tapped_at,defect_subject,defect_detail,serial)
-    VALUES($1,$2,$3,'defect',$4,clock_timestamp(),$5,$6,$7) RETURNING defect_number
-  `, [request.id,item.batch_id,author.id,itemId,request.subject,request.detail,item.serial])
+    SELECT $1,$2,$3,'defect',$4,clock_timestamp(),$5,$6,serial FROM events WHERE id=$4 RETURNING defect_number
+  `, [request.id,item.batch_id,author.id,itemId,request.subject,request.detail])
   await db.query('UPDATE batches SET good=good-1,defects=defects+1 WHERE id=$1',[item.batch_id])
   return { ok:true, defectCode: await defectCode(db, defect.defect_number) }
 }

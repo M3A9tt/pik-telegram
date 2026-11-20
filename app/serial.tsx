@@ -52,8 +52,11 @@ async function applyCameraSettings(track: MediaStreamTrack, change: CameraConstr
   if (!matches()) throw new Error('Camera settings were not applied')
 }
 
-export function SerialInput({ initial, required, readOnly = false }: { initial?: string; required?: boolean; readOnly?: boolean }) {
+export function SerialInput({ initial, required, readOnly = false, compact = false }: {
+  initial?: string; required?: boolean; readOnly?: boolean; compact?: boolean
+}) {
   const [serial, setSerial] = useState(initial ?? '')
+  const [showScanner, setShowScanner] = useState(false)
   const [camera, setCamera] = useState(false)
   const [showPhoneCamera, setShowPhoneCamera] = useState(false)
   const [cameraId, setCameraId] = useState('')
@@ -281,7 +284,10 @@ export function SerialInput({ initial, required, readOnly = false }: { initial?:
     <label>Серийный номер<input name="serial" value={serial} onChange={event => { setPhoto(null); setReadingText(false); setPrinted(false); setSerial(event.target.value) }}
       placeholder="SN-…" maxLength={120} autoComplete="off" autoCapitalize="off" spellCheck={false}
       readOnly={readOnly} required={required} /></label>
-    {!readOnly && <div className="serial-camera" role="group" aria-label="Сканер штрихкода">
+    {!readOnly && compact && !showScanner && <button type="button" className="secondary" onClick={() => setShowScanner(true)}>
+      <ScanLine size={17} /> Считать штрихкод
+    </button>}
+    {!readOnly && (!compact || showScanner) && <div className="serial-camera" role="group" aria-label="Сканер штрихкода">
       {showPhoneCamera && <input ref={nativePhotoInput} type="file" accept="image/*" capture="environment" hidden
         onChange={event => selectPhoto(event.currentTarget)} />}
       <input ref={photoInput} type="file" accept="image/*" hidden onChange={event => selectPhoto(event.currentTarget)} />

@@ -5,9 +5,10 @@ import { session, setSession, telegramIdentity } from '../../../lib/auth'
 import { createCounters, fillBatches, once } from '../../../lib/bulk'
 import { correctCount, countHistory } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, transaction } from '../../../lib/db'
+import { editItemSerial } from '../../../lib/item-serials'
 import { editDefect, findDefect, swapDefectNumbers } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
-import { editItemSerial, reportLateDefect, searchItems, transitionRepair } from '../../../lib/repair'
+import { reportLateDefect, searchItems, transitionRepair } from '../../../lib/repair'
 import { ensureRepairSchema } from '../../../lib/repair-readiness'
 import { exportShift, shiftFiles } from '../../../lib/shift-export'
 import { profile } from '../../../lib/profiles'
@@ -67,7 +68,7 @@ async function handle(request: NextRequest, context: Context) {
     if (route === 'health' && method === 'GET') {
       await ensureRepairSchema()
       await database().query(`
-        SELECT 1 FROM members, defect_workflow, defect_accounting_exclusions, defect_list_ranges, defect_list_positions, item_serial_edits WHERE false
+        SELECT 1 FROM members, defect_workflow, defect_accounting_exclusions, defect_list_ranges, defect_list_positions, item_serial_edits, defect_position_serials WHERE false
       `)
       return json({ status: 'ok' })
     }
@@ -171,7 +172,7 @@ async function handle(request: NextRequest, context: Context) {
 
     if (path[0] === 'items' && path[2] === 'defect' && path.length === 3 && method === 'POST') {
       const item = id.parse(path[1])
-      const input = defectReport.extend({ id }).parse(await body(request))
+      const input = defectReport.extend({ id, serial: serialValue.optional() }).parse(await body(request))
       return json(await transaction(async client => reportLateDefect(client,allow(await member(client,identity.id,true),'operator'),item,input)))
     }
 
@@ -202,6 +203,7 @@ async function handle(request: NextRequest, context: Context) {
         const input = defectReport.extend({
           subject: defectReport.shape.subject.nullable(), detail: defectReport.shape.detail.nullable(),
           closed: z.boolean(), revision: quantity, code: z.string().trim().min(1).max(110).optional(),
+          serial: serialValue.optional(), expectedSerial: serialValue.nullable().optional(),
         }).parse(await body(request))
         return json(await transaction(async client => {
           const editor = allow(await member(client, identity.id, true), 'operator')
