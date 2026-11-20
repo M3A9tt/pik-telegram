@@ -66,19 +66,27 @@ export default function Home() {
     launchData.current = initData
     setFatal('')
     setTelegramAppUrl(undefined)
+    let identityVerified = false
     try {
       notifyTelegramReady(initData)
       if (initData) {
         const result = await api<{ name: string }>('auth', 'POST', { initData })
         if (attempt !== connectAttempt.current) return
         setName(result.name)
+        identityVerified = true
       }
       const member = await refresh()
       if (attempt === connectAttempt.current && member?.role === 'viewer') setTab('summary')
     } catch (error) {
       if (attempt !== connectAttempt.current) return
+      if (error instanceof ApiError && error.status === 401) {
+        setTelegramAppUrl(error.telegramAppUrl)
+        if (identityVerified) {
+          setFatal('Telegram подтвердил аккаунт, но браузер не сохранил вход. Попробуйте открыть «Пик» в приложении Telegram.')
+          return
+        }
+      }
       setFatal(message(error))
-      if (error instanceof ApiError && error.status === 401) setTelegramAppUrl(error.telegramAppUrl)
     }
   }, [refresh])
 

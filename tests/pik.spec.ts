@@ -1,4 +1,6 @@
 import { createHmac, randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { Pool } from 'pg'
 import { test, expect, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test'
 import { token } from '../playwright.config'
@@ -773,6 +775,43 @@ test('обычная ссылка предлагает открыть мини-�
   await open(page, 900100)
   await expect(page.getByRole('button', { name: 'Команда', exact: true })).toBeVisible()
   await expect(launch).toHaveCount(0)
+})
+
+test('администратор входит из iframe Telegram Web при блокировке сторонних cookie', async ({ page, context, baseURL, request }) => {
+  const devtools = await context.newCDPSession(page)
+  await devtools.send('Network.setCookieControls', { enableThirdPartyCookieRestriction: true })
+  const fragment = new URLSearchParams({ tgWebAppData: telegram(900100), tgWebAppPlatform: 'web' })
+  const app = new URL('/#' + fragment, baseURL)
+  const host = createServer((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    response.end(`<iframe title="Пик" src="${app.href.replaceAll('&', '&amp;')}"></iframe>`)
+  })
+  host.listen(0, '127.0.0.1')
+  await once(host, 'listening')
+  try {
+    const address = host.address()
+    if (!address || typeof address === 'string') throw new Error('Missing iframe host port')
+    await page.route('https://telegram.org/**', route => route.abort())
+    await page.route('**/api/auth', async route => {
+      const response = await request.post(route.request().url(), { data: route.request().postDataJSON() })
+      const regularCookie = response.headersArray().find(header =>
+        header.name.toLowerCase() === 'set-cookie' && header.value.startsWith('pik_session='),
+      )
+      expect(regularCookie).toBeDefined()
+      await route.fulfill({ response, headers: { ...response.headers(), 'set-cookie': regularCookie!.value } })
+    }, { times: 1 })
+    const auth = page.waitForResponse(response => response.url().endsWith('/api/auth'))
+    await page.goto(`http://127.0.0.1:${address.port}`)
+    expect((await auth).status()).toBe(200)
+    const embedded = page.frameLocator('iframe')
+    await expect(embedded.getByText(/Telegram подтвердил аккаунт, но браузер не сохранил вход/)).toBeVisible()
+    await embedded.getByRole('button', { name: 'Повторить' }).click()
+    await expect(embedded.getByRole('button', { name: 'Команда', exact: true })).toBeVisible()
+    await page.goto(new URL('/', app).href)
+    await expect(page.getByRole('link', { name: 'Открыть в Telegram' })).toBeVisible()
+  } finally {
+    host.close()
+  }
 })
 
 test('страница показывает диагностику через Telegram даже при недоступных файлах приложения', async ({ page }) => {
