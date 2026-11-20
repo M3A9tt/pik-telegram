@@ -41,7 +41,7 @@ export async function fillBatches(db: PoolClient, actor: Member, counterId: stri
     [counterId],
   )).rows[0]
   if (!counter) throw new HttpError(404, 'Счётчик не найден.')
-  const { batch } = await countState(db, counterId, actor, false)
+  const { batch, scanReminder } = await countState(db, counterId, actor, false)
   if (batch.id !== input.batchId || batch.modeVersion !== input.modeVersion) {
     throw new HttpError(409, 'Текущая партия изменилась. Откройте массовый ввод снова.')
   }
@@ -56,6 +56,9 @@ export async function fillBatches(db: PoolClient, actor: Member, counterId: stri
   }
   const count = input.close ? input.count : 1
   const remaining = Math.max(0, batch.target - batch.good - batch.defects)
+  if (scanReminder && (remaining > 0 || count > 1)) {
+    throw new HttpError(409, 'Новые изделия добавляйте через «+1» с номером.')
+  }
   if (input.defects > remaining || (count > 1 && input.defects > counter.target)) {
     throw new HttpError(409, 'Новые единицы брака превышают свободное место в одной из партий.')
   }

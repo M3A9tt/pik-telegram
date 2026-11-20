@@ -66,10 +66,10 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
   if (edit.scanReminder !== undefined) {
     if (current.closedAt || (edit.action !== 'edit' && edit.action !== 'mode') ||
         (editor.role !== 'admin' && counter.owner_id !== actor)) {
-      throw new HttpError(403, 'Настройку напоминания может менять владелец счётчика или администратор.')
+      throw new HttpError(403, 'Требование ввода номера может менять владелец счётчика или администратор.')
     }
     if (counter.scan_reminder !== edit.expectedScanReminder) {
-      throw new HttpError(409, 'Настройка напоминания изменилась. Откройте редактирование снова.')
+      throw new HttpError(409, 'Требование ввода номера изменилось. Откройте редактирование снова.')
     }
   }
 
@@ -122,6 +122,9 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
 
   const good = after.good - before.good
   const defects = after.defects - before.defects
+  if ((counter.scan_reminder || edit.scanReminder) && good + defects > 0) {
+    throw new HttpError(409, 'Новые изделия добавляйте через «+1» с номером.')
+  }
   if (edit.action === 'edit' && !scanChanged && !good && !defects && before.label === after.label && before.target === after.target) return
   if (defects > 0 && !edit.report) throw new HttpError(400, 'Заполните отчёт о браке.')
   const id = edit.action === 'add' && edit.requestId ? edit.requestId : randomUUID()

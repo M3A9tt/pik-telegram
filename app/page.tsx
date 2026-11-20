@@ -38,7 +38,6 @@ export default function Home() {
   const [shiftError, setShiftError] = useState('')
   const [retrying, setRetrying] = useState(false)
   const [modal, setModal] = useState<'create' | { edit: Counter } | { correction: CountEdit; counterId: string; kind: 'edit' | 'add' | 'fill' } | { item: string; batch: string; serial?: string } | { scan: string } | { closing: Batch } | { defectHistory: Counter }>()
-  const [scanPulse, setScanPulse] = useState<{ id: string; counterId: string; good: number }>()
   const [clock, setClock] = useState(() => Date.now())
   const launchData = useRef('')
   const connectAttempt = useRef(0)
@@ -124,12 +123,6 @@ export default function Home() {
     const timer = window.setInterval(() => setClock(Date.now()), 500)
     return () => clearInterval(timer)
   }, [tab])
-
-  useEffect(() => {
-    if (!scanPulse) return
-    const timer = window.setTimeout(() => setScanPulse(undefined), 1000)
-    return () => clearTimeout(timer)
-  }, [scanPulse])
 
   const persist = useCallback((pending: Queued[]) => {
     if (!account) return
@@ -296,19 +289,15 @@ export default function Home() {
       return
     }
     if (kind === 'close' && queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId)) return
-    if (kind === 'unit' && serial && queueRef.current.some(entry => 'counter' in entry &&
-      entry.counter === counterId && entry.kind === 'unit' && entry.serial?.toUpperCase() === serial.toUpperCase())) {
-      notify({ text: 'Этот серийный номер уже ожидает сохранения.', tone: 'error' })
+    if (kind === 'unit' && view.scanReminder && !serial) {
+      setModal({ scan: batchId })
       return
     }
     const tappedAt = Date.now()
     version.current++
     setClock(tappedAt)
     persist([...queueRef.current, { id: crypto.randomUUID(), counter: counterId, batchId, batchNumber:view.batch.number, kind, tappedAt, itemId, report, closure, serial, modeVersion: view.batch.modeVersion }])
-    if (kind === 'unit') {
-      if (view.scanReminder && !serial) setScanPulse({ id: crypto.randomUUID(), counterId, good: view.batch.good + 1 })
-      window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light')
-    }
+    if (kind === 'unit') window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light')
     void drain()
   }
 
@@ -338,8 +327,7 @@ export default function Home() {
   const shiftPending = queue.some(item => !('counter' in item))
   const breaks = timerBreaks(view?.breaks ?? [], shiftView?.last?.breaks ?? [], shiftPending)
   const countBlocked = !queueReady || !shiftView || paused
-  const activeScan = scanPulse?.counterId === counterId ? scanPulse : undefined
-  const showScan = tab === 'count' && !paused && view?.scanReminder && (!full || activeScan)
+  const requiresSerial = Boolean(view?.scanReminder)
   const canAdjust = user && user.role !== 'viewer'
   const canEdit = Boolean(user && (user.role === 'admin' ||
     (user.count_edit_until && Date.parse(user.count_edit_until) > clock)))
@@ -439,13 +427,13 @@ export default function Home() {
             <button className="link-button" disabled={pendingHere} onClick={() => editCount("edit")}>
               <Pencil size={17} />{target === null || !canEdit ? 'Исправить подсчёт' : 'Редактировать партию'}
             </button>
-            <button className="link-button" disabled={pendingHere} onClick={() => editCount("add")}>
+            {!requiresSerial && <button className="link-button" disabled={pendingHere} onClick={() => editCount("add")}>
               <Plus size={17} /> Добавить подсчитанное
-            </button>
+            </button>}
             <button className="link-button" disabled={pendingHere} onClick={() => setModal({ defectHistory: selected })}>
               <CircleAlert size={17} /> Брак из сохранённых пиков
             </button>
-            {batch.mode === 'batch' && <button className="link-button" disabled={pendingHere || shiftPending} onClick={() => editCount('fill')}>
+            {batch.mode === 'batch' && !requiresSerial && <button className="link-button" disabled={pendingHere || shiftPending} onClick={() => editCount('fill')}>
               <Layers3 size={17} /> Массовый ввод партий
             </button>}
           </>}
@@ -464,11 +452,10 @@ export default function Home() {
         {tab === 'profile' && <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} />}
       </main>
       <div className="dock">
-        {showScan && <div key={activeScan?.id ?? 'scan-ready'} className={'scan-reminder' + (activeScan ? ' scan-pulse' : '')}>
-          <Barcode size={20} /> Запишите последние 4 цифры с этикетки
+        {tab === 'count' && batch && !full && !paused && requiresSerial && <div className="scan-reminder">
+          <Barcode size={20} /> Для добавления нужны последние 4 цифры
         </div>}
-        <span className="sr-only" aria-live="polite">{activeScan && showScan && `Годных ${activeScan.good}. Запишите последние 4 цифры с этикетки.`}</span>
-        {tab === 'count' && batch && !full && !paused && <button className="close-partial"
+        {tab === 'count' && batch && !full && !paused && !requiresSerial && <button className="close-partial"
           disabled={countBlocked || pendingClose} onClick={() => setModal({ scan: batch.id })}>
           <Barcode size={17} /> Добавить с 4 цифрами
         </button>}
@@ -528,7 +515,7 @@ export default function Home() {
       }} />}
     {typeof modal === 'object' && 'scan' in modal && <SerialCountEditor sets={sets} onClose={() => setModal(undefined)} onSave={serial => {
       if (batch?.id === modal.scan && !full && !countBlocked) add('unit', modal.scan, undefined, undefined, undefined, serial)
-      else notify({ text: 'Подсчёт изменился. Откройте сканирование снова.', tone: 'error' })
+      else notify({ text: 'Подсчёт изменился. Нажмите кнопку добавления ещё раз.', tone: 'error' })
       setModal(undefined)
     }} />}
     {typeof modal === 'object' && 'defectHistory' in modal && <PickDefectTap counter={modal.defectHistory}

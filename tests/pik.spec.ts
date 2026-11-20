@@ -1039,26 +1039,49 @@ test('массовое закрытие 20 партий записывает о�
   await Promise.all([admin.close(), operator.close()])
 })
 
-test('напоминание о последних 4 цифрах срабатывает при каждом тапе только у включённого счётчика', async ({ page, browser }) => {
+test('кнопка +1 требует четыре цифры только на счётчике с обязательным номером', async ({ page, browser }) => {
   const admin = await browser.newContext()
   expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
-  await enroll(page.context(), admin.request, Date.now(), 'operator', 'Оператор со сканером')
+  await enroll(page.context(), admin.request, Date.now(), 'operator', 'Оператор с серийными номерами')
   await page.goto('/')
   await page.getByRole('button', { name: 'Новый счётчик' }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByLabel('Название счётчика').fill('Сканирование')
+  await dialog.getByLabel('Название счётчика').fill('Учёт с серийными номерами')
   await dialog.getByLabel('Режим подсчёта').selectOption('piece')
-  const checkbox = dialog.getByLabel('Напоминать о последних 4 цифрах при каждом тапе')
+  const checkbox = dialog.getByLabel('Требовать последние 4 цифры для каждого изделия')
   await checkbox.check()
   await dialog.getByRole('button', { name: 'Создать счётчик' }).click()
-  await expect(page.locator('.scan-reminder')).toHaveText('Запишите последние 4 цифры с этикетки')
+  await expect(page.locator('.scan-reminder')).toHaveText('Для добавления нужны последние 4 цифры')
+  await expect(page.getByRole('button', { name: 'Добавить с 4 цифрами' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Добавить подсчитанное' })).toHaveCount(0)
+  const counter = await page.locator('.counter-select select').inputValue()
+  const path = '/api/counters/' + counter
+  const { batch }: CountState = await (await page.request.get(path)).json()
+  for (const serial of [undefined, '123', 'SN-0123']) {
+    const rejected = await page.request.post(path + '/actions', { data: {
+      id: randomUUID(), batchId: batch.id, kind: 'unit', serial, tappedAt: Date.now(),
+    } })
+    expect(rejected.status()).toBe(400)
+    expect((await rejected.json()).error).toContain('Введите последние 4 цифры')
+  }
   const tap = page.getByRole('button', { name: '1 штука' })
+  const digits = dialog.getByLabel('Последние 4 цифры серийного номера')
+  const submit = dialog.getByRole('button', { name: 'Добавить штуку' })
   await tap.click()
-  await expect(page.locator('.scan-reminder')).toHaveClass(/scan-pulse/)
-  await expect(page.getByText('Годных 1. Запишите последние 4 цифры с этикетки.', { exact: true })).toHaveCount(1)
+  await submit.click()
+  await expect(dialog).toBeVisible()
+  await digits.fill('012')
+  await submit.click()
+  await expect(dialog).toBeVisible()
+  await expect(page.locator('.score strong')).toHaveText('0')
+  await dialog.getByRole('button', { name: 'Закрыть', exact: true }).click()
+  await expect(page.locator('.score strong')).toHaveText('0')
+
   await tap.click()
-  await expect(page.getByText('Годных 2. Запишите последние 4 цифры с этикетки.', { exact: true })).toHaveCount(1)
+  await digits.fill('0123')
+  await submit.click()
   await expect(page.locator('.pending')).toHaveCount(0)
+  expect((await (await page.request.get(path)).json()).batch).toMatchObject({ good: 1, lastItemSerial: '0123' })
 
   await page.getByRole('button', { name: 'Настройки счётчика' }).click()
   await expect(checkbox).toBeChecked()
@@ -1066,12 +1089,46 @@ test('напоминание о последних 4 цифрах срабаты
   await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
   await expect(page.locator('.scan-reminder')).toHaveCount(0)
   await tap.click()
-  await expect(page.locator('.score strong')).toHaveText('3')
-  await expect(page.locator('.scan-reminder')).toHaveCount(0)
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('.score strong')).toHaveText('2')
   await admin.close()
 })
 
-test('оператор включает напоминание в правке и видит свои действия в профиле', async ({ page, browser }) => {
+test('массовый ввод и правка не могут добавить изделия в обход обязательного номера', async ({ page }) => {
+  await open(page, 900100)
+  await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
+  const counter: Counter = await (await page.request.post('/api/counters', {
+    data: { name: 'Партии с обязательным номером', target: 2, scanReminder: true },
+  })).json()
+  const path = '/api/counters/' + counter.id
+  const { batch }: CountState = await (await page.request.get(path)).json()
+  const fill = {
+    batchId: batch.id, modeVersion: batch.modeVersion, close: true, count: 2, defects: 0, reason: 'Готовые изделия',
+  }
+  expect((await page.request.post(path + '/fill', { data: { ...fill, id: randomUUID() } })).status()).toBe(409)
+  const expected = { good: 0, defects: 0, target: 2, label: '', closed: false, modeVersion: batch.modeVersion }
+  for (const change of [
+    { action: 'edit', values: { good: 1, defects: 0, target: 2, label: '' } },
+    { action: 'add', requestId: randomUUID(), amounts: { good: 1, defects: 0 } },
+  ]) {
+    const rejected = await page.request.patch('/api/batches/' + batch.id, {
+      data: { ...change, expected, reason: 'Готовые изделия' },
+    })
+    expect(rejected.status()).toBe(409)
+    expect((await rejected.json()).error).toContain('Новые изделия добавляйте через')
+  }
+  expect((await (await page.request.get(path)).json()).batch.good).toBe(0)
+  for (const serial of ['0001', '0001']) {
+    expect((await page.request.post(path + '/actions', { data: {
+      id: randomUUID(), kind: 'unit', batchId: batch.id, serial, tappedAt: Date.now(),
+    } })).ok()).toBeTruthy()
+  }
+  expect((await page.request.post(path + '/actions', { data: {
+    id: randomUUID(), kind: 'close', batchId: batch.id, tappedAt: Date.now(),
+  } })).ok()).toBeTruthy()
+})
+
+test('оператор включает обязательный ввод в правке и видит свои действия в профиле', async ({ page, browser }) => {
   const admin = await browser.newContext()
   expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
   const actor = Date.now()
@@ -1087,10 +1144,10 @@ test('оператор включает напоминание в правке �
   await expect(page.getByRole('status')).toHaveCount(0)
   await page.getByRole('button', { name: 'Исправить подсчёт' }).click()
   const form = page.getByRole('dialog')
-  const reminder = form.getByRole('checkbox', { name: 'Напоминать о последних 4 цифрах при каждом тапе' })
+  const reminder = form.getByRole('checkbox', { name: 'Требовать последние 4 цифры для каждого изделия' })
   await expect(reminder).not.toBeChecked()
   await reminder.check()
-  await expect(form.getByText('Запишите последние 4 цифры с этикетки при каждом тапе.')).toBeVisible()
+  await expect(form.getByText('Для добавления через «+1» нужно ввести последние 4 цифры с этикетки.')).toBeVisible()
   await form.getByLabel('Причина правки').fill('Нужно сканировать каждую этикетку')
   await form.getByRole('button', { name: 'Сохранить правку' }).click()
   await expect(form).toHaveCount(0)
@@ -1104,7 +1161,7 @@ test('оператор включает напоминание в правке �
   await expect(page.getByRole('heading', { name })).toBeVisible()
   await expect(page.getByText('Начало смены', { exact: true })).toBeVisible()
   await expect(page.getByText('Добавление единицы')).toBeVisible()
-  await expect(page.getByText('Напоминание о последних 4 цифрах включено')).toBeVisible()
+  await expect(page.getByText('Обязательный ввод 4 цифр включён')).toBeVisible()
   expect((await page.request.get('/api/profiles/900100')).status()).toBe(404)
 
   const adminPage = await admin.newPage()
@@ -1114,7 +1171,7 @@ test('оператор включает напоминание в правке �
     .getByRole('button', { name: 'Профиль сотрудника', exact: true }).click()
   await expect(adminPage.getByRole('heading', { name: 'Профиль сотрудника' })).toBeVisible()
   await expect(adminPage.getByRole('heading', { name })).toBeVisible()
-  await expect(adminPage.getByText('Напоминание о последних 4 цифрах включено')).toBeVisible()
+  await expect(adminPage.getByText('Обязательный ввод 4 цифр включён')).toBeVisible()
   await admin.close()
 })
 

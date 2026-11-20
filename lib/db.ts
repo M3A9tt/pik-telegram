@@ -167,7 +167,7 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
   const paused = await db.query(`SELECT 1 FROM shifts s JOIN shift_breaks b ON b.shift_id = s.id
     WHERE s.actor=$1 AND (b.ended_at IS NULL OR (b.started_at <= $2 AND $2 < b.ended_at)) LIMIT 1`, [actor.id, tappedAt])
   if (paused.rowCount) throw new HttpError(409, 'Действие не учтено. Подсчёт на перерыве приостановлен.')
-  const { batch } = await countState(db, counterId, actor, false)
+  const { batch, scanReminder } = await countState(db, counterId, actor, false)
   if (batch.id !== action.batchId) {
     if (action.kind === 'close' && (await db.query(
       'SELECT 1 FROM batches WHERE id=$1 AND counter_id=$2 AND closed_at IS NOT NULL AND deleted_at IS NULL',
@@ -181,6 +181,9 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
   const total = batch.good + batch.defects
   if (action.kind === 'unit' && batch.target !== null && total >= batch.target) {
     throw new HttpError(409, 'Норма уже набрана. Штука не учтена.')
+  }
+  if (action.kind === 'unit' && scanReminder && !/^[0-9]{4}$/.test(action.serial ?? '')) {
+    throw new HttpError(400, 'Введите последние 4 цифры серийного номера.')
   }
   if (action.kind === 'defect' && (batch.lastItem !== action.itemId || batch.lastItemDefect)) {
     throw new HttpError(409, 'Брак может отметить только автор последнего тапа.')

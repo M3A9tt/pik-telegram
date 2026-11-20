@@ -180,7 +180,6 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
 .entry-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 
 .scan-reminder { display: flex; align-items: center; gap: 8px; padding: 8px 18px; background: #e9f4ff; color: #174367; font-size: 14px; font-weight: 700; }
-.scan-reminder.scan-pulse { background: #cce8ff; color: #122f49; }
 
 .operator-profile { border: 0; background: transparent; color: inherit; text-align: left; padding: 4px; border-radius: 10px; }
 .operator-profile .profile-label { flex: 0 1 auto; min-width: 0; display: block; background: none; color: inherit; width: auto; height: auto; font-size: inherit; }

@@ -197,7 +197,7 @@ export function CounterEditor({ edit, onClose, onSaved }: {
       </select></label>}
       {byBatch && <label>{edit ? 'Норма для следующих партий' : 'Всего штук в партии'}<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit?.target ?? 100} required /></label>}
       <label className="check"><input type="checkbox" name="scanReminder" defaultChecked={edit?.scan_reminder} />
-        Напоминать о последних 4 цифрах при каждом тапе</label>
+        Требовать последние 4 цифры для каждого изделия</label>
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <button className="primary" disabled={form.busy}>{edit ? 'Сохранить' : bulk ? 'Создать счётчики' : 'Создать счётчик'}</button>
     </form>
@@ -215,6 +215,8 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
   const [defects, setDefects] = useState(String(edit.values.defects))
   const changing = mode !== edit.mode
   const action = deleting ? 'delete' : changing ? 'mode' : 'edit'
+  const addingWithRequiredSerial = action === 'edit' && (edit.scanReminder || scanReminder) &&
+    Number(good) + Number(defects) > edit.values.good + edit.values.defects
   const confirmZero = action === 'edit' && good !== '' && defects !== '' &&
     Number(good) === 0 && Number(defects) === 0 && (edit.values.good > 0 || edit.values.defects > 0)
   const title = deleting ? `Удалить партию №${edit.number}?` :
@@ -269,13 +271,14 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
       {!deleting && !edit.closed && edit.scanReminder !== undefined && <>
         {mayConfigureScan && <label className="check">
           <input type="checkbox" checked={scanReminder} onChange={event => setScanReminder(event.target.checked)} />
-          Напоминать о последних 4 цифрах при каждом тапе
+          Требовать последние 4 цифры для каждого изделия
         </label>}
-        {scanReminder && <p className="edit-hint">Запишите последние 4 цифры с этикетки при каждом тапе.</p>}
+        {scanReminder && <p className="edit-hint">Для добавления через «+1» нужно ввести последние 4 цифры с этикетки.</p>}
       </>}
       <label>Причина правки<textarea name="reason" rows={2} minLength={3} maxLength={300} required /></label>
+      {addingWithRequiredSerial && <p className="edit-hint">Новые изделия добавляйте через «+1» с номером.</p>}
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
-      <button className={deleting ? "destructive" : "primary"} disabled={form.busy}>
+      <button className={deleting ? "destructive" : "primary"} disabled={form.busy || addingWithRequiredSerial}>
         {deleting ? 'Удалить окончательно из сводки' : changing ? 'Изменить тип подсчёта' : 'Сохранить правку'}
       </button>
       {deleting ? <button type="button" className="secondary" onClick={() => setDeleting(false)}>Отмена удаления</button> :

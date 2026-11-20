@@ -80,7 +80,7 @@ function ProfileAction({ item }: { item: ProfileActivity }) {
       {item.subject && <p>{item.subject}{item.detail && ` · ${item.detail}`}</p>}
       {before && after && (before.good !== after.good || before.defects !== after.defects) &&
         <small>Годные {before.good} → {after.good} · Брак {before.defects} → {after.defects}</small>}
-      {after?.scanReminder !== undefined && <small>Напоминание о последних 4 цифрах {after.scanReminder ? 'включено' : 'выключено'}</small>}
+      {after?.scanReminder !== undefined && <small>Обязательный ввод 4 цифр {after.scanReminder ? 'включён' : 'выключен'}</small>}
       {item.reason && <small>Причина · {item.reason}</small>}
       <small>{dateTime(item.at)}</small>
     </div>
