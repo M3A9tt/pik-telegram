@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Focus, Flashlight } from 'lucide-react'
+import { Camera, Focus, Flashlight } from 'lucide-react'
 import { Dialog } from './dialog'
 
 type CameraCapabilities = MediaTrackCapabilities & { focusMode?: string[]; torch?: boolean | boolean[] }
@@ -10,7 +10,7 @@ type FocusMode = 'continuous' | 'single-shot'
 type CameraConstraints = MediaTrackConstraintSet & {
   focusMode?: FocusMode; torch?: boolean; pointsOfInterest?: Point[]
 }
-type CameraOptions = { torch: boolean; point: boolean; focus?: FocusMode }
+type CameraOptions = { torch: boolean; point: boolean; continuous?: boolean; focus?: FocusMode }
 const noCameraControls: CameraOptions = { torch: false, point: false }
 
 function pointInPreview(preview: HTMLVideoElement, x: number, y: number): Point | undefined {
@@ -53,9 +53,12 @@ async function applyCameraSettings(track: MediaStreamTrack, change: CameraConstr
 export function SerialInput({ initial, required }: { initial?: string; required?: boolean }) {
   const [serial, setSerial] = useState(initial ?? '')
   const [camera, setCamera] = useState(false)
+  const [cameraId, setCameraId] = useState('')
+  const [cameraDevices, setCameraDevices] = useState<MediaDeviceInfo[]>([])
   const [error, setError] = useState('')
   const [photo, setPhoto] = useState<File | null>(null)
   const photoInput = useRef<HTMLInputElement>(null)
+  const nativePhotoInput = useRef<HTMLInputElement>(null)
   const [options, setOptions] = useState(noCameraControls)
   const [torch, setTorch] = useState(false)
   const [adjusting, setAdjusting] = useState(false)
@@ -76,7 +79,10 @@ export function SerialInput({ initial, required }: { initial?: string; required?
         const { barcodeAngles, createBarcodeReader } = await import('./barcode-reader')
         if (stopped) return
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+          video: {
+            ...(cameraId ? { deviceId: { exact: cameraId } } : { facingMode: { ideal: 'environment' } }),
+            width: { ideal: 1920 }, height: { ideal: 1080 },
+          },
           audio: false,
         })
         if (stopped) {
@@ -85,6 +91,9 @@ export function SerialInput({ initial, required }: { initial?: string; required?
         }
         const activeTrack = stream.getVideoTracks()[0]
         track.current = activeTrack
+        void navigator.mediaDevices.enumerateDevices?.().then(devices => {
+          if (!stopped) setCameraDevices(devices.filter(device => device.kind === 'videoinput' && device.deviceId))
+        }).catch(() => {})
         let capabilities: CameraCapabilities | undefined
         let supported: { pointsOfInterest?: boolean } | undefined
         try {
@@ -92,8 +101,9 @@ export function SerialInput({ initial, required }: { initial?: string; required?
           supported = navigator.mediaDevices.getSupportedConstraints?.() as typeof supported
         } catch {}
         const focusModes = capabilities?.focusMode ?? []
-        const focus = focusModes.includes('single-shot') ? 'single-shot' : focusModes.includes('continuous') ? 'continuous' : undefined
-        if (focusModes.includes('continuous')) {
+        const continuous = focusModes.includes('continuous')
+        const focus = focusModes.includes('single-shot') ? 'single-shot' : continuous ? 'continuous' : undefined
+        if (continuous) {
           try {
             await applyCameraSettings(activeTrack, { focusMode: 'continuous' })
             if (!stopped) cameraSettings.current = { focusMode: 'continuous' }
@@ -103,7 +113,7 @@ export function SerialInput({ initial, required }: { initial?: string; required?
         setOptions({
           torch: capabilities?.torch === true || (Array.isArray(capabilities?.torch) && capabilities.torch.includes(true)),
           point: Boolean(supported?.pointsOfInterest),
-          focus,
+          continuous, focus,
         })
         const read = createBarcodeReader()
         preview!.srcObject = stream
@@ -133,8 +143,11 @@ export function SerialInput({ initial, required }: { initial?: string; required?
     }
     function unavailable() {
       if (stopped) return
-      setError('Камера недоступна. Проверьте разрешение, выберите фото или введите номер вручную.')
+      setError(cameraId
+        ? 'Не удалось открыть выбранную камеру. Включите сканер снова, чтобы вернуться к автоматическому выбору.'
+        : 'Камера недоступна. Проверьте разрешение или снимите штрихкод штатной камерой.')
       setCamera(false)
+      setCameraId('')
     }
     void start()
     return () => {
@@ -149,7 +162,7 @@ export function SerialInput({ initial, required }: { initial?: string; required?
       preview.srcObject = null
       stream?.getTracks().forEach(track => track.stop())
     }
-  }, [camera])
+  }, [camera, cameraId])
 
   useEffect(() => {
     if (!photo) return
@@ -192,6 +205,11 @@ export function SerialInput({ initial, required }: { initial?: string; required?
     setError('')
     try {
       const requested = { ...cameraSettings.current, ...change }
+      if (change.focusMode === 'single-shot' && cameraSettings.current.focusMode === 'single-shot' && options.continuous) {
+        await applyCameraSettings(active, { ...cameraSettings.current, focusMode: 'continuous' })
+        if (track.current !== active) return
+        cameraSettings.current = { ...cameraSettings.current, focusMode: 'continuous' }
+      }
       await applyCameraSettings(active, requested)
       if (track.current === active) {
         cameraSettings.current = requested
@@ -207,7 +225,16 @@ export function SerialInput({ initial, required }: { initial?: string; required?
   function focusAt(point: Point) {
     const change: CameraConstraints = { focusMode: options.focus }
     if (options.point) change.pointsOfInterest = [point]
-    void adjust(change, 'Камера не смогла перефокусироваться.')
+    void adjust(change, 'Эта камера не смогла перефокусироваться. Попробуйте другую камеру или сделайте снимок.')
+  }
+
+  function selectPhoto(input: HTMLInputElement) {
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) return
+    setCamera(false)
+    setError('')
+    setPhoto(file)
   }
 
   return <>
@@ -219,14 +246,16 @@ export function SerialInput({ initial, required }: { initial?: string; required?
         onClick={() => { setError(''); setCamera(current => !current) }}>
         {camera ? 'Выключить камеру' : 'Сканировать камерой'}
       </button>
-      <input ref={photoInput} type="file" accept="image/*" hidden onChange={event => {
-        const file = event.currentTarget.files?.[0]
-        event.currentTarget.value = ''
-        if (!file) return
+      <input ref={nativePhotoInput} type="file" accept="image/*" capture="environment" hidden
+        onChange={event => selectPhoto(event.currentTarget)} />
+      <input ref={photoInput} type="file" accept="image/*" hidden onChange={event => selectPhoto(event.currentTarget)} />
+      <button type="button" className="secondary" disabled={Boolean(photo)} onClick={() => {
+        track.current?.stop()
         setCamera(false)
-        setError('')
-        setPhoto(file)
-      }} />
+        nativePhotoInput.current?.click()
+      }}>
+        <Camera size={17} /> Сделать снимок
+      </button>
       <button type="button" className="secondary" disabled={Boolean(photo)} onClick={() => photoInput.current?.click()}>
         {photo ? 'Читаем фото…' : 'Считать с фото'}
       </button>
@@ -241,12 +270,21 @@ export function SerialInput({ initial, required }: { initial?: string; required?
         }} />}
         <span className="serial-guide" aria-hidden="true" />
       </div>
+      {cameraDevices.length > 1 && <label>Камера<select value={cameraId} onChange={event => {
+        setError('')
+        setCameraId(event.target.value)
+      }}>
+        <option value="">Автоматически</option>
+        {cameraDevices.map((device, index) => <option key={device.deviceId} value={device.deviceId}>
+          {device.label || `Камера ${index + 1}`}
+        </option>)}
+      </select></label>}
       <small>Расположите одну полоску штрихкода вдоль зелёной линии. Оба края полоски должны быть видны.</small>
       {(options.point || options.focus) && <button type="button" className="secondary" disabled={adjusting}
         onClick={() => focusAt({ x: 0.5, y: 0.5 })}>
         <Focus size={17} /> Сфокусировать камеру
       </button>}
-      {!options.point && !options.focus && <small>Если полосы размыты, отодвиньте телефон немного дальше или выберите резкое фото.</small>}
+      {!options.point && !options.focus && <small>У этой камеры в Telegram нет управления фокусом. Для близкого штрихкода используйте «Сделать снимок».</small>}
       {options.torch && <button type="button" className="secondary" aria-pressed={torch} disabled={adjusting}
         onClick={() => void adjust({ torch: !torch }, 'Не удалось переключить фонарик.')}>
         <Flashlight size={17} /> Фонарик

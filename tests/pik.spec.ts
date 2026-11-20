@@ -1454,6 +1454,12 @@ test('камера и фото считывают короткие наклон�
   await form.getByRole('button', { name: 'Считать с фото' }).click()
   await (await chooser).setFiles({ name: 'label.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo!.split(',')[1], 'base64') })
   await expect(form.getByLabel('Серийный номер')).toHaveValue(serial)
+  await form.getByLabel('Серийный номер').clear()
+  await expect(form.locator('input[type="file"][capture]')).toHaveAttribute('capture', 'environment')
+  const capture = page.waitForEvent('filechooser')
+  await form.getByRole('button', { name: 'Сделать снимок' }).click()
+  await (await capture).setFiles({ name: 'capture.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo!.split(',')[1], 'base64') })
+  await expect(form.getByLabel('Серийный номер')).toHaveValue(serial)
   await form.getByRole('button', { name: 'Добавить штуку' }).click()
   await expect(page.locator('.pending')).toHaveCount(0)
   const { batch }: CountState = await (await page.request.get(path)).json()
@@ -1595,10 +1601,17 @@ test('ремонт одной единицы группового брака н�
   expect(await (await page.request.get('/api/defects/'+encodeURIComponent(third.code))).json()).toMatchObject({removed:true})
 })
 
-test('управление камерой включает фокус и фонарик и останавливает поток в фоне', async ({page})=>{
+test('управление камерой поддерживает повторный фокус, переключение объектива и фонарик', async ({page})=>{
   await page.addInitScript(()=>{
     Object.defineProperty(navigator.mediaDevices,'getSupportedConstraints',{value:()=>({pointsOfInterest:true})})
-    Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{
+    Object.defineProperty(navigator.mediaDevices,'enumerateDevices',{value:async()=>[
+      {kind:'videoinput',deviceId:'wide',label:'Широкоугольная'},
+      {kind:'videoinput',deviceId:'main',label:'Основная'},
+    ]})
+    Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async({video}:MediaStreamConstraints)=>{
+      const requested = typeof video === 'object' && typeof video.deviceId === 'object' && 'exact' in video.deviceId
+        ? String(video.deviceId.exact) : 'auto'
+      document.documentElement.dataset.cameraDevice = requested
       const canvas=document.createElement('canvas')
       canvas.width=320
       canvas.height=240
@@ -1617,10 +1630,13 @@ test('управление камерой включает фокус и фон�
         applyConstraints:{value:async ({advanced, pointsOfInterest: _ignored, ...value}: MediaTrackConstraints & {pointsOfInterest?: object})=>{
           // This camera accepts the focus point only in an advanced constraint set.
           settings={...value,...advanced?.[0]}
-          document.documentElement.dataset.cameraSettings=JSON.stringify(settings)
+          const data=document.documentElement.dataset
+          data.cameraSettings=JSON.stringify(settings)
+          const mode = (settings as {focusMode?: string}).focusMode
+          if (mode) data.cameraModes=(data.cameraModes ?? '') + ' ' + mode
         }},
         stop:{value:()=>{
-          document.documentElement.dataset.cameraStopped='yes'
+          document.documentElement.dataset.cameraStopped=requested
           MediaStreamTrack.prototype.stop.call(track)
         }},
       })
@@ -1639,10 +1655,15 @@ test('управление камерой включает фокус и фон�
   await expect(page.getByRole('button',{name:'Фонарик'})).toHaveAttribute('aria-pressed','true')
   await page.getByRole('button',{name:'Сфокусировать камеру'}).click()
   await expect(page.locator('html')).toHaveAttribute('data-camera-settings',/focusMode.*single-shot.*torch.*true.*pointsOfInterest/)
+  await page.getByRole('button',{name:'Сфокусировать камеру'}).click()
+  await expect(page.locator('html')).toHaveAttribute('data-camera-modes',/single-shot continuous continuous single-shot/)
+  await page.getByRole('combobox',{name:'Камера',exact:true}).selectOption('main')
+  await expect(page.locator('html')).toHaveAttribute('data-camera-stopped','auto')
+  await expect(page.locator('html')).toHaveAttribute('data-camera-device','main')
   await page.evaluate(()=>{
     Object.defineProperty(document,'hidden',{configurable:true,value:true})
     document.dispatchEvent(new Event('visibilitychange'))
   })
   await expect(page.locator('video')).toHaveCount(0)
-  await expect(page.locator('html')).toHaveAttribute('data-camera-stopped','yes')
+  await expect(page.locator('html')).toHaveAttribute('data-camera-stopped','main')
 })

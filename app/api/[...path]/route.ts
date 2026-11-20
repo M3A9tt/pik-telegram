@@ -8,6 +8,7 @@ import { countEditPermission, countState, database, HttpError, member, record, t
 import { editDefect, findDefect } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
 import { reportLateDefect, searchItems, transitionRepair } from '../../../lib/repair'
+import { ensureRepairSchema } from '../../../lib/repair-readiness'
 import { exportShift, shiftFiles } from '../../../lib/shift-export'
 import { profile } from '../../../lib/profiles'
 import { summary } from '../../../lib/summary'
@@ -64,6 +65,7 @@ async function handle(request: NextRequest, context: Context) {
   const method = request.method
   try {
     if (route === 'health' && method === 'GET') {
+      await ensureRepairSchema()
       await database().query(`
         SELECT 1 FROM members, defect_workflow, defect_accounting_exclusions WHERE false
       `)
@@ -103,6 +105,9 @@ async function handle(request: NextRequest, context: Context) {
     }
 
     allow(user)
+    if (['summary', 'defects', 'items', 'counters', 'shifts'].includes(path[0])) {
+      await ensureRepairSchema()
+    }
     if (route === 'join-requests' && method === 'GET') {
       allow(user, 'admin')
       return json((await db.query(`SELECT id,name,job,telegram_name,submitted_at FROM join_requests
