@@ -8,6 +8,8 @@ import type { Batch, BatchClosure, CountEdit, CountState, Counter, DefectDetails
 import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
 import { SerialCountEditor } from './serial'
 import { Profile } from './profile'
+import { acknowledgeAction, completeAction, loadActions, saveAction, type RejectedAction } from '../lib/action-store'
+import { ActionJournal } from './operations'
 import { ShiftPanel } from './shifts'
 
 type Tab = 'count' | 'summary' | 'team' | 'profile'
@@ -27,6 +29,10 @@ export default function Home() {
   const [profileBack, setProfileBack] = useState<Exclude<Tab, 'profile'>>('count')
   const [counter, setCounter] = useState('')
   const [states, setStates] = useState<Record<string, CountState>>({})
+  const [rejected, setRejected] = useState<RejectedAction[]>([])
+  const [journal, setJournal] = useState(false)
+  const [queueReady, setQueueReady] = useState(false)
+  const writes = useRef(new Map<string,Promise<void>>())
   const [queue, setQueue] = useState<Queued[]>([])
   const [shift, setShift] = useState<ShiftState>()
   const [shiftError, setShiftError] = useState('')
@@ -45,7 +51,8 @@ export default function Home() {
   const selected = counters.find(item => item.id === counter) ?? counters[0]
   const counterId = selected?.id
   const mayConfigure = user?.role === 'admin' || selected?.owner_id === user?.id
-  const storeKey = user && 'pik-taps:v1:' + user.id + ':'
+  const account = user?.id
+  const storeKey = account && 'pik-taps:v1:' + account + ':'
 
   const refresh = useCallback(async () => {
     const next = await api<Bootstrap>('bootstrap')
@@ -96,16 +103,21 @@ export default function Home() {
   }, [awaitingApproval, refreshApplication])
 
   useEffect(() => {
-    if (!storeKey) return
-    try {
-      queueRef.current = Object.keys(localStorage).filter(key => key.startsWith(storeKey) && key !== storeKey + 'selected')
-        .map(key => JSON.parse(localStorage.getItem(key) ?? 'null') as Queued | null)
-        .filter((item): item is Queued => Boolean(item))
-        .sort((a, b) => a.tappedAt - b.tappedAt)
-      setCounter(localStorage.getItem(storeKey + 'selected') ?? '')
-    } catch { queueRef.current = [] }
-    setQueue(queueRef.current)
-  }, [storeKey])
+    if (!storeKey || !account) return
+    let active = true
+    setQueueReady(false)
+    try { setCounter(localStorage.getItem(storeKey + 'selected') ?? '') } catch {}
+    void loadActions(account,storeKey).then(data => {
+      if (!active) return
+      queueRef.current = data.pending
+      setQueue(data.pending)
+      setRejected(data.rejected)
+      setQueueReady(true)
+    }).catch(() => {
+      if (active) notify({ text:'Хранилище очереди недоступно. Откройте приложение заново.',tone:'error' })
+    })
+    return () => { active = false }
+  }, [storeKey,account])
 
   useEffect(() => {
     if (tab !== 'count') return
@@ -120,35 +132,33 @@ export default function Home() {
   }, [scanPulse])
 
   const persist = useCallback((pending: Queued[]) => {
-    const previous = queueRef.current
+    if (!account) return
+    const entry = pending[pending.length-1]
+    const saving = saveAction(account,entry)
+    writes.current.set(entry.id,saving)
+    void saving.catch(() => notify({ text:'Не удалось сохранить действие на устройстве.',tone:'error' }))
     queueRef.current = pending
     setQueue(pending)
-    if (storeKey) {
-      try {
-        if (pending.length > previous.length) {
-          const entry = pending[pending.length - 1]
-          localStorage.setItem(storeKey + entry.id, JSON.stringify(entry))
-        } else if (pending.length < previous.length) {
-          localStorage.removeItem(storeKey + previous[0].id)
-        }
-      } catch {
-        notify({ text: 'Устройство не может сохранить очередь. Оставьте приложение открытым до синхронизации.', tone: 'error' })
-      }
-    }
-  }, [storeKey])
+  }, [account])
 
   const drain = useCallback(async () => {
-    if (!storeKey || user?.role === 'viewer' || worker.current || !queueRef.current.length) return
+    if (!account || !queueReady || user?.role === 'viewer' || worker.current || !queueRef.current.length) return
     worker.current = true
     const failures: string[] = []
     try {
       while (queueRef.current.length) {
         const [entry] = queueRef.current
+        try { await writes.current.get(entry.id) } catch {
+          const saving = saveAction(account,entry)
+          writes.current.set(entry.id,saving)
+          try { await saving } catch { break }
+        }
+        let rejection: string | undefined
         const revision = 'counter' in entry ? version : shiftVersion
         revision.current++
         try {
           if ('counter' in entry) {
-            const { counter: target, ...action } = entry
+            const { counter: target, batchNumber: _batchNumber, ...action } = entry
             const state = await api<CountState & { defectCode?: string }>(`counters/${target}/actions`, 'POST', action)
             if (state.defectCode) setRecentDefect({ counter: target, code: state.defectCode })
             setStates(current => ({ ...current, [target]: state }))
@@ -157,14 +167,14 @@ export default function Home() {
             setShiftError('')
           }
         } catch (error) {
-          if (!(error instanceof ApiError) || error.status >= 500 || error.status === 401) {
+          if (!(error instanceof ApiError) || error.status >= 500 || error.status === 401 || error.status === 429) {
             setRetrying(true)
             if (error instanceof ApiError && error.status === 401) {
               notify({ text: 'Откройте «Пик» заново из Telegram, чтобы отправить ожидающие действия.', tone: 'error' })
             }
             break
           }
-          failures.push(message(error))
+          rejection = message(error)
           if ('counter' in entry) {
             const { counter: target } = entry
             const state = await api<CountState>(`counters/${target}`).catch(() => null)
@@ -179,7 +189,19 @@ export default function Home() {
             else if (member.role === 'viewer') setTab('summary')
           }
         }
-        persist(queueRef.current.slice(1))
+        try { await completeAction(account,entry,rejection) } catch {
+          notify({ text:'Не удалось обновить журнал на устройстве. Действие осталось в очереди.',tone:'error' })
+          break
+        }
+        if (rejection) {
+          const reason = rejection
+          failures.push(reason)
+          const rejectedEntry = { entry,reason,acknowledged:false }
+          setRejected(current=>[rejectedEntry,...current.filter(value=>value.entry.id!==entry.id)])
+        }
+        writes.current.delete(entry.id)
+        queueRef.current = queueRef.current.slice(1)
+        setQueue(queueRef.current)
         setRetrying(false)
       }
     } finally {
@@ -188,7 +210,7 @@ export default function Home() {
         text: failures.length === 1 ? failures[0] : `Не сохранено действий: ${failures.length}. ${failures[0]}`, tone: 'error',
       })
     }
-  }, [persist, refresh, storeKey, user?.role])
+  }, [account, queueReady, refresh, user?.role])
 
   useEffect(() => {
     void drain()
@@ -243,7 +265,7 @@ export default function Home() {
   }, [canTrackShift, tab])
 
   function markShift(kind: ShiftKind, expected: string | null) {
-    if (!user || !shift || projectShift(shift, queueRef.current, user).version !== expected) {
+    if (!queueReady || !user || !shift || projectShift(shift, queueRef.current, user).version !== expected) {
       notify({ text: 'Состояние смены изменилось. Повторите действие.', tone: 'error' })
       return
     }
@@ -261,7 +283,7 @@ export default function Home() {
   }
 
   function add(kind: Kind, batchId: string, itemId?: string, report?: DefectDetails, closure?: BatchClosure, serial?: string) {
-    if (!counterId || !states[counterId] || !shift || !user || onBreak(projectShift(shift, queueRef.current, user))) return
+    if (!queueReady || !counterId || !states[counterId] || !shift || !user || onBreak(projectShift(shift, queueRef.current, user))) return
     const view = projected(states[counterId], queueRef.current, counterId)
     const pendingClose = queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId && entry.kind === 'close')
     if (pendingClose || view.batch.id !== batchId) return
@@ -279,7 +301,7 @@ export default function Home() {
     const tappedAt = Date.now()
     version.current++
     setClock(tappedAt)
-    persist([...queueRef.current, { id: crypto.randomUUID(), counter: counterId, batchId, kind, tappedAt, itemId, report, closure, serial, modeVersion: view.batch.modeVersion }])
+    persist([...queueRef.current, { id: crypto.randomUUID(), counter: counterId, batchId, batchNumber:view.batch.number, kind, tappedAt, itemId, report, closure, serial, modeVersion: view.batch.modeVersion }])
     if (kind === 'unit') {
       if (view.scanReminder && !serial) setScanPulse({ id: crypto.randomUUID(), counterId, good: view.batch.good + 1 })
       window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light')
@@ -312,7 +334,7 @@ export default function Home() {
   const paused = onBreak(shiftView)
   const shiftPending = queue.some(item => !('counter' in item))
   const breaks = timerBreaks(view?.breaks ?? [], shiftView?.last?.breaks ?? [], shiftPending)
-  const countBlocked = !shiftView || paused
+  const countBlocked = !queueReady || !shiftView || paused
   const activeScan = scanPulse?.counterId === counterId ? scanPulse : undefined
   const showScan = tab === 'count' && !paused && view?.scanReminder && (!full || activeScan)
   const canAdjust = user && user.role !== 'viewer'
@@ -373,6 +395,10 @@ export default function Home() {
           <CircleAlert size={18} /><span>{notice.text}</span><button aria-label="Закрыть сообщение" onClick={() => notify(undefined)}>×</button>
         </div>}
         {queue.length > 0 && <div className="pending" role="status">{retrying ? 'Ожидают связи' : 'Сохраняются'} · {queue.length}</div>}
+        {(tab==='count' || (tab==='profile' && profileId===account)) &&
+          <button className="link-button" onClick={()=>setJournal(true)}>Несохранённые действия
+            {rejected.some(item=>!item.acknowledged) && ` · ${rejected.filter(item=>!item.acknowledged).length}`}
+          </button>}
         {tab === 'count' && <section>
           <h1>Подсчёт</h1>
           <ShiftPanel state={shiftView} clock={clock}
@@ -425,7 +451,7 @@ export default function Home() {
           {selected && !batch && <div className="card empty">Загружаем счётчик…</div>}
           <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>
         </section>}
-        {tab === 'summary' && <SummaryPanel counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
+        {tab === 'summary' && <SummaryPanel user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
         {tab === 'team' && user.role === 'admin' && <Team user={user} onOpenProfile={openProfile} />}
         {tab === 'profile' && <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} />}
       </main>
@@ -459,6 +485,14 @@ export default function Home() {
         </nav>
       </div>
     </>}
+    {journal && account && <ActionJournal entries={rejected} counters={counters}
+      onClose={()=>setJournal(false)} onCounter={id=>{
+        selectCounter(id)
+        setTab(user?.role==='viewer'?'summary':'count')
+        setJournal(false)
+      }} onAcknowledge={entry=>void acknowledgeAction(account,entry)
+        .then(()=>setRejected(current=>current.map(item=>item.entry.id===entry.entry.id?{...item,acknowledged:true}:item)))
+        .catch(()=>notify({text:'Не удалось обновить журнал.',tone:'error'}))} />}
     {(modal === 'create' || (typeof modal === 'object' && 'edit' in modal)) && <CounterEditor edit={typeof modal === 'object' && 'edit' in modal ? modal.edit : undefined}
       onClose={() => setModal(undefined)} onSaved={async item => {
         await refresh()

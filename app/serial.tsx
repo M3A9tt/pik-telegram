@@ -41,16 +41,21 @@ export function SerialInput({ initial, required }: { initial?: string; required?
         }
         const activeTrack = stream.getVideoTracks()[0]
         track.current = activeTrack
-        const capabilities = activeTrack.getCapabilities?.() as CameraCapabilities | undefined
-        const supported = navigator.mediaDevices.getSupportedConstraints?.() as { pointsOfInterest?: boolean } | undefined
+        let capabilities: CameraCapabilities | undefined
+        let supported: { pointsOfInterest?: boolean } | undefined
+        try {
+          capabilities = activeTrack.getCapabilities?.() as CameraCapabilities | undefined
+          supported = navigator.mediaDevices.getSupportedConstraints?.() as typeof supported
+        } catch {}
         setOptions({
           torch: capabilities?.torch === true || (Array.isArray(capabilities?.torch) && capabilities.torch.includes(true)),
           point: Boolean(supported?.pointsOfInterest && capabilities?.focusMode?.includes('continuous')),
         })
         if (capabilities?.focusMode?.includes('continuous')) {
           const focus: CameraConstraints = { focusMode: 'continuous' }
-          void activeTrack.applyConstraints(focus).catch(() => {})
+          await activeTrack.applyConstraints(focus).catch(() => {})
         }
+        if (stopped) return
         const hints = new Map([
           [DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.CODE_128, BarcodeFormat.CODE_39, BarcodeFormat.EAN_13, BarcodeFormat.EAN_8]],
         ])
@@ -87,12 +92,20 @@ export function SerialInput({ initial, required }: { initial?: string; required?
     setAdjusting(true)
     setError('')
     try {
-      await active.applyConstraints({ ...active.getConstraints(), ...change })
-      if (track.current === active && change.torch !== undefined) {
+      const current = active.getConstraints()
+      const applied = () => {
         const settings = active.getSettings() as MediaTrackSettings & { torch?: boolean }
-        if (settings.torch !== undefined && settings.torch !== change.torch) throw new Error('Torch setting was not applied')
-        setTorch(change.torch)
+        return settings.torch === undefined || settings.torch === change.torch
       }
+      try {
+        await active.applyConstraints({ ...current, ...change })
+        if (change.torch !== undefined && !applied()) throw new Error('Torch setting was not applied')
+      } catch (error) {
+        if (change.torch === undefined || track.current !== active) throw error
+        await active.applyConstraints({ ...current, advanced: [...(current.advanced ?? []), change] })
+        if (!applied()) throw error
+      }
+      if (track.current === active && change.torch !== undefined) setTorch(change.torch)
     } catch {
       if (track.current === active) setError(failure)
     } finally {

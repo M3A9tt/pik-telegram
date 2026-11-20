@@ -7,6 +7,8 @@ import { correctCount, countHistory } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, transaction } from '../../../lib/db'
 import { editDefect, findDefect } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
+import { reportLateDefect, searchItems, transitionRepair } from '../../../lib/repair'
+import { exportShift, shiftFiles } from '../../../lib/shift-export'
 import { profile } from '../../../lib/profiles'
 import { summary } from '../../../lib/summary'
 import { recordShift, shiftReport, shiftState } from '../../../lib/shifts'
@@ -28,10 +30,11 @@ const todayCutoff = Date.UTC(2020, 0, 1)
 const tapTime = z.number().int().min(todayCutoff).max(8_640_000_000_000_000)
 const defectType = z.string().trim().min(1).max(300)
 const defectReport = z.object({ subject: text, detail: z.string().trim().min(1).max(300) })
+const serialValue = z.string().trim().min(1).max(120).regex(/^[^\u0000-\u001f\u007f]+$/u)
 const action = z.object({
   id, batchId: id, kind: z.enum(['unit', 'defect', 'close']),
   tappedAt: tapTime,
-  itemId: id.optional(), serial: z.string().trim().min(1).max(120).regex(/^[^\u0000-\u001f\u007f]+$/u).optional(), modeVersion: modeVersion.optional(), report: defectReport.optional(),
+  itemId: id.optional(), serial: serialValue.optional(), modeVersion: modeVersion.optional(), report: defectReport.optional(),
   closure: z.object({ good: quantity, defects: quantity, defectType: defectType.optional() })
     .refine(value => value.defects > 0 || !value.defectType).optional(),
 }).refine(value => (value.kind === 'defect') === Boolean(value.itemId) && (value.kind === 'defect' || !value.report) && (value.kind === 'close' || !value.closure) && (value.kind !== 'close' || !value.serial))
@@ -141,6 +144,29 @@ async function handle(request: NextRequest, context: Context) {
         const operator = allow(await member(client, identity.id, true), 'operator')
         return recordShift(client, operator, input)
       }))
+    }
+
+    if (route === 'items' && method === 'GET') {
+      const input = z.object({ serial: serialValue, offset: z.coerce.number().int().min(0).max(100_000).default(0) })
+        .parse(Object.fromEntries(request.nextUrl.searchParams))
+      return json(await searchItems(db,user,input.serial,input.offset))
+    }
+
+    if (path[0] === 'items' && path[2] === 'defect' && path.length === 3 && method === 'POST') {
+      const item = id.parse(path[1])
+      const input = defectReport.extend({ id }).parse(await body(request))
+      return json(await transaction(async client => reportLateDefect(client,allow(await member(client,identity.id,true),'operator'),item,input)))
+    }
+
+    if (path[0] === 'defects' && path[2] === 'workflow' && path.length === 3 && method === 'POST') {
+      const input = z.object({ id, revision: quantity, status:z.enum(['repair','inspection','good','scrapped']),
+        assignee:z.string().regex(/^\d{1,20}$/).optional(),comment:z.string().trim().min(1).max(240) }).parse(await body(request))
+      return json(await transaction(async client => transitionRepair(client,allow(await member(client,identity.id,true),'operator'),path[1],input)))
+    }
+
+    if (path[0] === 'shifts' && path[2] === 'export' && path.length === 3 && method === 'GET') {
+      const input = z.object({ file:z.enum(shiftFiles),counter:id.optional() }).parse(Object.fromEntries(request.nextUrl.searchParams))
+      return await exportShift(db,id.parse(path[1]),input.file,input.counter)
     }
 
     if (path[0] === 'defects' && path.length === 2) {

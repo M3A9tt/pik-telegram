@@ -48,7 +48,7 @@ export async function api<T>(path: string, method = 'GET', data?: unknown, timeo
   return payload
 }
 
-type CounterEntry = Action & { counter: string }
+type CounterEntry = Action & { counter: string; batchNumber?: number }
 export type Queued = CounterEntry | ShiftAction
 
 export function onBreak(state: ShiftState | undefined) {

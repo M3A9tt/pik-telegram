@@ -94,7 +94,7 @@ export function CountHistory({ report, offset, setOffset }: {
   </>
 }
 
-export function ShiftHistory({ report, offset, setOffset }: { report: ShiftReport; offset: number; setOffset: (offset: number) => void }) {
+export function ShiftHistory({ report, counter, offset, setOffset }: { report: ShiftReport; counter: string; offset: number; setOffset: (offset: number) => void }) {
   // Open intervals advance with the summary's refresh.
   const now = Date.now()
   return <>
@@ -111,6 +111,11 @@ export function ShiftHistory({ report, offset, setOffset }: { report: ShiftRepor
         <div className="list-row">
           <div><b>{shift.name}</b><small>{shift.job}</small></div>
           <span className={'number-tag' + (rest ? ' break-tag' : '')}>{shift.endedAt ? 'Завершена' : rest ? 'Перерыв' : 'В работе'}</span>
+        </div>
+        <div className="shift-exports">
+          {([['output','Выпуск'],['defects','Брак'],['corrections','Правки']] as const).map(([file,label])=>
+            <a className="link-button" key={file} href={`/api/shifts/${shift.id}/export?`+
+              new URLSearchParams(counter?{file,counter}:{file})} download>{label} CSV</a>)}
         </div>
         <dl>
           <div><dt>Начало смены</dt><dd>{dateTime(shift.startedAt)}</dd></div>

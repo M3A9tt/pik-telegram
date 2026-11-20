@@ -1332,7 +1332,7 @@ test('старый брак редактируется по номеру с от
   await match.getByRole('button', { name: 'Редактировать' }).click()
   await editor.getByText('История изменений', { exact: true }).click()
   await expect(editor.getByText('Запись открыта повторно')).toBeVisible()
-  await expect(editor.getByText(colleagueName, { exact: true })).toBeVisible()
+  await expect(editor.locator('.defect-history').getByText(colleagueName, { exact: true })).toBeVisible()
   await expect(editor.getByText('Запись закрыта', { exact: true })).toBeVisible()
   await expect(editor.getByText('Номер брака · ' + first.code + ' → ' + newCode)).toBeVisible()
   await editor.getByRole('button', { name: 'Закрыть', exact: true }).click()
@@ -1459,4 +1459,174 @@ test('камера считывает Code 128, номер сохраняетс�
   const counts: Summary = await (await page.request.get('/api/summary?detail=defects&counter=' + counter.id)).json()
   expect([counts.total, counts.good, counts.defects]).toEqual([1, 0, 1])
   expect(counts.defectReports[0].serial).toBe(serial)
+})
+
+test('поздний брак по серийному номеру возвращается из ремонта один раз', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  const operator = await browser.newContext()
+  expect((await admin.request.post('/api/auth',{ data:{initData:telegram(900100)} })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(),admin.request,actor,'operator','Автор позднего брака')
+  await enroll(operator,admin.request,actor+1,'operator','Ответственный за ремонт')
+  const serial = '000' + actor
+  const first: Counter = await (await admin.request.post('/api/counters',{data:{name:'Закрываемая партия',target:1}})).json()
+  const second: Counter = await (await admin.request.post('/api/counters',{data:{name:'Контроль того же номера',target:null}})).json()
+  const itemId = randomUUID()
+  let repairShift = ''
+  for (const request of [page.request,operator.request]) {
+    const id = randomUUID()
+    expect((await request.post('/api/shift/actions',{data:{id,kind:'start',expected:null,tappedAt:Date.now()}})).ok()).toBeTruthy()
+    repairShift = id
+  }
+  for (const counter of [first,second]) {
+    const path = '/api/counters/'+counter.id
+    const { batch }: CountState = await (await page.request.get(path)).json()
+    expect((await page.request.post(path+'/actions',{data:{id:counter.id===first.id?itemId:randomUUID(),
+      kind:'unit',batchId:batch.id,serial,tappedAt:Date.now()}})).ok()).toBeTruthy()
+    if (counter.id===first.id) expect((await page.request.post(path+'/actions',{data:{
+      id:randomUUID(),kind:'close',batchId:batch.id,tappedAt:Date.now(),
+    }})).ok()).toBeTruthy()
+  }
+  const search = await page.request.get('/api/items?serial='+serial)
+  expect(await search.json()).toMatchObject({items:expect.arrayContaining([expect.objectContaining({id:itemId,serial,canReport:true,
+    operator:'Автор позднего брака',counter:first.name,batch:1,removed:false,defects:[],corrections:[]})])})
+  const data = {id:randomUUID(),subject:'Экран',detail:'Скол после проверки'}
+  const mutation='/api/items/'+itemId+'/defect'
+  expect((await operator.request.post(mutation,{data})).status()).toBe(403)
+  const accepted=await page.request.post(mutation,{data})
+  expect(accepted.ok(),await accepted.text()).toBeTruthy()
+  expect((await page.request.post(mutation,{data})).ok()).toBeTruthy()
+  const summaryPath='/api/summary?detail=defects&counter='+first.id
+  const before: Summary = await (await page.request.get(summaryPath)).json()
+  expect([before.good,before.defects,before.total]).toEqual([0,1,1])
+  const workflow='/api/defects/'+encodeURIComponent(before.defectReports[0].code)+'/workflow'
+  const start=await page.request.post(workflow,{data:{ id:randomUUID(),revision:0,status:'repair',
+    assignee:String(actor+1),comment:'Ремонт корпуса' }})
+  expect(start.ok(),await start.text()).toBeTruthy()
+  const inspect=await operator.request.post(workflow,{data:{ id:randomUUID(),revision:1,status:'inspection',comment:'Корпус заменён' }})
+  expect(inspect.ok(),await inspect.text()).toBeTruthy()
+  const result={id:randomUUID(),revision:2,status:'good',comment:'Проверка пройдена'}
+  expect((await page.request.post(workflow,{data:result})).status()).toBe(403)
+  for(let attempt=0;attempt<2;attempt++) {
+    const response=await operator.request.post(workflow,{data:result})
+    expect(response.ok(),await response.text()).toBeTruthy()
+    expect(await response.json()).toMatchObject({status:'good',workflowVersion:3})
+  }
+  const after: Summary = await (await page.request.get(summaryPath)).json()
+  expect([after.good,after.defects,after.total]).toEqual([1,0,1])
+  expect(after.defectReports[0]).toMatchObject({status:'good',removed:false,serial})
+  for(const file of ['defects','corrections']) {
+    const response=await operator.request.get('/api/shifts/'+repairShift+'/export?file='+file+'&counter='+first.id)
+    expect(response.ok(),await response.text()).toBeTruthy()
+    expect(await response.text()).toContain('Возврат')
+  }
+  const list=await page.request.get('/api/summary?actor='+actor)
+  const own: Summary=await list.json()
+  const output=await page.request.get('/api/shifts/'+own.shifts.history[0].id+'/export?file=output&counter='+first.id)
+  expect(output.ok(),await output.text()).toBeTruthy()
+  expect(await output.text()).toContain("'" + serial)
+  await Promise.all([admin.close(),operator.close()])
+})
+
+test('отказ со старой партией сохраняется в журнале после перезапуска', async ({page})=>{
+  await open(page,900100)
+  await expect(page.getByRole('button',{name:'Новый счётчик'})).toBeVisible()
+  const counter: Counter=await (await page.request.post('/api/counters',{data:{name:'Журнал отказов',target:2}})).json()
+  const entry={id:randomUUID(),batchId:randomUUID(),batchNumber:42,counter:counter.id,kind:'unit',tappedAt:Date.now(),serial:'SN-JOURNAL'}
+  await page.evaluate(entry=>localStorage.setItem('pik-taps:v1:900100:'+entry.id,JSON.stringify(entry)),entry)
+  await page.reload()
+  await expect(page.getByRole('button',{name:/Несохранённые действия · 1/})).toBeVisible()
+  await page.reload()
+  await page.getByRole('button',{name:/Несохранённые действия · 1/}).click()
+  const journal=page.getByRole('dialog',{name:'Несохранённые действия'})
+  await expect(journal).toContainText('SN-JOURNAL')
+  await expect(journal).toContainText('Партия · 42')
+  await expect(journal).toContainText('Подсчёт изменился')
+  await journal.getByRole('button',{name:'Отметить разобранным'}).click()
+  await expect(journal.getByText('Разобрано',{exact:true})).toBeVisible()
+})
+
+test('ремонт одной единицы группового брака не затрагивает соседние номера',async ({page})=>{
+  await open(page,900100)
+  await expect(page.getByRole('button',{name:'Новый счётчик'})).toBeVisible()
+  const counter: Counter=await (await page.request.post('/api/counters',{data:{name:'Групповой ремонт',target:null}})).json()
+  const shift=await (await page.request.get('/api/shift')).json()
+  if (!shift.last || shift.last.endedAt) expect((await page.request.post('/api/shift/actions',{data:{
+    id:randomUUID(),kind:'start',expected:shift.version,tappedAt:Date.now(),
+  }})).ok()).toBeTruthy()
+  const {batch}: CountState=await (await page.request.get('/api/counters/'+counter.id)).json()
+  const correction='/api/batches/'+batch.id
+  const added=await page.request.patch(correction,{data:{
+    expected:{good:0,defects:0,target:null,label:'',closed:false},action:'add',requestId:randomUUID(),
+    amounts:{good:0,defects:3},reason:'Запись группы',report:{subject:'Корпус',detail:'Скол'},
+  }})
+  expect(added.ok(),await added.text()).toBeTruthy()
+  const path='/api/summary?detail=defects&counter='+counter.id
+  const initial: Summary=await (await page.request.get(path)).json()
+  const [first,second,third]=initial.defectReports
+  const endpoint='/api/defects/'+encodeURIComponent(first.code)+'/workflow'
+  for(const [revision,status] of ['repair','inspection','good'].entries()) {
+    const response=await page.request.post(endpoint,{data:{id:randomUUID(),revision,status,comment:'Проверка группы'}})
+    expect(response.ok(),await response.text()).toBeTruthy()
+  }
+  const correctionResponse=await page.request.patch(correction,{data:{
+    expected:{good:1,defects:2,target:null,label:'',closed:false},values:{good:1,defects:1,target:null,label:''},
+    reason:'Убрали последнюю единицу',
+  }})
+  expect(correctionResponse.ok(),await correctionResponse.text()).toBeTruthy()
+  const final: Summary=await (await page.request.get(path)).json()
+  expect([final.good,final.defects,final.total]).toEqual([1,1,2])
+  expect(final.defectReports.map(x=>[x.code,x.status])).toEqual([[first.code,'good'],[second.code,'new']])
+  expect(await (await page.request.get('/api/defects/'+encodeURIComponent(third.code))).json()).toMatchObject({removed:true})
+})
+
+test('управление камерой включает фокус и фонарик и останавливает поток в фоне', async ({page})=>{
+  await page.addInitScript(()=>{
+    Object.defineProperty(navigator.mediaDevices,'getSupportedConstraints',{value:()=>({pointsOfInterest:true})})
+    Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{
+      const canvas=document.createElement('canvas')
+      canvas.width=320
+      canvas.height=240
+      const stream=canvas.captureStream(10)
+      const track=stream.getVideoTracks()[0]
+      const context=canvas.getContext('2d')!
+      const painting=setInterval(()=>{
+        if(track.readyState==='ended') clearInterval(painting)
+        else context.fillRect(0,0,320,240)
+      },100)
+      let settings={}
+      Object.defineProperties(track,{
+        getCapabilities:{value:()=>({focusMode:['continuous'],torch:true})},
+        getConstraints:{value:()=>settings},
+        getSettings:{value:()=>settings},
+        applyConstraints:{value:async (value:object)=>{
+          settings={...settings,...value}
+          document.documentElement.dataset.cameraSettings=JSON.stringify(settings)
+        }},
+        stop:{value:()=>{
+          document.documentElement.dataset.cameraStopped='yes'
+          MediaStreamTrack.prototype.stop.call(track)
+        }},
+      })
+      return stream
+    }})
+  })
+  await open(page,900100)
+  await expect(page.getByRole('button',{name:'Новый счётчик'})).toBeVisible()
+  const counter: Counter=await (await page.request.post('/api/counters',{data:{name:'Проверка фонарика',target:null}})).json()
+  await page.reload()
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await page.getByRole('button',{name:'Добавить по штрихкоду'}).click()
+  await page.getByRole('button',{name:'Сканировать камерой'}).click()
+  await expect(page.locator('html')).toHaveAttribute('data-camera-settings',/focusMode.*continuous/)
+  await page.getByRole('button',{name:'Фонарик'}).click()
+  await expect(page.getByRole('button',{name:'Фонарик'})).toHaveAttribute('aria-pressed','true')
+  await page.getByRole('button',{name:'Сфокусировать камеру'}).click()
+  await expect(page.locator('html')).toHaveAttribute('data-camera-settings',/torch.*true.*pointsOfInterest/)
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true})
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await expect(page.locator('video')).toHaveCount(0)
+  await expect(page.locator('html')).toHaveAttribute('data-camera-stopped','yes')
 })

@@ -1,3 +1,4 @@
+import { removeDefectOrdinals } from './defect-accounting'
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { HttpError } from './db'
@@ -173,6 +174,7 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
       throw new HttpError(409, 'Итог изменился. Откройте редактирование снова.')
     }
   }
+  if (defects < 0) await removeDefectOrdinals(db, id)
   if (good > 0 || defects > 0) {
     await db.query(`INSERT INTO count_correction_entries (correction_id,source_id,actor,source_at,good_delta,defects_delta)
       VALUES ($1,$1,$2,COALESCE($3::timestamptz,clock_timestamp()),$4,$5)`,

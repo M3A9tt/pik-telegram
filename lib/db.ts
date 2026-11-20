@@ -161,8 +161,7 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
       SELECT FROM events e JOIN batches b ON b.id=e.batch_id
       WHERE b.counter_id=$1 AND b.deleted_at IS NULL AND e.kind='unit' AND e.serial IS NOT NULL
         AND upper(e.serial)=upper($2)
-        AND NOT EXISTS (SELECT FROM count_correction_entries r WHERE r.source_id=e.id
-          AND (r.good_delta<0 OR r.defects_delta<0))
+        AND COALESCE((SELECT SUM(r.good_delta+r.defects_delta) FROM count_correction_entries r WHERE r.source_id=e.id),0)>=0
       LIMIT 1
     `, [counterId, serial])
     if (existing.rowCount) throw new HttpError(409, 'Этот серийный номер уже учтён в счётчике.')

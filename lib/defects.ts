@@ -4,7 +4,7 @@ import type { DefectReport, DefectTicket, DefectTicketEdit, DefectValues, Member
 
 type Filters = { counter?: string; actor?: string; from?: string; to?: string; offset: number }
 type Queryable = Pick<PoolClient, 'query'>
-type Ticket = { number: string; unit: number }
+export type Ticket = { number: string; unit: number }
 
 function parseTicket(code: string): Ticket {
   const match = /^(?:[БB]-\s*)?(\d{1,19})(?:-(\d{1,10}))?$/i.exec(code.trim())
@@ -15,7 +15,7 @@ function parseTicket(code: string): Ticket {
   return { number: BigInt(match[1]).toString(), unit }
 }
 
-async function resolveTicket(db: Queryable, code: string): Promise<Ticket> {
+export async function resolveTicket(db: Queryable, code: string): Promise<Ticket> {
   const ticket = parseTicket(code)
   if (ticket.unit === 0) {
     const { rows } = await db.query<Ticket>(`
@@ -44,41 +44,49 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
       WHERE e.defects_delta > 0 AND c.defect_number IS NOT NULL AND ($1::bigint IS NULL OR c.defect_number=$1)
     ), reports AS (
       SELECT d.*,m.name AS "memberName",c.name AS "counterName",b.number,b.label,b.mode,
-        b.deleted_at IS NOT NULL AS "batchDeleted",
-        (d.original + COALESCE(removed.delta,0))::int AS remaining
+        b.deleted_at IS NOT NULL AS "batchDeleted", spans.units
       FROM sources d JOIN batches b ON b.id=d.batch_id JOIN counters c ON c.id=b.counter_id JOIN members m ON m.id=d.actor
-      LEFT JOIN LATERAL (SELECT sum(e.defects_delta) AS delta FROM count_correction_entries e
-        WHERE e.source_id=d.source_id AND e.defects_delta < 0) removed ON true
+      CROSS JOIN LATERAL (
+        SELECT unnest(CASE WHEN $1 IS NOT NULL THEN int8multirange(int8range($2::bigint,$2::bigint+1))
+          ELSE int8multirange(CASE WHEN original=1 THEN int8range(0,1) ELSE int8range(1,original::bigint+1) END)
+            -COALESCE((SELECT range_agg(units) FROM defect_accounting_exclusions
+              WHERE defect_number=d.defect_number AND NOT repaired),'{}'::int8multirange)
+          END) AS units
+      ) spans
       WHERE ($4::uuid IS NULL OR c.id=$4)
         AND ($5::text IS NULL OR d.actor=$5)
         AND ($6::timestamptz IS NULL OR d.at >= $6)
         AND ($7::timestamptz IS NULL OR d.at < $7)
-        AND ($1 IS NOT NULL OR b.deleted_at IS NULL)
+        AND (CASE WHEN $1 IS NULL THEN b.deleted_at IS NULL WHEN original=1 THEN $2=0 ELSE $2 BETWEEN 1 AND original END)
     ), ranked AS (
       SELECT reports.*,
-        CASE WHEN $1 IS NULL THEN remaining ELSE 1 END AS units,
-        COALESCE(sum(CASE WHEN $1 IS NULL THEN remaining ELSE 1 END) OVER (
-          ORDER BY at DESC,id DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+        COALESCE(sum(upper(units)-lower(units)) OVER (
+          ORDER BY at DESC,id DESC,lower(units) ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
         ),0) AS skipped
       FROM reports
-      WHERE CASE WHEN $1 IS NULL THEN remaining > 0
-        WHEN original=1 THEN $2=0 ELSE $2 BETWEEN 1 AND original END
     ), page AS (
-      SELECT ranked.*,CASE WHEN $1 IS NOT NULL THEN $2 WHEN original=1 THEN 0 ELSE position::int END AS unit
-      FROM ranked
-      CROSS JOIN LATERAL generate_series(
-        GREATEST(1,$8::bigint-skipped+1), LEAST(units,$8::bigint+31-skipped)
+      SELECT ranked.*,position::int AS unit
+      FROM ranked CROSS JOIN LATERAL generate_series(
+        lower(units)+GREATEST(0,$8::bigint-skipped), LEAST(upper(units)-1,lower(units)+$8::bigint+30-skipped)
       ) AS position
-      WHERE skipped < $8::bigint+31 AND skipped+units > $8::bigint
+      WHERE skipped < $8::bigint+31 AND skipped+upper(units)-lower(units) > $8::bigint
     )
-    SELECT page.id,at,"memberName","counterName",number,label,mode,"batchDeleted",page.serial,
+    SELECT page.id,page.at,"memberName","counterName",number,label,mode,"batchDeleted",page.serial,
       COALESCE(latest.subject,page.subject) AS subject,COALESCE(latest.detail,page.detail) AS detail,
-      COALESCE(latest.closed,false) AS closed,COALESCE(latest.revision,0) AS revision,
+      COALESCE(work.status IN ('good','scrapped'),latest.closed,false) AS closed,COALESCE(latest.revision,0) AS revision,
+      COALESCE(work.status,CASE WHEN latest.closed THEN 'legacyClosed' ELSE 'new' END) AS status,
+      COALESCE(work.version,0) AS "workflowVersion",work.assignee AS "assigneeId",assignee.name AS "assigneeName",
+      page.actor AS "reporterId",
       $3::boolean AS "canEdit",
       1 AS quantity,
       'Б-' || (lower(numbering.span)+page.unit-numbering.first_unit) AS "originalCode",
       'Б-' || COALESCE(latest.public_number,lower(numbering.span)+page.unit-numbering.first_unit) AS code,
-      "batchDeleted" OR page.unit > remaining OR remaining=0 AS removed
+      "batchDeleted" OR EXISTS (SELECT FROM defect_accounting_exclusions
+        WHERE defect_number=page.defect_number AND NOT repaired AND units @> page.unit::bigint)
+        OR (work.status='good' AND EXISTS (SELECT FROM count_correction_entries r
+          WHERE r.source_id=CASE WHEN page.serial IS NOT NULL OR page.source_id<>page.id THEN page.source_id ELSE work.id END
+          GROUP BY r.source_id HAVING SUM(r.good_delta+r.defects_delta)<CASE WHEN page.source_id=page.id THEN 1 ELSE 0 END))
+        AS removed
     FROM page JOIN defect_public_ranges numbering ON numbering.defect_number=page.defect_number
       AND page.unit >= numbering.first_unit AND page.unit-numbering.first_unit < upper(numbering.span)-lower(numbering.span)
     LEFT JOIN LATERAL (
@@ -86,7 +94,12 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
       WHERE defect_number=page.defect_number AND unit=page.unit
       ORDER BY revision DESC LIMIT 1
     ) latest ON true
-    ORDER BY at DESC,id DESC,page.unit
+    LEFT JOIN LATERAL (
+      SELECT id,status,version,assignee FROM defect_workflow
+      WHERE defect_number=page.defect_number AND unit=page.unit ORDER BY version DESC LIMIT 1
+    ) work ON true
+    LEFT JOIN members assignee ON assignee.id=work.assignee
+    ORDER BY page.at DESC,page.id DESC,page.unit
   `, [ticket?.number ?? null, ticket?.unit ?? 0, viewer.role !== 'viewer',
     filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset])
   return result.rows
@@ -97,7 +110,7 @@ export async function defectSummary(viewer: Member, filters: Filters) {
   return { defectReports: reports.slice(0, 30), defectMore: reports.length > 30 }
 }
 
-async function findReport(db: Queryable, viewer: Member, ticket: Ticket) {
+export async function findReport(db: Queryable, viewer: Member, ticket: Ticket) {
   const [report] = await defectReports(viewer, { offset: 0 }, ticket, db)
   if (!report) throw new HttpError(404, 'Брак с таким номером не найден.')
   return report
@@ -110,11 +123,15 @@ async function withHistory(db: Queryable, report: DefectReport, ticket: Ticket):
     FROM defect_ticket_edits e JOIN members m ON m.id=e.editor
     WHERE e.defect_number=$1 AND e.unit=$2 AND e.revision <= $3 ORDER BY e.revision DESC LIMIT 30
   `, [ticket.number, ticket.unit, report.revision])
-  return { ...report, history: history.rows }
+  const workflow = await db.query<DefectTicket['workflow'][number]>(`
+    SELECT w.status,w.at,m.name AS "actorName",a.name AS "assigneeName",w.comment
+    FROM defect_workflow w JOIN members m ON m.id=w.actor JOIN members a ON a.id=w.assignee
+    WHERE defect_number=$1 AND unit=$2 ORDER BY version
+  `, [ticket.number,ticket.unit])
+  return { ...report, history: history.rows, workflow: workflow.rows }
 }
 
-export async function findDefect(viewer: Member, code: string) {
-  const db = database()
+export async function findDefect(viewer: Member, code: string, db: Queryable = database()) {
   const ticket = await resolveTicket(db, code)
   return withHistory(db, await findReport(db, viewer, ticket), ticket)
 }
@@ -143,6 +160,9 @@ export async function editDefect(db: PoolClient, editor: Member, lookupCode: str
   const report = await findReport(db, editor, ticket)
   const before = { subject: report.subject, detail: report.detail, closed: report.closed, code: report.code }
   const { subject, detail, closed } = input
+  if (report.workflowVersion && closed !== report.closed) {
+    throw new HttpError(409, 'Измените состояние через маршрут ремонта.')
+  }
   const requested = parseTicket(input.code ?? report.code)
   if (requested.unit || requested.number === '0' || BigInt(requested.number) > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new HttpError(400, 'Укажите номер без суффикса, например Б-42.')

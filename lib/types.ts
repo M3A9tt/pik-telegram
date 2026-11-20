@@ -56,14 +56,25 @@ export type DefectTicketEdit = {
   revision: number; editorName: string; at: string
   before: DefectValues; after: DefectValues
 }
+export const repairStatuses = { new: 'Новый', legacyClosed: 'Закрыт до обновления', repair: 'В ремонте', inspection: 'На проверке', good: 'Годное', scrapped: 'Списано' } as const
+export type RepairStatus = keyof typeof repairStatuses
 export type DefectReport = {
+  status: RepairStatus; workflowVersion: number; assigneeId: string | null; assigneeName: string | null; reporterId: string
   closed: boolean; revision: number; canEdit: boolean
   code: string; originalCode: string; removed: boolean; batchDeleted: boolean
   id: string; counterName: string; number: number; label: string; mode: CounterMode
   subject: string | null; detail: string | null; serial: string | null; memberName: string; quantity: number; at: string
 }
 
-export type DefectTicket = DefectReport & { history: DefectTicketEdit[] }
+export type DefectTicket = DefectReport & {
+  history: DefectTicketEdit[]
+  workflow: { status: RepairStatus; at: string; actorName: string; assigneeName: string; comment: string }[]
+}
+export type ItemHistory = {
+  id: string; serial: string; at: string; operator: string; counter: string; batch: number; removed: boolean
+  canReport: boolean; defects: string[]
+  corrections: { at: string; author: string; reason: string; good: number; defects: number }[]
+}
 
 export type JoinForm = { user: null; canJoin?: boolean; approvalRequired?: boolean; requestStatus?: 'pending' | 'rejected' }
 export type JoinRequest = { id: string; name: string; job: string; telegram_name: string; submitted_at: string }
