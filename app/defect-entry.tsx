@@ -1,0 +1,123 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+import { api } from '../lib/client'
+import type { DefectDetails, DefectGroup } from '../lib/types'
+
+const blank = { subject: '', detail: '' }
+
+export function defectEntered({ subject, detail }: DefectDetails) {
+  return Boolean(subject.trim() && detail.trim())
+}
+
+export function cleanDefect({ subject, detail }: DefectDetails) {
+  return { subject: subject.trim(), detail: detail.trim() }
+}
+
+export function DefectPicker({ counter, value, onChange }: {
+  counter: string; value: DefectDetails; onChange: (value: DefectDetails) => void
+}) {
+  const [query, setQuery] = useState('')
+  const [manual, setManual] = useState(false)
+  const [selected, setSelected] = useState(false)
+  const [result, setResult] = useState<{ query: string; items: DefectDetails[] }>()
+  const items = result?.query === query ? result.items : undefined
+
+  useEffect(() => {
+    if (selected || manual) return
+    let active = true
+    const timer = window.setTimeout(() => {
+      void api<DefectDetails[]>(`counters/${counter}/defect-suggestions?` + new URLSearchParams({ q: query }))
+        .then(items => { if (active) setResult({ query, items }) })
+        .catch(() => { if (active) setResult({ query, items: [] }) })
+    }, query ? 180 : 0)
+    return () => { active = false; clearTimeout(timer) }
+  }, [counter, manual, query, selected])
+
+  if (selected) return <div className="defect-selection">
+    <div><b>{value.subject}</b><small>{value.detail}</small></div>
+    <button className="link-button" type="button" onClick={() => {
+      setSelected(false)
+      setQuery('')
+      onChange(blank)
+    }}>Заменить описание</button>
+  </div>
+
+  return <div className="defect-picker">
+    {!manual && <>
+      <label>Найти похожий дефект<input type="search" value={query} maxLength={100} autoComplete="off"
+        placeholder="Деталь или описание" onChange={event => setQuery(event.target.value)} /></label>
+      {!!items?.length && <div className="defect-suggestions" role="group" aria-label={query ? 'Совпадения' : 'Частые дефекты'}>
+        {items.map(item => <button key={JSON.stringify(item)} type="button" className="secondary" onClick={() => {
+          onChange(item)
+          setSelected(true)
+        }}><b>{item.subject}</b><small>{item.detail}</small></button>)}
+      </div>}
+      {query && items?.length === 0 && <small>Совпадений нет</small>}
+      <button className="link-button" type="button" onClick={() => setManual(true)}>Новый дефект</button>
+    </>}
+    {manual && <>
+      <label>Что забраковано<input maxLength={80} required value={value.subject}
+        onChange={event => onChange({ ...value, subject: event.target.value })} /></label>
+      <label>Что не так<textarea rows={2} maxLength={300} required value={value.detail}
+        onChange={event => onChange({ ...value, detail: event.target.value })} /></label>
+      <button type="button" className="link-button" onClick={() => setManual(false)}>Найти в базе</button>
+    </>}
+  </div>
+}
+
+type GroupDraft = DefectGroup & { key: number }
+const first = { ...blank, key: 0, quantity: 0 }
+
+export function useDefectGroups(total: number) {
+  const [drafts, setDrafts] = useState<GroupDraft[]>([first])
+  const rows = drafts.length === 1 ? [{ ...drafts[0], quantity: total }] : drafts
+  const sum = rows.reduce((total, row) => total + row.quantity, 0)
+  return {
+    rows, total, sum,
+    ready: total === 0 || (sum === total && rows.every(group => group.quantity > 0 && defectEntered(group))),
+    groups: total > 0 ? rows.map(row => ({ ...cleanDefect(row), quantity: row.quantity })) : undefined,
+    update: (key: number, values: Partial<DefectGroup>) =>
+      setDrafts(current => current.map(row => row.key === key ? { ...row, ...values } : row)),
+    add: () => {
+      const split = rows.findIndex(row => row.quantity > 1)
+      const key = Math.max(...rows.map(row => row.key)) + 1
+      setDrafts([...rows.map((row, index) => index === split && sum >= total ? { ...row, quantity: row.quantity - 1 } : row),
+        { ...blank, key, quantity: 1 }])
+    },
+    remove: (key: number) => setDrafts(current => current.filter(row => row.key !== key)),
+  }
+}
+
+export function DefectGroupsFields({ counter, entry }: { counter: string; entry: ReturnType<typeof useDefectGroups> }) {
+  if (!(entry.total > 0)) return null
+  return <div className="defect-groups">
+    {entry.rows.map((row, index) => <fieldset key={row.key} className="defect-group">
+      <legend>{entry.rows.length === 1 ? 'Описание брака' : `Вид брака ${index + 1}`}</legend>
+      {entry.rows.length > 1 && <div className="group-quantity">
+        <label>Количество<input type="number" inputMode="numeric" value={row.quantity || ''} min={1} max={entry.total} required
+          onChange={event => entry.update(row.key, { quantity: Number(event.target.value) })} /></label>
+        <button type="button" className="link-button" onClick={() => entry.remove(row.key)}>Убрать вид</button>
+      </div>}
+      <DefectPicker counter={counter} value={row} onChange={value => entry.update(row.key, value)} />
+    </fieldset>)}
+    {(entry.rows.length > 1 || entry.total > 1) && <div className="group-quantity">
+      <small aria-live="polite">Указано {entry.sum} из {entry.total}</small>
+      {entry.rows.length < Math.min(30, entry.total) &&
+        <button type="button" className="link-button" onClick={entry.add}>Добавить вид брака</button>}
+    </div>}
+  </div>
+}
+
+export function CorrectionReason() {
+  const [reason, setReason] = useState('')
+  return <div className="defect-picker">
+    <label>Причина правки<select name="reasonChoice" value={reason} required onChange={event => setReason(event.target.value)}>
+      <option value="">Выберите причину</option>
+      {['Сверка фактического количества', 'Двойная запись', 'Ошибочный счётчик', 'Начинаем заново'].map(text =>
+        <option key={text}>{text}</option>)}
+      <option value="custom">Своя причина</option>
+    </select></label>
+    {reason === 'custom' && <label>Пояснение<input name="reason" minLength={3} maxLength={300} required /></label>}
+  </div>
+}

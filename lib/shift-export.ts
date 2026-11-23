@@ -75,9 +75,12 @@ const defects = `
 
 const corrections = `
   SELECT a.recorded_at,c.name,b.number,a.action,
-    a.before_values->>'good',a.before_values->>'defects',a.after_values->>'good',a.after_values->>'defects',a.reason
+    COALESCE(a.operation_summary->'before',a.before_values)->>'good',
+    COALESCE(a.operation_summary->'before',a.before_values)->>'defects',
+    COALESCE(a.operation_summary->'after',a.after_values)->>'good',
+    COALESCE(a.operation_summary->'after',a.after_values)->>'defects',a.reason
   FROM count_corrections a JOIN batches b ON b.id=a.batch_id JOIN counters c ON c.id=b.counter_id
-  WHERE a.shift_id=$1 AND ($2::uuid IS NULL OR c.id=$2)
+  WHERE a.shift_id=$1 AND a.operation_parent IS NULL AND ($2::uuid IS NULL OR c.id=$2)
   ORDER BY a.recorded_at,a.id
 `
 

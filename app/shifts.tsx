@@ -71,6 +71,10 @@ function CorrectionDetails({ edit }: { edit: Correction }) {
     <div>Было · {correctedValues(edit.before)}</div>
     <div>Стало · {correctedValues(edit.after)}</div>
     <div>Причина · {edit.reason}</div>
+    {!!edit.defectGroups?.length && <details>
+      <summary>Виды брака ({edit.defectGroups.length})</summary>
+      <ul>{edit.defectGroups.map((group, index) => <li key={index}>{group.subject} · {group.detail} × {group.quantity}</li>)}</ul>
+    </details>}
   </>
 }
 

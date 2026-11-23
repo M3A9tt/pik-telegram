@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
-import { countState, HttpError } from './db'
-import type { Counter, CounterMode, DefectDetails, Member } from './types'
+import { currentBatch, HttpError } from './db'
+import { correctionRows, insertCorrectionRows, resolveDefectGroups } from './correction-rows'
+import type { Counter, CounterMode, DefectDetails, DefectGroup, Member } from './types'
 
-export async function once<T>(db: PoolClient, actor: string, id: string, kind: 'counters' | 'batches', input: object, run: () => Promise<T>) {
+export async function once<T>(db: PoolClient, actor: string, id: string, kind: 'counters' | 'batches' | 'corrections', input: object, run: () => Promise<T>) {
   await db.query('SELECT pg_advisory_xact_lock(741060116, hashtext($1))', [id])
   const saved = (await db.query<{ actor: string; kind: string; matches: boolean; result: T }>(
     'SELECT actor,kind,input=$2::jsonb AS matches,result FROM bulk_requests WHERE id=$1', [id, input],
@@ -33,15 +34,15 @@ export async function createCounters(db: PoolClient, actor: Member, names: strin
 }
 
 export async function fillBatches(db: PoolClient, actor: Member, counterId: string, input: {
-  batchId: string; modeVersion: number; close: boolean; count: number; defects: number; reason: string; report?: DefectDetails; existingDefectType?: string
+  batchId: string; modeVersion: number; close: boolean; count: number; defects: number; reason?: string; report?: DefectDetails; defectGroups?: DefectGroup[]; existingDefectType?: string
 }) {
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor.id])
-  const counter = (await db.query<Pick<Counter, 'name' | 'target'>>(
-    'SELECT name,target FROM counters WHERE id=$1 FOR UPDATE',
+  const counter = (await db.query<Pick<Counter, 'name' | 'target' | 'scan_reminder'>>(
+    'SELECT name,target,scan_reminder FROM counters WHERE id=$1 FOR UPDATE',
     [counterId],
   )).rows[0]
   if (!counter) throw new HttpError(404, 'Счётчик не найден.')
-  const { batch, scanReminder } = await countState(db, counterId, actor, false)
+  const batch = await currentBatch(db, counterId)
   if (batch.id !== input.batchId || batch.modeVersion !== input.modeVersion) {
     throw new HttpError(409, 'Текущая партия изменилась. Откройте массовый ввод снова.')
   }
@@ -56,16 +57,14 @@ export async function fillBatches(db: PoolClient, actor: Member, counterId: stri
   }
   const count = input.close ? input.count : 1
   const remaining = Math.max(0, batch.target - batch.good - batch.defects)
-  if (scanReminder && (remaining > 0 || count > 1)) {
+  if (counter.scan_reminder && (remaining > 0 || count > 1)) {
     throw new HttpError(409, 'Новые изделия добавляйте через «+1» с номером.')
   }
   if (input.defects > remaining || (count > 1 && input.defects > counter.target)) {
     throw new HttpError(409, 'Новые единицы брака превышают свободное место в одной из партий.')
   }
 
-  if (input.close && batch.defects > 0 && !input.existingDefectType) {
-    throw new HttpError(400, 'Укажите тип уже записанного брака в текущей партии.')
-  }
+  const groups = resolveDefectGroups(input.defects, input.defectGroups, input.report)
   const newDefectNote = input.defects > 0 ? input.report?.detail : undefined
   const firstDefectNote = [...new Set([batch.defects > 0 ? input.existingDefectType : undefined, newDefectNote].filter(Boolean))].join(' · ') || null
 
@@ -104,25 +103,14 @@ export async function fillBatches(db: PoolClient, actor: Member, counterId: stri
       ORDER BY position`, [planned.map(item => item.id), actor.id, at])
   }
 
-  const audit = planned.filter(item => item.goodAdded > 0 || input.defects > 0).map(item => {
-    const before = { label: item.label, target: item.target, good: item.good, defects: item.defects, mode: 'batch' }
+  const audit = planned.filter(item => item.goodAdded > 0 || input.defects > 0).flatMap(item => {
+    const before = { label: item.label, target: item.target, good: item.good, defects: item.defects, mode: 'batch' as const }
     const after = { ...before, good: item.good + item.goodAdded, defects: item.defects + input.defects }
-    return { id: randomUUID(), batch_id: item.id, before_values: before, after_values: after, good_delta: after.good - before.good }
+    return correctionRows(randomUUID(), item.id, before, after, groups)
   })
-  if (audit.length) {
-    await db.query(`
-      WITH planned AS (
-        SELECT * FROM jsonb_to_recordset($1::jsonb)
-          AS r(id uuid,batch_id uuid,before_values jsonb,after_values jsonb,good_delta int)
-      ), created AS (
-        INSERT INTO count_corrections
-          (id,batch_id,editor,shift_id,counter_name,reason,before_values,after_values,action,defect_subject,defect_detail,recorded_at)
-        SELECT id,batch_id,$2,$3,$4,$5,before_values,after_values,'add',$6,$7,$8 FROM planned
-        RETURNING id
-      )
-      INSERT INTO count_correction_entries (correction_id,source_id,actor,source_at,good_delta,defects_delta)
-      SELECT created.id,created.id,$2,$8,planned.good_delta,$9 FROM planned JOIN created USING (id)`,
-    [JSON.stringify(audit), actor.id, shift.id, counter.name, input.reason, input.report?.subject, input.report?.detail, at, input.defects])
-  }
+  await insertCorrectionRows(db, audit, {
+    actor: actor.id, shift: shift.id, counterName: counter.name, action: 'add', recordedAt: at,
+    reason: input.reason ?? (input.close ? 'Внесены и закрыты готовые партии' : 'Партия заполнена до нормы'),
+  })
   return { filled: count, closed: input.close ? count : 0 }
 }

@@ -5,6 +5,7 @@ import { session, setSession, telegramIdentity } from '../../../lib/auth'
 import { createCounters, fillBatches, once } from '../../../lib/bulk'
 import { correctCount, countHistory } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, transaction } from '../../../lib/db'
+import { defectSuggestions } from '../../../lib/defect-suggestions'
 import { editItemSerial } from '../../../lib/item-serials'
 import { editDefect, findDefect, swapDefectNumbers } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
@@ -32,6 +33,7 @@ const todayCutoff = Date.UTC(2020, 0, 1)
 const tapTime = z.number().int().min(todayCutoff).max(8_640_000_000_000_000)
 const defectType = z.string().trim().min(1).max(300)
 const defectReport = z.object({ subject: text, detail: z.string().trim().min(1).max(300) })
+const defectGroups = z.array(defectReport.extend({ quantity: quantity.min(1) })).max(30).optional()
 const serialValue = z.string().trim().min(1).max(120).regex(/^[^\u0000-\u001f\u007f]+$/u)
 const action = z.object({
   id, batchId: id, kind: z.enum(['unit', 'defect', 'close']),
@@ -230,7 +232,7 @@ async function handle(request: NextRequest, context: Context) {
 
     if (route === 'summary' && method === 'GET') {
       const input = z.object({
-        counter: id.optional(), actor: z.string().regex(/^\d{1,20}$/).optional(),
+        counter: id.optional(), defectBatch: id.optional(), actor: z.string().regex(/^\d{1,20}$/).optional(),
         from: z.iso.datetime({ offset: true }).optional(), to: z.iso.datetime({ offset: true }).optional(),
         shiftOffset: z.coerce.number().int().min(0).max(100000).default(0),
         offset: z.coerce.number().int().min(0).max(100000).default(0),
@@ -244,6 +246,12 @@ async function handle(request: NextRequest, context: Context) {
       return json({ ...counts, shifts, correctionReport })
     }
 
+    if (path[0] === 'counters' && path[2] === 'defect-suggestions' && path.length === 3 && method === 'GET') {
+      allow(user, 'operator')
+      const query = z.string().trim().max(100).parse(request.nextUrl.searchParams.get('q') ?? '')
+      return json(await defectSuggestions(db, id.parse(path[1]), query))
+    }
+
     if (path[0] === 'counters' && path.length === 2 && method === 'GET') {
       return json(await countState(db, id.parse(path[1]), user))
     }
@@ -251,10 +259,11 @@ async function handle(request: NextRequest, context: Context) {
     if (path[0] === 'counters' && path.length === 3 && path[2] === 'actions' && method === 'POST') {
       const counter = id.parse(path[1])
       const input = action.parse(await body(request))
-      return json(await transaction(async client => {
+      const defectCode = await transaction(async client => {
         const operator = allow(await member(client, identity.id, true), 'operator')
         return record(client, counter, operator, input)
-      }))
+      })
+      return json({ ...await countState(db, counter, user), defectCode })
     }
 
     if (path[0] === 'batches' && path.length === 2 && method === 'PATCH') {
@@ -265,7 +274,7 @@ async function handle(request: NextRequest, context: Context) {
         action: z.enum(['edit', 'mode', 'delete', 'add']).default('edit'),
         reset: z.boolean().optional(), confirmed: z.boolean().optional(),
         requestId: id.optional(), amounts: countValues.pick({ good: true, defects: true }).optional(),
-        reason: z.string().trim().min(3).max(300), report: defectReport.optional(),
+        reason: z.string().trim().min(3).max(300).optional(), report: defectReport.optional(), defectGroups,
         scanReminder: z.boolean().optional(), expectedScanReminder: z.boolean().optional(),
       }).parse(await body(request))
       await transaction(async client => {
@@ -273,7 +282,12 @@ async function handle(request: NextRequest, context: Context) {
         if ((edit.action === 'mode' || edit.action === 'delete') && !editor.can_edit_counts) {
           throw new HttpError(403, 'Для этой правки нужно разрешение администратора.')
         }
-        await correctCount(client, editor, batch, edit)
+        const save = async () => {
+          await correctCount(client, editor, batch, edit)
+          return { ok: true }
+        }
+        if (edit.requestId) await once(client, editor.id, edit.requestId, 'corrections', { ...edit, batch }, save)
+        else await save()
       })
       return json({ ok: true })
     }
@@ -306,15 +320,15 @@ async function handle(request: NextRequest, context: Context) {
       const counterId = id.parse(path[1])
       const input = z.object({
         id, batchId: id, modeVersion, close: z.boolean(), count: z.number().int().min(1).max(20),
-        defects: quantity, reason: z.string().trim().min(3).max(300), report: defectReport.optional(),
+        defects: quantity, reason: z.string().trim().min(3).max(300).optional(), report: defectReport.optional(), defectGroups,
         existingDefectType: defectType.optional(),
-      }).refine(value => !value.defects || Boolean(value.report)).parse(await body(request))
-      return json(await transaction(async client => {
+      }).parse(await body(request))
+      const result = await transaction(async client => {
         const creator = allow(await member(client, identity.id, true), 'operator')
-        const result = await once(client, creator.id, input.id, 'batches', { ...input, counterId },
+        return once(client, creator.id, input.id, 'batches', { ...input, counterId },
           () => fillBatches(client, creator, counterId, input))
-        return { ...result, state: await countState(client, counterId, creator) }
-      }))
+      })
+      return json({ ...result, state: await countState(db, counterId, user) })
     }
 
     if (path[0] === 'counters' && path.length === 2 && method === 'PATCH') {

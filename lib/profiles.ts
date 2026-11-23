@@ -21,9 +21,9 @@ export async function profile(viewer: Member, id: string, offset: number): Promi
         WHERE e.actor=$1
         UNION ALL
         SELECT a.id,a.action,a.recorded_at,a.counter_name,b.number,b.label,b.mode,
-          b.deleted_at IS NOT NULL,a.defect_subject,a.defect_detail,NULL,a.reason,a.before_values,a.after_values
+          b.deleted_at IS NOT NULL,a.defect_subject,a.defect_detail,NULL,a.reason,COALESCE(a.operation_summary->'before',a.before_values),COALESCE(a.operation_summary->'after',a.after_values)
         FROM count_corrections a JOIN batches b ON b.id=a.batch_id
-        WHERE a.editor=$1
+        WHERE a.editor=$1 AND a.operation_parent IS NULL
         UNION ALL
         SELECT s.id,s.kind,s.happened_at,NULL,NULL,NULL,NULL,false,NULL,NULL,NULL,NULL,NULL,NULL
         FROM shift_actions s WHERE s.actor=$1

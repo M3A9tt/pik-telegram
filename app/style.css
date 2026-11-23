@@ -126,7 +126,10 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
   .timer { padding: 8px 10px; }
 }
 @media (max-width: 540px) {
-  .dialog { margin: auto auto max(12px, env(safe-area-inset-bottom)); }
+  .dialog {
+    margin: auto auto max(12px, env(safe-area-inset-bottom));
+    inset-block-end: var(--dialog-keyboard-inset, 0px);
+  }
 }
 .shift-panel { position: sticky; top: 6px; z-index: 2; display: grid; gap: 7px; padding: 10px 12px; margin-bottom: 12px; border: 2px solid #8595b2; box-shadow: 0 3px 10px #14254416; }
 .shift-panel.shift-inactive { background: #eff9d7; border-color: #789635; }
@@ -182,7 +185,7 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
 
 .scan-reminder { display: flex; align-items: center; gap: 8px; padding: 8px 18px; background: #e9f4ff; color: #174367; font-size: 14px; font-weight: 700; }
 
-.operator-profile { border: 0; background: transparent; color: inherit; text-align: left; padding: 4px; border-radius: 10px; }
+.operator-profile { min-height: 44px; border: 0; background: transparent; color: inherit; text-align: left; padding: 4px; border-radius: 10px; }
 .operator-profile .profile-label { flex: 0 1 auto; min-width: 0; display: block; background: none; color: inherit; width: auto; height: auto; font-size: inherit; }
 .profile-card { display: flex; align-items: flex-start; gap: 12px; padding: 16px; }
 .profile-card h2 { margin: 0; overflow-wrap: anywhere; }
@@ -193,7 +196,7 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
 .team-person { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
 .team-profile-link { flex: none; padding: 6px 9px; }
 
-.close-partial { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 42px; border: 0; border-top: 1px solid var(--line); background: var(--light); color: #203a65; font-weight: 700; }
+.close-partial { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 44px; border: 0; border-top: 1px solid var(--line); background: var(--light); color: #203a65; font-weight: 700; }
 .batch-warnings { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
 .batch-warnings span { border-radius: 8px; padding: 3px 7px; background: #ffe28a; color: #5c3b00; font-size: 12px; font-weight: 750; }
 .batch-defect-note { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -211,3 +214,57 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
 .repair-workflow { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
 
 .defect-move-actions { display: grid; gap: 6px; flex: 0 0 auto; }
+
+/* Keep the tint and rim when the WebView cannot render backdrop filters. */
+:root {
+  --glass-dark: #15233c;
+  --glass-light: #f8fafd;
+  --glass-dark-tint: rgb(16 24 42 / 88%);
+  --glass-light-tint: rgb(248 250 253 / 93%);
+  --glass-rim: rgb(255 255 255 / 26%);
+  --glass-shine: linear-gradient(115deg, rgb(181 213 255 / 15%), transparent 52%);
+  --glass-shadow: 0 14px 38px rgb(16 24 42 / 20%);
+  --glass-filter: blur(14px) saturate(125%);
+}
+.header, .dock { background: var(--glass-shine), var(--glass-dark); }
+.header { box-shadow: inset 0 -1px var(--glass-rim); }
+.dock { box-shadow: inset 0 1px var(--glass-rim), 0 -6px 26px #10182a18; }
+.dialog {
+  background: var(--glass-shine), var(--glass-light);
+  border: 1px solid #fff;
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-rim);
+  max-height: calc(var(--dialog-viewport, 100dvh) - max(16px, env(safe-area-inset-top)) - max(16px, env(safe-area-inset-bottom)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .header, .dock, .dialog { -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); }
+  .header, .dock { background-color: var(--glass-dark-tint); }
+  .dialog { background-color: var(--glass-light-tint); }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .header, .dock, .dialog { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .header, .dock { background: var(--glass-dark); }
+  .dialog { background: var(--glass-light); }
+}
+
+.count-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
+.count-heading h1 { margin: 0; }
+.count-menu { display: grid; }
+.count-menu .link-button { margin: 0; text-align: start; }
+.count-menu .link-button + .link-button { border-top: 1px solid var(--line); }
+.defect-picker, .defect-groups, .defect-group { display: grid; gap: 8px; min-width: 0; }
+.defect-picker .link-button { justify-self: start; margin: 0; }
+.defect-group { margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 12px; }
+.defect-group legend { padding-inline: 5px; color: var(--ink); font-weight: 700; }
+.group-quantity, .defect-selection { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.group-quantity input { max-width: 120px; }
+.defect-selection { background: #edf3fa; padding: 6px 10px; border-radius: 10px; overflow-wrap: anywhere; }
+.defect-selection small, .defect-suggestions small { display: block; color: var(--muted); font-weight: 500; }
+.defect-suggestions { display: grid; gap: 5px; }
+.defect-suggestions .secondary { display: block; text-align: start; overflow-wrap: anywhere; }
+.defect-picker input, .defect-picker textarea { background: var(--white); }
+.batch-warnings button {
+  border: 0; border-radius: 8px; padding: 3px 7px; min-height: 44px;
+  background: #ffe28a; color: #5c3b00; font-size: 12px; font-weight: 750;
+}

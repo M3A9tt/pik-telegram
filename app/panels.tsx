@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, Clipboard, Pencil, Plus } from 'lucide-react'
 import { ApiError, api, message } from '../lib/client'
 import { repairStatuses, counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type DefectTicket, type Counter, type JoinRequest, type Member, type Role, type Summary } from '../lib/types'
 
+import { cleanDefect, CorrectionReason, defectEntered, DefectGroupsFields, DefectPicker, useDefectGroups } from './defect-entry'
 import { Dialog } from './dialog'
 import { ItemSearch, RepairEditor } from './operations'
 import { SerialInput } from './serial'
@@ -65,36 +66,31 @@ function defectDetails(fields: FormData): DefectDetails {
   return { subject: String(fields.get('subject') ?? '').trim(), detail: String(fields.get('detail') ?? '').trim() }
 }
 
-export function DefectEditor({ sets, serial, onClose, onSave }: { sets: boolean; serial?: string; onClose: () => void; onSave: (report: DefectDetails, scannedSerial?: string) => void }) {
+export function DefectEditor({ counter, sets, serial, onClose, onSave }: { counter: string; sets: boolean; serial?: string; onClose: () => void; onSave: (report: DefectDetails, scannedSerial?: string) => void }) {
   const form = useSubmit()
+  const [defect, setDefect] = useState({ subject: '', detail: '' })
   return <Dialog title="Отметить брак?" onClose={onClose}>
     <p>{sets ? 'Последний добавленный комплект перейдёт в брак.' : 'Последняя добавленная штука перейдёт в брак.'} После сохранения появится номер для маркировки.</p>
     <form className="form" onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
-        const report = defectDetails(fields)
-        if (!report.subject || !report.detail) throw new ApiError(400, 'Укажите, что забраковано и почему.')
-        onSave(report, String(fields.get('serial') ?? '').trim() || undefined)
+        if (!defectEntered(defect)) return
+        onSave(cleanDefect(defect), String(fields.get('serial') ?? '').trim() || undefined)
       })
     }}>
-      <DefectFields />
+      <DefectPicker counter={counter} value={defect} onChange={setDefect} />
       <SerialInput initial={serial} readOnly={Boolean(serial)} />
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <div className="dialog-actions">
         <button type="button" className="secondary" onClick={onClose}>Отмена</button>
-        <button className="primary" disabled={form.busy}>Подтвердить</button>
+        <button className="primary" disabled={form.busy || !defectEntered(defect)}>Подтвердить</button>
       </div>
     </form>
   </Dialog>
 }
 
-function DefectTypeField({ label = 'Тип брака' }: { label?: string }) {
-  return <label>{label}<textarea name="defectType" rows={2} maxLength={300}
-    placeholder="Например, трещина корпуса или царапина экрана" required /></label>
-}
-
-export function BatchCloseEditor({ batch, onClose, onSave }: {
-  batch: Batch; onClose: () => void; onSave: (closure: BatchClosure) => void
+export function BatchCloseEditor({ batch, onClose, onSave, onDefects }: {
+  batch: Batch; onClose: () => void; onSave: (closure: BatchClosure) => void; onDefects: () => void
 }) {
   const form = useSubmit()
   const total = batch.good + batch.defects
@@ -102,14 +98,9 @@ export function BatchCloseEditor({ batch, onClose, onSave }: {
   return <Dialog title={short ? 'Закрыть неполную партию?' : 'Закрыть партию с браком?'} onClose={onClose}>
     <p>Партия №{batch.number} · Всего {total} из {batch.target} · Годные {batch.good} · Брак {batch.defects}</p>
     <form className="form" onSubmit={event => {
-      const fields = new FormData(event.currentTarget)
-      void form.run(event, async () => {
-        const defectType = String(fields.get('defectType') ?? '').trim()
-        if (batch.defects && !defectType) throw new ApiError(400, 'Укажите тип брака.')
-        onSave({ good: batch.good, defects: batch.defects, defectType: defectType || undefined })
-      })
+      void form.run(event, async () => onSave({ good: batch.good, defects: batch.defects }))
     }}>
-      {batch.defects > 0 && <DefectTypeField />}
+      {batch.defects > 0 && <button type="button" className="link-button" onClick={onDefects}>Карточки брака этой партии</button>}
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <div className="dialog-actions">
         <button type="button" className="secondary" onClick={onClose}>Отмена</button>
@@ -126,6 +117,7 @@ export function BatchFillEditor({ counter, edit, paused, onClose, onSaved }: {
   const requestId = useRequestId()
   const [close, setClose] = useState(false)
   const [defects, setDefects] = useState('0')
+  const groups = useDefectGroups(Number(defects))
   const remaining = Math.max(0, (edit.values.target ?? 0) - edit.values.good - edit.values.defects)
   return <Dialog title="Массовый ввод партий" onClose={onClose}>
     <p className="edit-hint">В текущей партии осталось {remaining} шт. до нормы. Новый брак тоже учитывается.</p>
@@ -135,8 +127,7 @@ export function BatchFillEditor({ counter, edit, paused, onClose, onSaved }: {
         const amount = Number(defects)
         const payload = { batchId: edit.id, modeVersion: edit.modeVersion, close,
           count: close ? Number(fields.get('count')) : 1, defects: amount,
-          reason: String(fields.get('reason')).trim(), report: amount ? defectDetails(fields) : undefined,
-          existingDefectType: String(fields.get('defectType') ?? '').trim() || undefined,
+          defectGroups: groups.groups,
         }
         const result = await api<{ state: CountState; closed: number }>(
           `counters/${counter}/fill`, 'POST', { ...payload, id: requestId(payload) }, 25000)
@@ -150,13 +141,11 @@ export function BatchFillEditor({ counter, edit, paused, onClose, onSaved }: {
       {close && <>
         <label>Количество партий<input name="count" type="number" inputMode="numeric" min={1} max={20} defaultValue={2} required /></label>
         <small>Первая в списке — текущая партия. После закрытия откроется новая.</small>
-        {edit.values.defects > 0 && <DefectTypeField label="Тип уже записанного брака в текущей партии" />}
       </>}
       <label>{close ? 'Новых единиц брака на партию' : 'Новых единиц брака'}<input type="number" inputMode="numeric" min={0} max={remaining} value={defects} onChange={event => setDefects(event.target.value)} required /></label>
-      {Number(defects) > 0 && <DefectFields />}
-      <label>Причина записи<input name="reason" maxLength={300} minLength={3} defaultValue="Внесён готовый подсчёт" required /></label>
+      <DefectGroupsFields counter={counter} entry={groups} />
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
-      <button className="primary" disabled={form.busy || (close && paused)}>{close ? 'Заполнить и закрыть' : 'Заполнить до нормы'}</button>
+      <button className="primary" disabled={form.busy || !groups.ready || (close && paused)}>{close ? 'Заполнить и закрыть' : 'Заполнить до нормы'}</button>
     </form>
   </Dialog>
 }
@@ -208,6 +197,8 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
   edit: CountEdit; onClose: () => void; onSaved: () => void; advanced?: boolean; mayConfigureScan?: boolean
 }) {
   const form = useSubmit()
+  const requestId = useRequestId()
+  const [resetMode, setResetMode] = useState<boolean>()
   const [mode, setMode] = useState(edit.mode)
   const [scanReminder, setScanReminder] = useState(Boolean(edit.scanReminder))
   const [deleting, setDeleting] = useState(false)
@@ -217,6 +208,9 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
   const action = deleting ? 'delete' : changing ? 'mode' : 'edit'
   const addingWithRequiredSerial = action === 'edit' && (edit.scanReminder || scanReminder) &&
     Number(good) + Number(defects) > edit.values.good + edit.values.defects
+  const groups = useDefectGroups(action === 'edit' ? Math.max(0, Number(defects) - edit.values.defects) : 0)
+  const needsReason = deleting || (changing && resetMode) ||
+    (action === 'edit' && Number(good) + Number(defects) < edit.values.good + edit.values.defects)
   const confirmZero = action === 'edit' && good !== '' && defects !== '' &&
     Number(good) === 0 && Number(defects) === 0 && (edit.values.good > 0 || edit.values.defects > 0)
   const title = deleting ? `Удалить партию №${edit.number}?` :
@@ -227,7 +221,7 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
         const scanChanged = !deleting && mayConfigureScan && edit.scanReminder !== undefined && edit.scanReminder !== scanReminder
-        await api(`batches/${edit.id}`, 'PATCH', {
+        const payload = {
           scanReminder: scanChanged ? scanReminder : undefined,
           expectedScanReminder: scanChanged ? edit.scanReminder : undefined,
           action, expected: { ...edit.values, closed: edit.closed, mode: edit.mode, modeVersion: edit.modeVersion },
@@ -239,9 +233,10 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
             label: advanced ? fields.get('label') ?? '' : edit.values.label,
             target: advanced ? (mode === 'batch' ? Number(fields.get('target')) : null) : edit.values.target,
           },
-          reason: fields.get('reason'),
-          report: action === 'edit' && Number(defects) > edit.values.defects ? defectDetails(fields) : undefined,
-        })
+          reason: needsReason ? fields.get('reason') ?? fields.get('reasonChoice') : undefined,
+          defectGroups: groups.groups,
+        }
+        await api(`batches/${edit.id}`, 'PATCH', { ...payload, requestId: requestId(payload) })
         onSaved()
       })
     }}>
@@ -258,14 +253,14 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
         </>}
         {changing ? <fieldset className="reset-options">
           <legend>Обнулить текущий подсчёт?</legend>
-          <label className="check"><input type="radio" name="reset" value="no" required />Сохранить числа в новом типе</label>
-          <label className="check"><input type="radio" name="reset" value="yes" required />Обнулить годные и брак</label>
+          <label className="check"><input type="radio" name="reset" value="no" checked={resetMode === false} onChange={() => setResetMode(false)} required />Сохранить числа в новом типе</label>
+          <label className="check"><input type="radio" name="reset" value="yes" checked={resetMode === true} onChange={() => setResetMode(true)} required />Обнулить годные и брак</label>
           <small>Сейчас годных {edit.values.good}, брака {edit.values.defects}.</small>
         </fieldset> : <div className="quantity-fields">
           <label>Годные<input name="good" type="number" inputMode="numeric" min={0} max={2_147_483_647} value={good} onChange={event => setGood(event.target.value)} required /></label>
           <label>Брак<input name="defects" type="number" inputMode="numeric" min={0} max={2_147_483_647} value={defects} onChange={event => setDefects(event.target.value)} required /></label>
         </div>}
-        {action === 'edit' && Number(defects) > edit.values.defects && <DefectFields />}
+        {action === 'edit' && <DefectGroupsFields counter={edit.counterId} entry={groups} />}
         {confirmZero && <label className="check"><input type="checkbox" name="confirmZero" required />Подтверждаю обнуление подсчёта</label>}
       </>}
       {!deleting && !edit.closed && edit.scanReminder !== undefined && <>
@@ -275,10 +270,10 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
         </label>}
         {scanReminder && <p className="edit-hint">Для добавления через «+1» нужно ввести последние 7 цифр с этикетки.</p>}
       </>}
-      <label>Причина правки<textarea name="reason" rows={2} minLength={3} maxLength={300} required /></label>
+      {needsReason && <CorrectionReason />}
       {addingWithRequiredSerial && <p className="edit-hint">Новые изделия добавляйте через «+1» с номером.</p>}
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
-      <button className={deleting ? "destructive" : "primary"} disabled={form.busy || addingWithRequiredSerial}>
+      <button className={deleting ? "destructive" : "primary"} disabled={form.busy || !groups.ready || addingWithRequiredSerial}>
         {deleting ? 'Удалить окончательно из сводки' : changing ? 'Изменить тип подсчёта' : 'Сохранить правку'}
       </button>
       {deleting ? <button type="button" className="secondary" onClick={() => setDeleting(false)}>Отмена удаления</button> :
@@ -293,18 +288,18 @@ export function AddCountEditor({ edit, onClose, onSaved }: {
   const form = useSubmit()
   const requestId = useRequestId()
   const [defects, setDefects] = useState('0')
+  const groups = useDefectGroups(Number(defects))
   return <Dialog title="Добавить подсчитанное" onClose={onClose}>
     <p className="edit-hint">Количество прибавится к текущему итогу и сохранится в истории вашей смены.</p>
     <form className="form" onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
         const amounts = { good: Number(fields.get('good')), defects: Number(fields.get('defects')) }
-        const reason = String(fields.get('reason')).trim()
-        const report = amounts.defects ? defectDetails(fields) : undefined
-        await api(`batches/${edit.id}`, 'PATCH', {
-          action: 'add', requestId: requestId({ amounts, reason, report }), amounts, reason, report,
+        const payload = {
+          action: 'add', amounts, defectGroups: groups.groups,
           expected: { ...edit.values, closed: edit.closed, mode: edit.mode, modeVersion: edit.modeVersion },
-        })
+        }
+        await api(`batches/${edit.id}`, 'PATCH', { ...payload, requestId: requestId(payload) })
         onSaved()
       })
     }}>
@@ -312,10 +307,9 @@ export function AddCountEditor({ edit, onClose, onSaved }: {
         <label>Годных добавить<input name="good" type="number" inputMode="numeric" min={0} max={2_147_483_647} defaultValue={0} required /></label>
         <label>Брака добавить<input name="defects" type="number" inputMode="numeric" min={0} max={2_147_483_647} value={defects} onChange={event => setDefects(event.target.value)} required /></label>
       </div>
-      {Number(defects) > 0 && <DefectFields />}
-      <label>Причина записи<textarea name="reason" rows={2} minLength={3} maxLength={300} required placeholder="Например, подсчитано до открытия приложения" /></label>
+      <DefectGroupsFields counter={edit.counterId} entry={groups} />
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
-      <button className="primary" disabled={form.busy}>Добавить к итогу</button>
+      <button className="primary" disabled={form.busy || !groups.ready}>Добавить к итогу</button>
     </form>
   </Dialog>
 }
@@ -428,9 +422,9 @@ function DefectTicketEditor({ code, user, onClose, onSaved, onRepair }: {
   </Dialog>
 }
 
-export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounter, initialView, onChanged, onForbidden }: {
+export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounter, initialView, initialBatch, onChanged, onForbidden }: {
   user: Member; counters: Counter[]; canAdjust: boolean; canEdit: boolean; initialCounter?: string; initialView: 'count' | 'defects' | 'corrections'
-  onChanged: () => void; onForbidden: (text: string) => void
+  initialBatch?: { id: string; number: number }; onChanged: () => void; onForbidden: (text: string) => void
 }) {
   const [edit, setEdit] = useState<CountEdit>()
   const [defectCode, setDefectCode] = useState('')
@@ -442,13 +436,14 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [view, setView] = useState<'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items'>(initialView)
   const [counter, setCounter] = useState(initialCounter ?? '')
   const [actor, setActor] = useState('')
+  const [defectBatch, setDefectBatch] = useState(initialBatch)
   const [period, setPeriod] = useState('all')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [offset, setOffset] = useState(0)
   const [people, setPeople] = useState<Person[]>([])
   const [report, setReport] = useState<{ key: string; stats: Summary }>()
-  const reportKey = JSON.stringify([view, counter, actor, period, from, to, offset])
+  const reportKey = JSON.stringify([view, counter, defectBatch, actor, period, from, to, offset])
   const state = report?.key === reportKey ? report.stats : undefined
   const [error, setError] = useState('')
   useEffect(() => { void api<Person[]>('members').then(setPeople).catch(() => {}) }, [])
@@ -460,6 +455,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       const params = new URLSearchParams({ [view === 'shift' ? 'shiftOffset' : 'offset']: String(offset) })
       if (view !== 'shift' && counter) params.set('counter', counter)
       if (view === 'defects' || view === 'corrections') params.set('detail', view)
+      if (view === 'defects' && defectBatch) params.set('defectBatch', defectBatch.id)
       if (actor) params.set('actor', actor)
       if (period === 'day') params.set('from', new Date(Date.now() - 86_400_000).toISOString())
       if (period === 'today' || period === 'week') {
@@ -493,7 +489,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
     void load()
     const timer = window.setInterval(load, 3000)
     return () => { active = false; clearInterval(timer) }
-  }, [actor, counter, from, offset, onForbidden, period, reportKey, revision, to, view])
+  }, [actor, counter, defectBatch, from, offset, onForbidden, period, reportKey, revision, to, view])
 
   async function swapDefects(first: DefectReport, second: DefectReport) {
     const expected = ({ code, originalCode, revision }: DefectReport) => ({ code, originalCode, revision })
@@ -542,7 +538,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       <button className="secondary" aria-pressed={view === 'items'} onClick={() => setView('items')}>Поиск изделия</button>
     </div>
     {view!=='items' && <div className="filters card">
-      <label>Счётчик<select aria-label="Счётчик" value={counter} onChange={event => { setCounter(event.target.value); setOffset(0) }}>
+      <label>Счётчик<select aria-label="Счётчик" value={counter} onChange={event => { setCounter(event.target.value); setDefectBatch(undefined); setOffset(0) }}>
         <option value="">Все счётчики</option>{counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
       <label>Сотрудник<select aria-label="Сотрудник" value={actor} onChange={event => { setActor(event.target.value); setOffset(0) }}>
@@ -555,6 +551,10 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
         <label>По дату<input type="date" value={to} onChange={event => { setTo(event.target.value); setOffset(0) }} /></label></>}
     </div>}
     {view==='items' && <ItemSearch onDefect={setDefectCode} />}
+    {view === 'defects' && defectBatch && <div className="group-quantity">
+      <b>Брак партии №{defectBatch.number}</b>
+      <button type="button" className="link-button" onClick={() => { setDefectBatch(undefined); setOffset(0) }}>Показать весь брак</button>
+    </div>}
     {view === 'defects' && !defectOrderMode && <DefectLookup updated={updatedDefect} onEdit={setDefectCode} />}
     {view!=='items' && error && <p role="alert" className="form-error">{error}</p>}
     {view!=='items' && !state && !error && <p>Загружаем сводку…</p>}
@@ -613,7 +613,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       <div className="list">{state.open.map(batch => <article className="list-row card" key={batch.id}>
         <div><b>{batch.name} · №{batch.number}</b><small>{batch.label && batch.label + ' · '}Годные {batch.good} · Брак {batch.defects}</small></div>
         <div className="history-total"><span className="number-tag">{batch.good + batch.defects} / {batch.target}</span>
-          {canAdjust && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, number: batch.number, closed: false, mode: batch.mode, modeVersion: batch.modeVersion,
+          {canAdjust && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, counterId: batch.counterId, number: batch.number, closed: false, mode: batch.mode, modeVersion: batch.modeVersion,
             values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects } })} />}</div>
       </article>)}</div>
       <h2>История партий</h2>
@@ -623,12 +623,17 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
           <small>{batch.closerName} · {batch.closerJob}</small><small>{new Date(batch.closedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</small>
           {(batch.good + batch.defects < batch.target || batch.defects > 0) && <div className="batch-warnings">
             {batch.good + batch.defects < batch.target && <span>Неполная партия</span>}
-            {batch.defects > 0 && <span>Есть брак</span>}
+            {batch.defects > 0 && <button type="button" onClick={() => {
+              setCounter(batch.counterId)
+              setDefectBatch({ id: batch.id, number: batch.number })
+              setView('defects')
+              setOffset(0)
+            }}>Есть брак</button>}
           </div>}
           {batch.closeDefectNote && <small className="batch-defect-note">Брак при закрытии · {batch.closeDefectNote}</small>}
         </div>
         <div className="history-total"><span className="number-tag">{batch.good + batch.defects} / {batch.target}</span><small>Годные {batch.good} · Брак {batch.defects}</small>
-          {canAdjust && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, number: batch.number, closed: true, mode: 'batch', modeVersion: batch.modeVersion,
+          {canAdjust && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, counterId: batch.counterId, number: batch.number, closed: true, mode: 'batch', modeVersion: batch.modeVersion,
             values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects } })} />}</div>
       </article>)}</div>
       {(offset > 0 || state.more) && <div className="pagination">

@@ -4,7 +4,7 @@ import { defectSummary } from './defects'
 import type { Member, Summary } from './types'
 
 export async function summary(filters: {
-  counter?: string; actor?: string; from?: string; to?: string; offset: number; detail?: 'defects' | 'corrections'
+  counter?: string; defectBatch?: string; actor?: string; from?: string; to?: string; offset: number; detail?: 'defects' | 'corrections'
 }, viewer: Member): Promise<Omit<Summary, 'shifts'>> {
   const { counter, actor, from, to, offset } = filters
   const [result, reports] = await Promise.all([database().query<{ data: Omit<Summary, 'shifts' | 'defectReports' | 'defectMore'> }>(`
@@ -26,7 +26,7 @@ export async function summary(filters: {
         AND ($3::timestamptz IS NULL OR source_at >= $3)
         AND ($4::timestamptz IS NULL OR source_at < $4)
     ), history AS (
-      SELECT b.id, b.number, b.label, b.target, b.name AS "counterName",
+      SELECT b.id, b.counter_id AS "counterId", b.number, b.label, b.target, b.name AS "counterName",
         b.closed_at AS "closedAt", b.closer_name AS "closerName", b.closer_job AS "closerJob",
         b.good, b.defects, b.mode_version AS "modeVersion", b.close_defect_note AS "closeDefectNote"
       FROM scoped_batches b
@@ -35,7 +35,7 @@ export async function summary(filters: {
         AND ($4::timestamptz IS NULL OR b.closed_at < $4)
       ORDER BY b.closed_at DESC, b.id DESC LIMIT 31 OFFSET $5
     ), open_batches AS (
-      SELECT b.id, b.name, b.number, b.label, b.target, b.good, b.defects, b.mode, b.mode_version AS "modeVersion"
+      SELECT b.id, b.counter_id AS "counterId", b.name, b.number, b.label, b.target, b.good, b.defects, b.mode, b.mode_version AS "modeVersion"
       FROM scoped_batches b
       WHERE b.closed_at IS NULL AND b.target IS NOT NULL ORDER BY b.name, b.id
     )

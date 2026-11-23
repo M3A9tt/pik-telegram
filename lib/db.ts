@@ -36,7 +36,27 @@ export async function member(db: Pool | PoolClient, id: string, lock = false) {
   return (await db.query<Member>(`SELECT *, ${countEditPermission} FROM members WHERE id = $1${lock ? ' FOR SHARE' : ''}`, [id])).rows[0]
 }
 
-export async function countState(db: Pool | PoolClient, counterId: string, actor: Member, includeShiftTotals = true): Promise<CountState> {
+export async function currentBatch(db: PoolClient, counterId: string, actorId?: string) {
+  const { rows: [batch] } = await db.query<Batch>(`
+    SELECT b.id,b.number,b.label,b.target,b.good,b.defects,b.mode,b.mode_version AS "modeVersion",
+      CASE WHEN last.actor=$2 AND NOT last.removed THEN last.id END AS "lastItem",
+      COALESCE(last.actor=$2 AND last.defect,false) AS "lastItemDefect",
+      CASE WHEN last.actor=$2 AND NOT last.removed THEN last.serial END AS "lastItemSerial"
+    FROM batches b
+    LEFT JOIN LATERAL (
+      SELECT u.id,u.actor,u.serial,
+        EXISTS (SELECT FROM events d WHERE d.item_id=u.id) AS defect,
+        EXISTS (SELECT FROM count_correction_entries e WHERE e.source_id=u.id AND e.good_delta<0) AS removed
+      FROM events u WHERE u.batch_id=b.id AND u.kind='unit' AND $2::text IS NOT NULL
+      ORDER BY u.seq DESC LIMIT 1
+    ) last ON true
+    WHERE b.counter_id=$1 AND b.closed_at IS NULL AND b.deleted_at IS NULL
+  `, [counterId, actorId ?? null])
+  if (!batch) throw new HttpError(404, 'Счётчик не найден')
+  return batch
+}
+
+export async function countState(db: Pool | PoolClient, counterId: string, actor: Member): Promise<CountState> {
   const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; shiftTotals: ShiftCounts | null }>(`
     WITH scoped_batches AS (
       SELECT id, mode, closed_at FROM batches WHERE counter_id=$1 AND deleted_at IS NULL
@@ -45,7 +65,7 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
     ), current_shift AS (
       SELECT s.id, s.started_at, s.ended_at
       FROM shifts s JOIN shift_actions a ON a.id = s.id
-      WHERE $3::boolean AND s.actor = $2
+      WHERE s.actor = $2
       ORDER BY a.seq DESC LIMIT 1
     ), shift_totals AS (
       SELECT
@@ -102,7 +122,7 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
       'sets', json_build_object('good',shift_totals.sets_good,'defects',shift_totals.sets_defects,'total',shift_totals.sets_good+shift_totals.sets_defects)
     ) END AS "shiftTotals"
     FROM state CROSS JOIN shift_totals LEFT JOIN current_shift ON true
-  `, [counterId, actor.id, includeShiftTotals])
+  `, [counterId, actor.id])
   if (!result.rows[0]) throw new HttpError(404, 'Счётчик не найден')
   const { unit, close, breaks, scanReminder, lastAddition, shiftTotals, ...batch } = result.rows[0]
   return { batch, unit, close, breaks, scanReminder, lastAddition, shiftTotals: shiftTotals ?? undefined }
@@ -145,8 +165,8 @@ export async function ensureSerialAvailable(db: PoolClient, counterId: string, s
 export async function record(db: PoolClient, counterId: string, actor: Member, action: Action) {
   // A tap and a shift transition by the same operator must agree about the break boundary.
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor.id])
-  const counter = (await db.query<Pick<Counter, 'target' | 'mode'>>(
-    'SELECT target, mode FROM counters WHERE id=$1 FOR UPDATE',
+  const counter = (await db.query<Pick<Counter, 'target' | 'mode' | 'scan_reminder'>>(
+    'SELECT target, mode, scan_reminder FROM counters WHERE id=$1 FOR UPDATE',
     [counterId],
   )).rows[0]
   if (!counter) throw new HttpError(404, 'Счётчик не найден')
@@ -160,14 +180,13 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
         (action.kind === 'close' && prior.close_defect_note !== (action.closure?.defectType ?? null))) {
       throw new HttpError(409, 'Идентификатор действия уже использован')
     }
-    const state = await countState(db, counterId, actor)
-    return { ...state, defectCode: await defectCode(db, prior.defect_number) }
+    return await defectCode(db, prior.defect_number)
   }
   const tappedAt = new Date(Math.min(action.tappedAt, Date.now()))
   const paused = await db.query(`SELECT 1 FROM shifts s JOIN shift_breaks b ON b.shift_id = s.id
     WHERE s.actor=$1 AND (b.ended_at IS NULL OR (b.started_at <= $2 AND $2 < b.ended_at)) LIMIT 1`, [actor.id, tappedAt])
   if (paused.rowCount) throw new HttpError(409, 'Действие не учтено. Подсчёт на перерыве приостановлен.')
-  const { batch, scanReminder } = await countState(db, counterId, actor, false)
+  const batch = await currentBatch(db, counterId, action.kind === 'defect' ? actor.id : undefined)
   if (batch.id !== action.batchId) {
     if (action.kind === 'close' && (await db.query(
       'SELECT 1 FROM batches WHERE id=$1 AND counter_id=$2 AND closed_at IS NOT NULL AND deleted_at IS NULL',
@@ -182,7 +201,7 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
   if (action.kind === 'unit' && batch.target !== null && total >= batch.target) {
     throw new HttpError(409, 'Норма уже набрана. Штука не учтена.')
   }
-  if (action.kind === 'unit' && scanReminder && !/^[0-9]{7}$/.test(action.serial ?? '')) {
+  if (action.kind === 'unit' && counter.scan_reminder && !/^[0-9]{7}$/.test(action.serial ?? '')) {
     throw new HttpError(400, 'Введите последние 7 цифр серийного номера.')
   }
   if (action.kind === 'defect' && (batch.lastItem !== action.itemId || batch.lastItemDefect)) {
@@ -195,9 +214,6 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     if ((confirmation && (confirmation.good !== batch.good || confirmation.defects !== batch.defects)) ||
         (!confirmation && (total < batch.target || batch.defects > 0))) {
       throw new HttpError(409, 'Проверьте количество и подтвердите закрытие партии.')
-    }
-    if (batch.defects > 0 && !confirmation?.defectType) {
-      throw new HttpError(400, 'Укажите тип брака перед закрытием партии.')
     }
   }
   if (action.kind === 'defect' && !action.report) throw new HttpError(400, 'Заполните отчёт о браке.')
@@ -226,6 +242,5 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     await db.query('INSERT INTO batches (id,counter_id,number,target,mode) VALUES (gen_random_uuid(),$1,$2,$3,$4)',
       [counterId, batch.number + 1, counter.target, counter.mode])
   }
-  const state = await countState(db, counterId, actor)
-  return { ...state, defectCode: await defectCode(db, event.defect_number) }
+  return await defectCode(db, event.defect_number)
 }

@@ -10,6 +10,7 @@ import { SerialCountEditor } from './serial'
 import { Profile } from './profile'
 import { acknowledgeAction, completeAction, loadActions, saveAction, type RejectedAction } from '../lib/action-store'
 import { ActionJournal, PickDefectTap } from './operations'
+import { Dialog } from './dialog'
 import { ShiftPanel } from './shifts'
 
 type Tab = 'count' | 'summary' | 'team' | 'profile'
@@ -25,12 +26,14 @@ export default function Home() {
   const [notice, notify] = useState<Notice>()
   const [tab, setTab] = useState<Tab>('count')
   const [summaryView, setSummaryView] = useState<'count' | 'defects' | 'corrections'>('count')
+  const [summaryBatch, setSummaryBatch] = useState<{ id: string; number: number }>()
   const [recentDefect, setRecentDefect] = useState<{ counter: string; code: string }>()
   const [profileId, setProfileId] = useState('')
   const [profileBack, setProfileBack] = useState<Exclude<Tab, 'profile'>>('count')
   const [counter, setCounter] = useState('')
   const [states, setStates] = useState<Record<string, CountState>>({})
   const [rejected, setRejected] = useState<RejectedAction[]>([])
+  const unacknowledged = rejected.filter(item => !item.acknowledged).length
   const [journal, setJournal] = useState(false)
   const [queueReady, setQueueReady] = useState(false)
   const writes = useRef(new Map<string,Promise<void>>())
@@ -38,7 +41,7 @@ export default function Home() {
   const [shift, setShift] = useState<ShiftState>()
   const [shiftError, setShiftError] = useState('')
   const [retrying, setRetrying] = useState(false)
-  const [modal, setModal] = useState<'create' | { edit: Counter } | { correction: CountEdit; counterId: string; kind: 'edit' | 'add' | 'fill' } | { item: string; batch: string; serial?: string } | { scan: string } | { closing: Batch } | { defectHistory: Counter }>()
+  const [modal, setModal] = useState<'create' | 'countActions' | { edit: Counter } | { correction: CountEdit; counterId: string; kind: 'edit' | 'add' | 'fill' } | { item: string; batch: string; serial?: string } | { scan: string } | { closing: Batch } | { defectHistory: Counter }>()
   const [clock, setClock] = useState(() => Date.now())
   const launchData = useRef('')
   const connectAttempt = useRef(0)
@@ -352,7 +355,7 @@ export default function Home() {
 
   function editCount(kind: 'edit' | 'add' | 'fill') {
     if (!selected || !batch) return
-    setModal({ kind, counterId: selected.id, correction: { id: batch.id, number: batch.number,
+    setModal({ kind, counterId: selected.id, correction: { id: batch.id, counterId: selected.id, number: batch.number,
       closed: false, mode: batch.mode, modeVersion: batch.modeVersion, scanReminder: view?.scanReminder,
       values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects },
     } })
@@ -404,12 +407,17 @@ export default function Home() {
           <CircleAlert size={18} /><span>{notice.text}</span><button aria-label="Закрыть сообщение" onClick={() => notify(undefined)}>×</button>
         </div>}
         {queue.length > 0 && <div className="pending" role="status">{retrying ? 'Ожидают связи' : 'Сохраняются'} · {queue.length}</div>}
-        {(tab==='count' || (tab==='profile' && profileId===account)) &&
-          <button className="link-button" onClick={()=>setJournal(true)}>Несохранённые действия
-            {rejected.some(item=>!item.acknowledged) && ` · ${rejected.filter(item=>!item.acknowledged).length}`}
+        {((tab === 'count' && unacknowledged > 0) || (tab === 'profile' && profileId === account)) &&
+          <button className="link-button" onClick={() => setJournal(true)}>Несохранённые действия
+            {unacknowledged > 0 && ` · ${unacknowledged}`}
           </button>}
         {tab === 'count' && <section>
-          <h1>Подсчёт</h1>
+          <div className="count-heading">
+            <h1>Подсчёт</h1>
+            {selected && batch && <button className="secondary" onClick={() => setModal('countActions')}>
+              <Settings2 size={17} /> Действия
+            </button>}
+          </div>
           <ShiftPanel state={shiftView} clock={clock}
             error={shiftError} pending={shiftPending} onMark={markShift} />
           {selected ? <div className="counter-select">
@@ -441,31 +449,14 @@ export default function Home() {
             <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} breaks={breaks} paused={paused} />
             {target !== null && <Timer title="Партии" icon={<Clock3 size={16} />} stamps={view.close} clock={clock} breaks={breaks} paused={paused} />}
           </div></>}
-          {(canAdjust || canEdit) && selected && batch && <>
-            <button className="link-button" disabled={pendingHere} onClick={() => editCount("edit")}>
-              <Pencil size={17} />{target === null || !canEdit ? 'Исправить подсчёт' : 'Редактировать партию'}
-            </button>
-            {!requiresSerial && <button className="link-button" disabled={pendingHere} onClick={() => editCount("add")}>
-              <Plus size={17} /> Добавить подсчитанное
-            </button>}
-            <button className="link-button" disabled={pendingHere} onClick={() => setModal({ defectHistory: selected })}>
-              <CircleAlert size={17} /> Брак из сохранённых пиков
-            </button>
-            {batch.mode === 'batch' && !requiresSerial && <button className="link-button" disabled={pendingHere || shiftPending} onClick={() => editCount('fill')}>
-              <Layers3 size={17} /> Массовый ввод партий
-            </button>}
-          </>}
-          {selected && <button className="link-button" onClick={() => { setSummaryView('corrections'); setTab('summary') }}>
-            <Clock3 size={17} /> История правок
-          </button>}
           {recentDefect && recentDefect.counter === counterId && <div className="card recent-defect" aria-live="polite">
             <strong>Брак записан · {recentDefect.code}</strong>
-            <button className="link-button" onClick={() => { setSummaryView('defects'); setTab('summary') }}>Отчёт о браке</button>
+            <button className="link-button" onClick={() => { setSummaryBatch(undefined); setSummaryView('defects'); setTab('summary') }}>Отчёт о браке</button>
           </div>}
           {selected && !batch && <div className="card empty">Загружаем счётчик…</div>}
-          <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>
+          {!selected && <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>}
         </section>}
-        {tab === 'summary' && <SummaryPanel user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
+        {tab === 'summary' && <SummaryPanel user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} initialBatch={summaryBatch} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
         {tab === 'team' && user.role === 'admin' && <Team user={user} onOpenProfile={openProfile} />}
         {tab === 'profile' && <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} />}
       </main>
@@ -473,10 +464,6 @@ export default function Home() {
         {tab === 'count' && batch && !full && !paused && requiresSerial && <div className="scan-reminder">
           <Barcode size={20} /> Для добавления нужны последние 7 цифр
         </div>}
-        {tab === 'count' && batch && !full && !paused && !requiresSerial && <button className="close-partial"
-          disabled={countBlocked || pendingClose} onClick={() => setModal({ scan: batch.id })}>
-          <Barcode size={17} /> Добавить с 7 цифрами
-        </button>}
         {tab === 'count' && batch && !paused && !full && target !== null && (batch.good > 0 || batch.defects > 0) &&
           <button className="close-partial" disabled={countBlocked || pendingHere} onClick={() => requestClose(batch)}>
             <Layers3 size={17} /> Закрыть партию досрочно
@@ -492,7 +479,7 @@ export default function Home() {
         </div>}
         <nav aria-label="Разделы">
           {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => setTab('count')}><ScanLine size={21} />Подсчёт</button>}
-          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { if (tab !== 'summary') setSummaryView('count'); setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><BarChart3 size={21} />Сводка</button>
+          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { if (tab !== 'summary') { setSummaryBatch(undefined); setSummaryView('count') } setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><BarChart3 size={21} />Сводка</button>
           {user.role === 'admin' && <button aria-current={tab === 'team' ? 'page' : undefined} onClick={() => setTab('team')}><UsersRound size={21} />Команда</button>}
           <button aria-current={tab === 'profile' && profileId === user.id ? 'page' : undefined} onClick={() => openProfile(user.id)}><UserRound size={21} />Профиль</button>
         </nav>
@@ -506,6 +493,28 @@ export default function Home() {
       }} onAcknowledge={entry=>void acknowledgeAction(account,entry)
         .then(()=>setRejected(current=>current.map(item=>item.entry.id===entry.entry.id?{...item,acknowledged:true}:item)))
         .catch(()=>notify({text:'Не удалось обновить журнал.',tone:'error'}))} />}
+    {modal === 'countActions' && selected && batch && <Dialog title="Действия" onClose={() => setModal(undefined)}>
+      <div className="count-menu">
+        {!requiresSerial && !full && !paused && <button className="link-button" disabled={countBlocked || pendingClose}
+          onClick={() => setModal({ scan: batch.id })}><Barcode size={17} /> Добавить с 7 цифрами</button>}
+        <button className="link-button" disabled={pendingHere} onClick={() => editCount('edit')}>
+          <Pencil size={17} /> {target === null || !canEdit ? 'Исправить подсчёт' : 'Редактировать партию'}
+        </button>
+        {!requiresSerial && <button className="link-button" disabled={pendingHere} onClick={() => editCount('add')}>
+          <Plus size={17} /> Добавить подсчитанное
+        </button>}
+        <button className="link-button" disabled={pendingHere} onClick={() => setModal({ defectHistory: selected })}>
+          <CircleAlert size={17} /> Брак из сохранённых пиков
+        </button>
+        {batch.mode === 'batch' && !requiresSerial && <button className="link-button" disabled={pendingHere || shiftPending} onClick={() => editCount('fill')}>
+          <Layers3 size={17} /> Массовый ввод партий
+        </button>}
+        <button className="link-button" onClick={() => {
+          setModal(undefined); setSummaryBatch(undefined); setSummaryView('corrections'); setTab('summary')
+        }}><Clock3 size={17} /> История правок</button>
+        <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>
+      </div>
+    </Dialog>}
     {(modal === 'create' || (typeof modal === 'object' && 'edit' in modal)) && <CounterEditor edit={typeof modal === 'object' && 'edit' in modal ? modal.edit : undefined}
       onClose={() => setModal(undefined)} onSaved={async item => {
         await refresh()
@@ -522,8 +531,12 @@ export default function Home() {
       }} />}
     {correction && correction.kind !== 'fill' && <CorrectionEditor edit={correction.correction} advanced={canEdit} mayConfigureScan={mayConfigure}
       onClose={() => setModal(undefined)} onSaved={() => finishCountEdit(correction.counterId)} />}
-    {typeof modal === 'object' && 'closing' in modal && <BatchCloseEditor batch={modal.closing}
-      onClose={() => setModal(undefined)} onSave={closure => {
+    {typeof modal === 'object' && 'closing' in modal && <BatchCloseEditor batch={modal.closing} onDefects={() => {
+      setSummaryBatch({ id: modal.closing.id, number: modal.closing.number })
+      setSummaryView('defects')
+      setTab('summary')
+      setModal(undefined)
+    }} onClose={() => setModal(undefined)} onSave={closure => {
         if (!batch || batch.id !== modal.closing.id || batch.good !== closure.good || batch.defects !== closure.defects) {
           notify({ text: 'Партия изменилась. Проверьте количество и откройте закрытие снова.', tone: 'error' })
         } else {
@@ -541,7 +554,7 @@ export default function Home() {
         if (code) setRecentDefect({ counter: modal.defectHistory.id, code })
         finishCountEdit(modal.defectHistory.id)
       }} />}
-    {typeof modal === 'object' && 'item' in modal && <DefectEditor sets={sets} serial={modal.serial}
+    {typeof modal === 'object' && 'item' in modal && counterId && <DefectEditor counter={counterId} sets={sets} serial={modal.serial}
       onClose={() => setModal(undefined)} onSave={(report, serial) => {
         add('defect', modal.batch, modal.item, report, undefined, serial)
         setModal(undefined)

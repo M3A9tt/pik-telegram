@@ -20,6 +20,7 @@ try {
   migrations.push({ name: 'persistent defect positions', sql: defectPositionsSchema, table: 'defect_list_positions' })
   migrations.push({ name: 'item serial edits', sql: serialEditsSchema, table: 'item_serial_edits' })
   migrations.push({ name: 'serial numbers on defect positions', sql: defectSerialsSchema, table: 'defect_position_serials' })
+  migrations.push('defect-groups.sql')
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1
     if ((await db.query('SELECT FROM pik_migrations WHERE version = $1', [version])).rowCount) continue

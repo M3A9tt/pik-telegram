@@ -2,7 +2,8 @@ import { removeDefectOrdinals } from './defect-accounting'
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { HttpError } from './db'
-import type { CorrectionReport, CounterMode, CountValues, DefectDetails, Member, SharedCorrection } from './types'
+import { correctionRows, insertCorrectionRows, resolveDefectGroups } from './correction-rows'
+import type { CorrectionReport, CounterMode, CountValues, DefectDetails, DefectGroup, Member, SharedCorrection } from './types'
 
 export async function correctCount(db: PoolClient, editor: Member, batchId: string, edit: {
   expected: CountValues & { closed: boolean; mode?: CounterMode; modeVersion?: number }
@@ -13,8 +14,9 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
   amounts?: Pick<CountValues, 'good' | 'defects'>
   reset?: boolean
   confirmed?: boolean
-  reason: string
+  reason?: string
   report?: DefectDetails
+  defectGroups?: DefectGroup[]
   scanReminder?: boolean
   expectedScanReminder?: boolean
 }) {
@@ -42,7 +44,7 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
       [edit.requestId],
     )).rows[0]
     if (saved) {
-      if (saved.editor === actor && saved.batchId === batchId && saved.action === 'add' && saved.reason === edit.reason &&
+      if (saved.editor === actor && saved.batchId === batchId && saved.action === 'add' && saved.reason === (edit.reason ?? 'Внесён готовый подсчёт') &&
           saved.subject === (edit.amounts.defects > 0 ? edit.report?.subject ?? null : null) &&
           saved.detail === (edit.amounts.defects > 0 ? edit.report?.detail ?? null : null) &&
           saved.after.good - saved.before.good === edit.amounts.good && saved.after.defects - saved.before.defects === edit.amounts.defects) return
@@ -126,15 +128,19 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
     throw new HttpError(409, 'Новые изделия добавляйте через «+1» с номером.')
   }
   if (edit.action === 'edit' && !scanChanged && !good && !defects && before.label === after.label && before.target === after.target) return
-  if (defects > 0 && !edit.report) throw new HttpError(400, 'Заполните отчёт о браке.')
-  const id = edit.action === 'add' && edit.requestId ? edit.requestId : randomUUID()
-  await db.query(`INSERT INTO count_corrections
-    (id,batch_id,editor,shift_id,counter_name,reason,before_values,after_values,action,defect_subject,defect_detail)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-    [id, batchId, actor, shift.id, counter.name, edit.reason,
-      scanChanged ? { ...before, scanReminder: counter.scan_reminder } : before,
-      scanChanged ? { ...after, scanReminder: edit.scanReminder } : after, edit.action,
-      defects > 0 ? edit.report?.subject : null, defects > 0 ? edit.report?.detail : null])
+  const groups = resolveDefectGroups(Math.max(0, defects), edit.defectGroups, edit.report)
+  if (!edit.reason && (edit.action === 'delete' || good + defects < 0 || (edit.action === 'mode' && edit.reset))) {
+    throw new HttpError(400, 'Укажите причину уменьшения, обнуления или удаления.')
+  }
+  const reason = edit.reason ?? (edit.action === 'add' ? 'Внесён готовый подсчёт' :
+    edit.action === 'mode' ? 'Изменён тип подсчёта' : scanChanged && !good && !defects ?
+      'Изменено требование к серийному номеру' : 'Исправлен подсчёт')
+  const id = edit.requestId ?? randomUUID()
+  await insertCorrectionRows(db, correctionRows(id, batchId,
+    scanChanged ? { ...before, scanReminder: counter.scan_reminder } : before,
+    scanChanged ? { ...after, scanReminder: edit.scanReminder } : after, groups), {
+    actor, shift: shift.id, counterName: counter.name, reason, action: edit.action, sourceAt: current.closedAt,
+  })
   if (edit.action === 'delete') {
     await db.query('UPDATE batches SET deleted_at=clock_timestamp() WHERE id=$1', [batchId])
     if (!current.closedAt) {
@@ -178,11 +184,6 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
     }
   }
   if (defects < 0) await removeDefectOrdinals(db, id)
-  if (good > 0 || defects > 0) {
-    await db.query(`INSERT INTO count_correction_entries (correction_id,source_id,actor,source_at,good_delta,defects_delta)
-      VALUES ($1,$1,$2,COALESCE($3::timestamptz,clock_timestamp()),$4,$5)`,
-    [id, actor, current.closedAt, Math.max(0, good), Math.max(0, defects)])
-  }
   const reset = (before.good > 0 || before.defects > 0) && after.good === 0 && after.defects === 0
   await db.query(`UPDATE batches SET label=$2,target=$3,good=$4,defects=$5,mode=$6,
     mode_version=mode_version + $7 WHERE id=$1`,
@@ -202,14 +203,16 @@ export async function countHistory(db: Pool, filters: {
   const result = await db.query<SharedCorrection>(`
     WITH recent AS (
       SELECT c.*,b.number FROM count_corrections c JOIN batches b ON b.id=c.batch_id
-      WHERE ($1::uuid IS NULL OR b.counter_id=$1)
+      WHERE c.operation_parent IS NULL AND ($1::uuid IS NULL OR b.counter_id=$1)
         AND ($2::text IS NULL OR c.editor=$2)
         AND ($3::timestamptz IS NULL OR c.recorded_at >= $3)
         AND ($4::timestamptz IS NULL OR c.recorded_at < $4)
       ORDER BY c.recorded_at DESC,c.id DESC LIMIT 31 OFFSET $5
     )
     SELECT c.id,c.number,c.counter_name AS "counterName",c.recorded_at AS at,c.reason,c.action,
-      c.before_values AS before,c.after_values AS after,m.name AS "editorName",ARRAY(
+      COALESCE(c.operation_summary->'before',c.before_values) AS before,
+      COALESCE(c.operation_summary->'after',c.after_values) AS after,
+      c.operation_summary->'defectGroups' AS "defectGroups",m.name AS "editorName",ARRAY(
         SELECT collaborator.name FROM members collaborator
         JOIN (
           SELECT e.actor AS id FROM events e WHERE e.batch_id=c.batch_id AND e.recorded_at <= c.recorded_at

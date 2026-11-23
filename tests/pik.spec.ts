@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { Pool } from 'pg'
-import { test, expect, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test'
+import { test, expect, type APIRequestContext, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { token } from '../playwright.config'
 import { monitorDefectPositions } from '../lib/defect-positions-schema.mjs'
 import type { CountState, Counter, DefectReport, DefectTicket, Member, Summary } from '../lib/types'
@@ -40,13 +40,41 @@ async function enroll(context: BrowserContext, admin: APIRequestContext, id: num
   expect((await context.request.post('/api/join', { data: { name, job: 'Смена 1' } })).ok()).toBeTruthy()
 }
 
+async function countAction(page: Page, name: string) {
+  const menu = page.getByRole('button', { name: 'Действия', exact: true })
+  const action = page.getByRole('button', { name, exact: true })
+  await expect(menu.or(action)).toBeVisible()
+  if (await menu.isVisible()) await menu.click()
+  await action.click()
+}
+
+async function countReady(page: Page) {
+  await expect(page.getByRole('button', { name: 'Действия', exact: true }).or(
+    page.getByRole('button', { name: 'Новый счётчик', exact: true }),
+  )).toBeVisible()
+}
+
+async function fillDefect(scope: Page | Locator, subject: string, detail: string) {
+  const field = scope.getByLabel('Что забраковано')
+  const create = scope.getByRole('button', { name: 'Новый дефект', exact: true })
+  await expect(field.or(create)).toBeVisible()
+  if (!(await field.isVisible())) await create.click()
+  await field.fill(subject)
+  await scope.getByLabel('Что не так').fill(detail)
+}
+
+async function fillReason(scope: Locator, reason: string) {
+  await scope.getByLabel('Причина правки').selectOption('custom')
+  await scope.getByLabel('Пояснение').fill(reason)
+}
+
 test('оператор считает, отмечает брак, восстанавливает очередь и закрывает партию', async ({ page, browser }) => {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   const bad = await page.request.post('/api/auth', { data: { initData: telegram(900100).replace('hash=', 'hash=0') } })
   expect(bad.status()).toBe(401)
   await open(page, 900100)
-  await page.getByRole('button', { name: 'Новый счётчик' }).click()
+  await countAction(page, 'Новый счётчик')
   const title = 'Фасовка ' + randomUUID().slice(0, 8)
   await page.getByLabel('Название счётчика').fill(title)
   await page.getByLabel('Всего штук в партии').fill('3')
@@ -92,8 +120,7 @@ test('оператор считает, отмечает брак, восстан
   await page.getByRole('button', { name: 'Отмена' }).click()
   await expect(page.locator('.score strong')).toHaveText('2')
   await page.getByRole('button', { name: 'Брак', exact: true }).click()
-  await page.getByLabel('Что забраковано').fill('Тестовая деталь')
-  await page.getByLabel('Что не так').fill('Царапина')
+  await fillDefect(page, 'Тестовая деталь', 'Царапина')
   await page.getByRole('button', { name: 'Подтвердить' }).click()
   await expect(page.locator('.score strong')).toHaveText('2')
   await expect(page.locator('.count-details')).toContainText('Годные 1')
@@ -104,9 +131,7 @@ test('оператор считает, отмечает брак, восстан
   await expect(tap).toHaveCount(0)
   await page.getByRole('button', { name: 'Закрыть партию', exact: true }).click()
   const confirmation = page.getByRole('dialog')
-  await confirmation.getByRole('button', { name: 'Подтвердить закрытие' }).click()
-  await expect(confirmation).toBeVisible()
-  await confirmation.getByLabel('Тип брака').fill('Царапина на корпусе')
+  await expect(confirmation.getByLabel('Тип брака')).toHaveCount(0)
   await confirmation.getByRole('button', { name: 'Подтвердить закрытие' }).click()
   await expect(page.getByText('Партия №2')).toBeVisible()
   await expect(page.locator('.score strong')).toHaveText('0')
@@ -115,7 +140,6 @@ test('оператор считает, отмечает брак, восстан
   const closed = watcherPage.getByRole('article').filter({ hasText: title + ' · №1' })
   await expect(closed.getByText('Есть брак', { exact: true })).toBeVisible({ timeout: 10000 })
   await expect(closed.getByText('Неполная партия', { exact: true })).toHaveCount(0)
-  await expect(closed.getByText('Брак при закрытии · Царапина на корпусе')).toBeVisible()
   await expect(watcherPage.locator('.stat').filter({ hasText: 'Всего штук' }).locator('strong')).toHaveText('3')
   await expect(watcherPage.locator('.stat').filter({ hasText: 'Закрыто партий' }).locator('strong')).toHaveText('1')
   await watcherPage.getByLabel('Период').selectOption('today')
@@ -275,7 +299,7 @@ test('учитывает только время внутри периода и 
 
 test('поштучный счётчик считает без нормы и не создаёт партии', async ({ page }) => {
   await open(page, 900100)
-  await page.getByRole('button', { name: 'Новый счётчик' }).click()
+  await countAction(page, 'Новый счётчик')
   await page.getByLabel('Режим подсчёта').selectOption('piece')
   await expect(page.getByLabel('Всего штук в партии')).toHaveCount(0)
   const title = 'Поштучный ' + randomUUID().slice(0, 8)
@@ -290,8 +314,7 @@ test('поштучный счётчик считает без нормы и не
   await expect(page.locator('.timer strong')).not.toHaveText('—')
   await expect(page.getByRole('button', { name: 'Закрыть партию' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Брак', exact: true }).click()
-  await page.getByLabel('Что забраковано').fill('Тестовая деталь')
-  await page.getByLabel('Что не так').fill('Царапина')
+  await fillDefect(page, 'Тестовая деталь', 'Царапина')
   await page.getByRole('button', { name: 'Подтвердить' }).click()
   await expect(page.locator('.score strong')).toHaveText('4')
   await expect(page.getByRole('status')).toHaveCount(0)
@@ -372,13 +395,11 @@ test('владелец выдаёт админку и доверенную пр�
   await expect(operator.getByText('Отметка ожидает сохранения')).toHaveCount(0)
   await operator.getByLabel('Счётчик').selectOption(pieces.id)
   const prior = await count(pieces)
-  await operator.getByRole('button', { name: 'Исправить подсчёт' }).click()
+  await countAction(operator, 'Исправить подсчёт')
   const form = operator.getByRole('dialog')
   await form.getByLabel('Годные').fill('0')
   await form.getByLabel('Брак').fill('1')
-  await form.getByLabel('Что забраковано').fill('Тестовая деталь')
-  await form.getByLabel('Что не так').fill('Царапина')
-  await form.getByLabel('Причина правки').fill('Сверка остатков')
+  await fillDefect(form, 'Тестовая деталь', 'Царапина')
   await form.getByRole('button', { name: 'Сохранить правку' }).click()
   await expect(form).toHaveCount(0)
   await expect(operator.locator('.score strong')).toHaveText('0')
@@ -387,10 +408,9 @@ test('владелец выдаёт админку и доверенную пр�
   expect((await trusted.request.patch(route, { data: editPiece() })).status()).toBe(409)
 
   await operator.getByLabel('Счётчик').selectOption(batches.id)
-  await operator.getByRole('button', { name: 'Редактировать партию', exact: true }).click()
+  await countAction(operator, 'Редактировать партию')
   await form.getByLabel('Название партии').fill('Проверка')
   await form.getByLabel('Годные').fill('2')
-  await form.getByLabel('Причина правки').fill('Ручная сверка партии')
   await form.getByRole('button', { name: 'Сохранить правку' }).click()
   await operator.getByRole('button', { name: 'Закрыть партию' }).click()
   await expect(operator.getByText('Партия №2', { exact: true })).toBeVisible()
@@ -400,7 +420,6 @@ test('владелец выдаёт админку и доверенную пр�
     .getByRole('button', { name: 'Редактировать партию №1', exact: true }).click()
   await form.getByLabel('Название партии').fill('Проверка после смены')
   await form.getByLabel('Годные').fill('3')
-  await form.getByLabel('Причина правки').fill('Дополнительная штука')
   await form.getByRole('button', { name: 'Сохранить правку' }).click()
   await expect(operator.getByText(batches.name + ' · №1 · Проверка после смены')).toBeVisible()
 
@@ -410,7 +429,7 @@ test('владелец выдаёт админку и доверенную пр�
   expect([batchSummary.good, batchSummary.closed, batchSummary.batches[0].target]).toEqual([3, 1, 2])
   expect((await getSummary('counter=' + pieces.id + '&actor=' + id)).defects).toBe(1)
   const audit = (await getSummary('actor=' + id)).shifts.history[0].corrections
-  expect(audit.map(item => item.reason)).toEqual(['Дополнительная штука', 'Ручная сверка партии', 'Сверка остатков'])
+  expect(audit.map(item => item.reason)).toEqual(['Исправлен подсчёт', 'Исправлен подсчёт', 'Исправлен подсчёт'])
   expect(audit[2]).toMatchObject({ before: { good: 1, defects: 0 }, after: { good: 0, defects: 1 } })
 
   const expiry = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
@@ -436,7 +455,7 @@ test('владелец выдаёт админку и доверенную пр�
   await page.getByRole('button', { name: 'Смены', exact: true }).click()
   await page.getByLabel('Сотрудник').selectOption(String(id))
   await page.getByText('Правки подсчёта (3)').click()
-  await expect(page.getByText('Причина · Сверка остатков')).toBeVisible()
+  await expect(page.getByText('Причина · Исправлен подсчёт')).toHaveCount(3)
   await Promise.all([trusted.close(), delegate.close()])
 })
 
@@ -471,7 +490,7 @@ test('во время перерыва тап и закрытие блокиру
 
 test('на перерыве можно сменить тип с сохранением или обнулением и удалить партию с подтверждением', async ({ page }) => {
   await open(page, 900100)
-  await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
+  await countReady(page)
   const initial = await page.request.post('/api/counters', { data: { name: 'Тип ' + randomUUID().slice(0, 8), target: 4 } })
   expect(initial.status()).toBe(201)
   const counter: Counter = await initial.json()
@@ -484,16 +503,15 @@ test('на перерыве можно сменить тип с сохранен
   await expect(page.getByRole('button', { name: 'Подсчёт на паузе' })).toBeDisabled()
   await expect(page.getByRole('status')).toHaveCount(0)
   const endpoint = '/api/counters/' + counter.id
-  const editButton = () => page.getByRole('button', { name: 'Редактировать партию', exact: true })
+  const editButton = () => countAction(page, 'Редактировать партию')
   const load = async (): Promise<CountState> => (await (await page.request.get(endpoint)).json())
   const getSummary = async (): Promise<Summary> =>
     (await (await page.request.get('/api/summary?counter=' + counter.id)).json())
   const original = (await load()).batch
   const edit = page.getByRole('dialog')
-  await editButton().click()
+  await editButton()
   await edit.getByLabel('Тип подсчёта').selectOption('set')
   await expect(edit.getByText('Обнулить текущий подсчёт?')).toBeVisible()
-  await edit.getByLabel('Причина правки').fill('Перешли на комплекты')
   await edit.getByRole('button', { name: 'Изменить тип подсчёта' }).click()
   await expect(edit).toBeVisible()
   await edit.getByLabel('Сохранить числа в новом типе').check()
@@ -513,11 +531,11 @@ test('на перерыве можно сменить тип с сохранен
   await expect(page.locator('.score strong')).toHaveText('2')
   await expect(page.getByRole('status')).toHaveCount(0)
 
-  await page.getByRole('button', { name: 'Исправить подсчёт' }).click()
+  await countAction(page, 'Исправить подсчёт')
   await edit.getByLabel('Тип подсчёта').selectOption('batch')
   await edit.getByLabel('Норма партии').fill('1')
   await edit.getByLabel('Обнулить годные и брак').check()
-  await edit.getByLabel('Причина правки').fill('Начинаем партию с нуля')
+  await fillReason(edit, 'Начинаем партию с нуля')
   await edit.getByRole('button', { name: 'Изменить тип подсчёта' }).click()
   await expect(page.locator('.score strong')).toHaveText('0')
   await expect(page.getByRole('progressbar')).toBeVisible()
@@ -534,7 +552,7 @@ test('на перерыве можно сменить тип с сохранен
     .getByRole('button', { name: 'Редактировать партию №1', exact: true }).click()
   await expect(edit.getByLabel('Тип подсчёта')).toHaveCount(0)
   await edit.getByRole('button', { name: 'Удалить партию', exact: true }).click()
-  await edit.getByLabel('Причина правки').fill('Ошибочная партия')
+  await fillReason(edit, 'Ошибочная партия')
   await edit.getByLabel('Подтверждаю удаление партии').check()
   await edit.getByRole('button', { name: 'Удалить окончательно из сводки' }).click()
   await expect(edit).toHaveCount(0)
@@ -542,9 +560,9 @@ test('на перерыве можно сменить тип с сохранен
   expect((await getSummary()).closed).toBe(0)
 
   await page.getByRole('button', { name: 'Подсчёт', exact: true }).click()
-  await editButton().click()
+  await editButton()
   await edit.getByRole('button', { name: 'Удалить партию', exact: true }).click()
-  await edit.getByLabel('Причина правки').fill('Замена открытой партии')
+  await fillReason(edit, 'Замена открытой партии')
   await edit.getByLabel('Подтверждаю удаление партии').check()
   await edit.getByRole('button', { name: 'Удалить окончательно из сводки' }).click()
   await expect(page.getByText('Партия №3', { exact: true })).toBeVisible()
@@ -626,7 +644,7 @@ test('счётчик оператора виден всей команде и д
   expect(common.owner_id).toBeNull()
 
   await page.goto('/')
-  await page.getByRole('button', { name: 'Новый счётчик' }).click()
+  await countAction(page, 'Новый счётчик')
   const form = page.getByRole('dialog', { name: 'Новый счётчик' })
   const name = 'Комплекты ' + actor
   await form.getByLabel('Название счётчика').fill(name)
@@ -727,13 +745,12 @@ test('вход без загрузки SDK Telegram и внесение гото
     await page.locator('.counter-select select').selectOption(counter.id)
     await page.getByRole('button', { name: 'Начать смену' }).click()
     await expect(page.getByRole('status')).toHaveCount(0)
-    await page.getByRole('button', { name: 'Добавить подсчитанное' }).click()
+    await countAction(page, 'Добавить подсчитанное')
     const form = page.getByRole('dialog')
     await form.getByLabel('Годных добавить').fill('4')
     await form.getByLabel('Брака добавить').fill('1')
-    await form.getByLabel('Что забраковано').fill('Тестовая деталь')
-    await form.getByLabel('Что не так').fill('Царапина')
-    await form.getByLabel('Причина записи').fill('Утренний пересчёт')
+    await fillDefect(form, 'Тестовая деталь', 'Царапина')
+
     const current: CountState = await (await (await owner.request.get(endpoint)).json())
     expect((await owner.request.post(endpoint + '/actions', {
       data: { id: randomUUID(), batchId: current.batch.id, kind: 'unit', tappedAt: Date.now() },
@@ -749,15 +766,15 @@ test('вход без загрузки SDK Telegram и внесение гото
     await expect(form).toHaveCount(0)
     await expect(page.locator('.score strong')).toHaveText('6')
 
-    await page.getByRole('button', { name: 'Добавить подсчитанное' }).click()
+    await countAction(page, 'Добавить подсчитанное')
     await form.getByLabel('Годных добавить').fill('4')
-    await form.getByLabel('Причина записи').fill('Переполнение партии')
+
     await submit.click()
     await expect(form.getByRole('alert')).toContainText('В этой партии осталось 2 шт. до нормы.')
     const summary: Summary = await (await owner.request.get('/api/summary?counter=' + counter.id + '&actor=' + adminId)).json()
     expect([summary.good, summary.defects, summary.total]).toEqual([4, 1, 5])
     expect(summary.shifts.history[0].corrections).toEqual([
-      expect.objectContaining({ action: 'add', reason: 'Утренний пересчёт', before: expect.objectContaining({ good: 1 }), after: expect.objectContaining({ good: 5, defects: 1 }) }),
+      expect.objectContaining({ action: 'add', reason: 'Внесён готовый подсчёт', before: expect.objectContaining({ good: 1 }), after: expect.objectContaining({ good: 5, defects: 1 }) }),
     ])
   } finally {
     releaseSdk()
@@ -860,32 +877,31 @@ test('обычный оператор исправляет общий подсч
   await page.getByRole('button', { name: '1 штука' }).click()
   await expect(lastAddition).toContainText('Оператор ручного подсчёта')
   const tappedAt = await lastAddition.locator('time').getAttribute('datetime')
-  await page.getByRole('button', { name: 'Добавить подсчитанное' }).click()
+  await countAction(page, 'Добавить подсчитанное')
   const form = page.getByRole('dialog')
   await form.getByLabel('Годных добавить').fill('3')
   await form.getByLabel('Брака добавить').fill('1')
-  await form.getByLabel('Что забраковано').fill('Тестовая деталь')
-  await form.getByLabel('Что не так').fill('Царапина')
-  await form.getByLabel('Причина записи').fill('Подсчёт до открытия приложения')
+  await fillDefect(form, 'Тестовая деталь', 'Царапина')
+
   await form.getByRole('button', { name: 'Добавить к итогу' }).click()
   await expect(page.locator('.score strong')).toHaveText('7')
   const added: CountState = await (await admin.request.get(path)).json()
   expect(added.lastAddition?.name).toBe('Оператор ручного подсчёта')
   expect(Date.parse(added.lastAddition!.at)).toBeGreaterThan(Date.parse(tappedAt!))
 
-  await page.getByRole('button', { name: 'Исправить подсчёт' }).click()
+  await countAction(page, 'Исправить подсчёт')
   await expect(form.getByLabel('Тип подсчёта')).toHaveCount(0)
   await expect(form.getByRole('button', { name: 'Удалить партию' })).toHaveCount(0)
   await form.getByLabel('Годные').fill('4')
-  await form.getByLabel('Причина правки').fill('Две мои штуки посчитаны повторно')
+  await fillReason(form, 'Две мои штуки посчитаны повторно')
   await form.getByRole('button', { name: 'Сохранить правку' }).click()
   await expect(page.locator('.score strong')).toHaveText('5')
   const reduced: CountState = await (await admin.request.get(path)).json()
   expect(reduced.lastAddition).toEqual(added.lastAddition)
 
-  await page.getByRole('button', { name: 'Исправить подсчёт' }).click()
+  await countAction(page, 'Исправить подсчёт')
   await form.getByLabel('Годные').fill('1')
-  await form.getByLabel('Причина правки').fill('Сверили подсчёт с коллегой')
+  await fillReason(form, 'Сверили подсчёт с коллегой')
   await form.getByRole('button', { name: 'Сохранить правку' }).click()
   await expect(form).toHaveCount(0)
   await expect(page.locator('.score strong')).toHaveText('2')
@@ -897,18 +913,17 @@ test('обычный оператор исправляет общий подсч
   expect(own.shifts.history[0].corrections.map(item => item.action)).toEqual(['edit', 'edit', 'add'])
 
   await page.getByRole('button', { name: 'Закрыть партию досрочно' }).click()
-  await form.getByLabel('Тип брака').fill('Царапина')
+
   await form.getByRole('button', { name: 'Подтвердить закрытие' }).click()
   await expect(page.getByText('Партия №2', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Сводка', exact: true }).click()
   await page.getByRole('button', { name: 'Редактировать партию №1', exact: true }).click()
   await expect(form.getByLabel('Норма партии')).toHaveCount(0)
   await form.getByLabel('Годные').fill('2')
-  await form.getByLabel('Причина правки').fill('Сверка после закрытия')
   await form.getByRole('button', { name: 'Сохранить правку' }).click()
   await expect(form).toHaveCount(0)
   await page.getByRole('button', { name: 'Правки подсчёта', exact: true }).click()
-  const last = page.getByRole('article').filter({ hasText: 'Сверка после закрытия' })
+  const last = page.getByRole('article').filter({ hasText: 'Стало · Партии · Норма 10 · Годные 2 · брак 1' })
   await expect(last).toContainText('Исправил · Оператор ручного подсчёта')
   await expect(last).toContainText('Также участвовали · ' + adminMember.name)
   await expect(last).toContainText('Стало · Партии · Норма 10 · Годные 2 · брак 1')
@@ -918,7 +933,7 @@ test('обычный оператор исправляет общий подсч
   const history: Summary = await (await viewer.request.get('/api/summary?detail=corrections&counter=' + counter.id)).json()
   expect(history.correctionReport?.history[0]).toMatchObject({
     editorName: 'Оператор ручного подсчёта', otherParticipants: [adminMember.name],
-    reason: 'Сверка после закрытия', before: { good: 1 }, after: { good: 2 },
+    reason: 'Исправлен подсчёт', before: { good: 1 }, after: { good: 2 },
   })
   await Promise.all([admin.close(), viewer.close()])
 })
@@ -930,7 +945,7 @@ test('оператор создаёт несколько счётчиков, з�
   await enroll(page.context(), admin.request, actor, 'operator', 'Оператор массового ввода')
   const name = 'Готовое ' + actor
   await page.goto('/')
-  await page.getByRole('button', { name: 'Новый счётчик' }).click()
+  await countAction(page, 'Новый счётчик')
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Создать несколько счётчиков').check()
   await dialog.getByLabel('Названия счётчиков').fill(name + '\nРезерв ' + actor)
@@ -949,21 +964,19 @@ test('оператор создаёт несколько счётчиков, з�
   const tap = page.getByRole('button', { name: '1 штука' })
   await tap.click()
   await page.getByRole('button', { name: 'Брак', exact: true }).click()
-  await dialog.getByLabel('Что забраковано').fill('Кожух KP-01')
-  await dialog.getByLabel('Что не так').fill('Трещина у крепления')
+  await fillDefect(dialog, 'Кожух KP-01', 'Трещина у крепления')
   await dialog.getByRole('button', { name: 'Подтвердить' }).click()
   await expect(page.locator('.pending')).toHaveCount(0)
   await expect(page.locator('.score strong')).toHaveText('1')
 
-  const openBulk = () => page.getByRole('button', { name: 'Массовый ввод партий' }).click()
+  const openBulk = () => countAction(page, 'Массовый ввод партий')
   await openBulk()
   await expect(dialog.getByText('В текущей партии осталось 2 шт. до нормы.')).toBeVisible()
   await dialog.getByLabel('Что сделать').selectOption('close')
   await dialog.getByLabel('Количество партий').fill('2')
-  await dialog.getByLabel('Тип уже записанного брака в текущей партии').fill('Трещина у крепления')
+
   await dialog.getByLabel('Новых единиц брака на партию').fill('1')
-  await dialog.getByLabel('Что забраковано').fill('Кожух KP-02')
-  await dialog.getByLabel('Что не так').fill('Деформация кромки')
+  await fillDefect(dialog, 'Кожух KP-02', 'Деформация кромки')
   const filling = page.waitForRequest('**/api/counters/*/fill')
   await dialog.getByRole('button', { name: 'Заполнить и закрыть' }).click()
   const request = await filling
@@ -986,13 +999,12 @@ test('оператор создаёт несколько счётчиков, з�
   const report: Summary = await (await page.request.get('/api/summary?detail=defects&counter=' + counter.id)).json()
   expect(report.batchTotals).toEqual({ good: 4, open: 1, closed: 3 })
   expect([report.closed, report.defects, report.defectReports.length]).toEqual([2, 3, 3])
-  expect(report.batches.find(batch => batch.number === 1)?.closeDefectNote).toBe('Трещина у крепления · Деформация кромки')
-  expect(report.batches.find(batch => batch.number === 2)?.closeDefectNote).toBe('Деформация кромки')
+  expect(report.batches.find(batch => batch.number === 1)?.closeDefectNote).toBeNull()
+  expect(report.batches.find(batch => batch.number === 2)?.closeDefectNote).toBeNull()
   await page.getByRole('button', { name: 'Подсчёт', exact: true }).click()
   await openBulk()
   await dialog.getByLabel('Новых единиц брака', { exact: true }).fill('1')
-  await dialog.getByLabel('Что забраковано').fill('Кожух KP-03')
-  await dialog.getByLabel('Что не так').fill('Скол')
+  await fillDefect(dialog, 'Кожух KP-03', 'Скол')
   await dialog.getByRole('button', { name: 'Заполнить до нормы' }).click()
   await expect(page.locator('.score strong')).toHaveText('3')
   await expect(page.locator('.count-details')).toContainText('Годные 2')
@@ -1095,7 +1107,7 @@ test('кнопка +1 требует семь цифр только на счё�
   expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
   await enroll(page.context(), admin.request, Date.now(), 'operator', 'Оператор с серийными номерами')
   await page.goto('/')
-  await page.getByRole('button', { name: 'Новый счётчик' }).click()
+  await countAction(page, 'Новый счётчик')
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Название счётчика').fill('Учёт с серийными номерами')
   await dialog.getByLabel('Режим подсчёта').selectOption('piece')
@@ -1103,8 +1115,10 @@ test('кнопка +1 требует семь цифр только на счё�
   await checkbox.check()
   await dialog.getByRole('button', { name: 'Создать счётчик' }).click()
   await expect(page.locator('.scan-reminder')).toHaveText('Для добавления нужны последние 7 цифр')
+  await page.getByRole('button', { name: 'Действия', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Добавить с 7 цифрами' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Добавить подсчитанное' })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Закрыть', exact: true }).click()
   const counter = await page.locator('.counter-select select').inputValue()
   const path = '/api/counters/' + counter
   const { batch }: CountState = await (await page.request.get(path)).json()
@@ -1147,7 +1161,7 @@ test('кнопка +1 требует семь цифр только на счё�
 
 test('массовый ввод и правка не могут добавить изделия в обход обязательного номера', async ({ page }) => {
   await open(page, 900100)
-  await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
+  await countReady(page)
   const counter: Counter = await (await page.request.post('/api/counters', {
     data: { name: 'Партии с обязательным номером', target: 2, scanReminder: true },
   })).json()
@@ -1193,13 +1207,12 @@ test('оператор включает обязательный ввод в п�
   await page.getByRole('button', { name: 'Начать смену' }).click()
   await page.getByRole('button', { name: '1 штука' }).click()
   await expect(page.getByRole('status')).toHaveCount(0)
-  await page.getByRole('button', { name: 'Исправить подсчёт' }).click()
+  await countAction(page, 'Исправить подсчёт')
   const form = page.getByRole('dialog')
   const reminder = form.getByRole('checkbox', { name: 'Требовать последние 7 цифр для каждого изделия' })
   await expect(reminder).not.toBeChecked()
   await reminder.check()
   await expect(form.getByText('Для добавления через «+1» нужно ввести последние 7 цифр с этикетки.')).toBeVisible()
-  await form.getByLabel('Причина правки').fill('Нужно сканировать каждую этикетку')
   await form.getByRole('button', { name: 'Сохранить правку' }).click()
   await expect(form).toHaveCount(0)
   const state: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
@@ -1244,8 +1257,7 @@ test('брак получает номер, а после снятия с учё
   expect((await page.request.post(path + '/actions', { data: defect })).status()).toBe(400)
   await page.getByRole('button', { name: 'Брак', exact: true }).click()
   const form = page.getByRole('dialog')
-  await form.getByLabel('Что забраковано').fill('Плата S12')
-  await form.getByLabel('Что не так').fill('Сломан разъём')
+  await fillDefect(form, 'Плата S12', 'Сломан разъём')
   await form.getByRole('button', { name: 'Подтвердить' }).click()
   const saved = page.locator('.recent-defect')
   await expect(saved).toContainText(/Брак записан · Б-.+-\d+/)
@@ -1319,12 +1331,10 @@ test('оператор закрывает неполную партию с бр�
   await tap.click()
   await page.getByRole('button', { name: 'Брак', exact: true }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByLabel('Что забраковано').fill('Корпус А1')
-  await dialog.getByLabel('Что не так').fill('Скол у разъёма')
+  await fillDefect(dialog, 'Корпус А1', 'Скол у разъёма')
   await dialog.getByRole('button', { name: 'Подтвердить', exact: true }).click()
   await tap.click()
   await expect(page.locator('.pending')).toHaveCount(0)
-  expect((await close(1, 1)).status()).toBe(400)
   expect((await close(0, 1, 'Скол')).status()).toBe(409)
 
   const closeEarly = page.getByRole('button', { name: 'Закрыть партию досрочно' })
@@ -1333,7 +1343,7 @@ test('оператор закрывает неполную партию с бр�
   await dialog.getByRole('button', { name: 'Отмена' }).click()
   await expect(page.getByText('Партия №1', { exact: true })).toBeVisible()
   await closeEarly.click()
-  await dialog.getByLabel('Тип брака').fill('Скол у разъёма')
+
   await dialog.getByRole('button', { name: 'Подтвердить закрытие' }).click()
   await expect(page.getByText('Партия №2', { exact: true })).toBeVisible()
 
@@ -1347,11 +1357,13 @@ test('оператор закрывает неполную партию с бр�
   const second = page.getByRole('article').filter({ hasText: counter.name + ' · №2' })
   await expect(first.getByText('Неполная партия', { exact: true })).toBeVisible()
   await expect(first.getByText('Есть брак', { exact: true })).toHaveCSS('background-color', 'rgb(255, 226, 138)')
-  await expect(first.getByText('Брак при закрытии · Скол у разъёма')).toBeVisible()
   await expect(second.getByText('Неполная партия', { exact: true })).toBeVisible()
   await expect(second.getByText('Есть брак', { exact: true })).toHaveCount(0)
   const stats: Summary = await (await admin.request.get('/api/summary?counter=' + counter.id)).json()
   expect([stats.good, stats.defects, stats.closed]).toEqual([2, 1, 2])
+  await first.getByRole('button', { name: 'Есть брак', exact: true }).click()
+  await expect(page.getByText('Брак партии №1')).toBeVisible()
+  await expect(page.getByText('Скол у разъёма')).toBeVisible()
   await admin.close()
 })
 
@@ -1544,13 +1556,12 @@ test('старый пик можно выбрать вручную, а отчё�
 
   await page.goto('/')
   await page.locator('.counter-select select').selectOption(first.id)
-  await page.getByRole('button', { name: 'Брак из сохранённых пиков' }).click()
+  await countAction(page, 'Брак из сохранённых пиков')
   const history = page.getByRole('dialog')
   await expect(history.getByRole('article').first()).toContainText('Коллега с другим счётчиком')
   await expect(history.getByRole('article').first().getByRole('button')).toHaveCount(0)
   await history.getByRole('button', { name: 'Отметить этот пик как брак' }).click()
-  await history.getByLabel('Что забраковано').fill('Выбранная деталь')
-  await history.getByLabel('Что не так').fill('Трещина')
+  await fillDefect(history, 'Выбранная деталь', 'Трещина')
   await history.getByRole('button', { name: 'Оформить брак' }).click()
   await expect(page.locator('.recent-defect')).toContainText('Б-' + first.name + '-1')
   const { items }: { items: { id: string; defects: string[] }[] } =
@@ -1580,7 +1591,7 @@ test('старый пик можно выбрать вручную, а отчё�
 
 test('группа Мониторы 2–6 реверсируется один раз, стрелки сохраняют обмен, итог за смену доступен из подсчёта', async ({ page }) => {
   await open(page, 900100)
-  await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
+  await countReady(page)
   const shift = await (await page.request.get('/api/shift')).json()
   if (!shift.last || shift.last.endedAt) {
     expect((await page.request.post('/api/shift/actions', {
@@ -1642,7 +1653,7 @@ test('группа Мониторы 2–6 реверсируется один р
 test('итог за смену учитывает обе границы, смену единиц и правку', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 680 })
   await open(page, 900100)
-  await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
+  await countReady(page)
   const shift = await (await page.request.get('/api/shift')).json()
   let expected = shift.version
   if (shift.last && !shift.last.endedAt) {
@@ -1751,14 +1762,14 @@ test('итог за смену учитывает обе границы, сме�
 
 test('семь цифр сохраняются и редактируются в подсчёте и браке, поиск находит все совпадения', async ({ page }) => {
   await open(page, 900100)
-  await expect(page.getByRole('button', { name: 'Новый счётчик' })).toBeVisible()
+  await countReady(page)
   const response = await page.request.post('/api/counters', { data: { name: 'Мониторы с коротким номером', target: null } })
   expect(response.ok()).toBeTruthy()
   const counter: Counter = await response.json()
   const path = '/api/counters/' + counter.id
   await page.reload()
   await page.locator('.counter-select select').selectOption(counter.id)
-  await page.getByRole('button', { name: 'Добавить с 7 цифрами' }).click()
+  await countAction(page, 'Добавить с 7 цифрами')
   const form = page.getByRole('dialog')
   const input = form.getByLabel('Последние 7 цифр серийного номера')
   const add = form.getByRole('button', { name: 'Добавить штуку' })
@@ -1775,8 +1786,7 @@ test('семь цифр сохраняются и редактируются в 
 
   await page.getByRole('button', { name: 'Брак', exact: true }).click()
   await expect(input).toHaveValue('0000123')
-  await form.getByLabel('Что забраковано').fill('Монитор')
-  await form.getByLabel('Что не так').fill('Скол')
+  await fillDefect(form, 'Монитор', 'Скол')
   await form.getByRole('button', { name: 'Подтвердить' }).click()
   await expect(page.locator('.recent-defect')).toBeVisible()
 
@@ -1922,7 +1932,7 @@ test('поздний брак по серийному номеру возвра�
 
 test('отказ со старой партией сохраняется в журнале после перезапуска', async ({page})=>{
   await open(page,900100)
-  await expect(page.getByRole('button',{name:'Новый счётчик'})).toBeVisible()
+  await countReady(page)
   const counter: Counter=await (await page.request.post('/api/counters',{data:{name:'Журнал отказов',target:2}})).json()
   const entry={id:randomUUID(),batchId:randomUUID(),batchNumber:42,counter:counter.id,kind:'unit',tappedAt:Date.now(),serial:'SN-JOURNAL'}
   await page.evaluate(entry=>localStorage.setItem('pik-taps:v1:900100:'+entry.id,JSON.stringify(entry)),entry)
@@ -1940,7 +1950,7 @@ test('отказ со старой партией сохраняется в жу
 
 test('ремонт одной единицы группового брака не затрагивает соседние номера',async ({page})=>{
   await open(page,900100)
-  await expect(page.getByRole('button',{name:'Новый счётчик'})).toBeVisible()
+  await countReady(page)
   const counter: Counter=await (await page.request.post('/api/counters',{data:{name:'Групповой ремонт',target:null}})).json()
   const shift=await (await page.request.get('/api/shift')).json()
   if (!shift.last || shift.last.endedAt) expect((await page.request.post('/api/shift/actions',{data:{
@@ -1970,4 +1980,99 @@ test('ремонт одной единицы группового брака н�
   expect([final.good,final.defects,final.total]).toEqual([1,1,2])
   expect(final.defectReports.map(x=>[x.code,x.status])).toEqual([[first.code,'good'],[second.code,'new']])
   expect(await (await page.request.get('/api/defects/'+encodeURIComponent(third.code))).json()).toMatchObject({removed:true})
+})
+
+test('подсказки и смешанный брак сохраняются одной правкой с отдельными номерами', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  await enroll(page.context(), admin.request, Date.now(), 'operator', 'Оператор групп брака')
+  const counter: Counter = await (await page.request.post('/api/counters', { data: { name: 'Смешанные дефекты', target: 8 } })).json()
+  await page.goto('/')
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await page.getByRole('button', { name: 'Начать смену' }).click()
+  await page.getByRole('button', { name: '1 штука' }).click()
+  await page.getByRole('button', { name: 'Брак', exact: true }).click()
+  let dialog = page.getByRole('dialog')
+  await fillDefect(dialog, 'Разъём', 'Люфт контакта')
+  await dialog.getByRole('button', { name: 'Подтвердить' }).click()
+  await expect(page.locator('.recent-defect')).toBeVisible()
+
+  await countAction(page, 'Добавить подсчитанное')
+  dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('Причина записи')).toHaveCount(0)
+  await dialog.getByLabel('Годных добавить').fill('2')
+  await dialog.getByLabel('Брака добавить').fill('3')
+  await dialog.getByRole('button', { name: 'Добавить вид брака' }).click()
+  const first = dialog.getByRole('group', { name: 'Вид брака 1' })
+  const second = dialog.getByRole('group', { name: 'Вид брака 2' })
+  await first.getByLabel('Найти похожий дефект').fill('РАЗЪЕМ люф')
+  await first.getByRole('group', { name: 'Совпадения' }).getByRole('button', { name: /Разъём.*Люфт контакта/ }).click()
+  await expect(first.getByLabel('Что не так')).toHaveCount(0)
+  await fillDefect(second, 'Корпус', 'Скол крепления')
+  const submit = dialog.getByRole('button', { name: 'Добавить к итогу' })
+  await second.getByLabel('Количество').fill('2')
+  await expect(submit).toBeDisabled()
+  await second.getByLabel('Количество').fill('1')
+  const pending = page.waitForRequest(request => request.method() === 'PATCH' && request.url().includes('/api/batches/'))
+  await submit.click()
+  const request = await pending
+  await expect(dialog).toHaveCount(0)
+  const submitted = request.postDataJSON()
+  const retry = await page.request.patch(request.url(), { data: submitted })
+  expect(retry.ok(), await retry.text()).toBeTruthy()
+  const conflict = await page.request.patch(request.url(), { data: { ...submitted, amounts: { good: 1, defects: 3 } } })
+  expect(conflict.status()).toBe(409)
+  const invalid = await page.request.patch(request.url(), {
+    data: { ...submitted, amounts: { good: 0, defects: 2 }, requestId: randomUUID(),
+      defectGroups: [{ subject: 'Плата', detail: 'Трещина', quantity: 1 }] },
+  })
+  expect(invalid.status()).toBe(400)
+  const summaryPath = '/api/summary?counter=' + counter.id
+  const defects: Summary = await (await page.request.get(summaryPath + '&detail=defects')).json()
+  expect([defects.good, defects.defects, defects.total]).toEqual([2, 4, 6])
+  expect(new Set(defects.defectReports.map(item => item.code)).size).toBe(4)
+  expect(defects.defectReports.filter(item => item.subject === 'Разъём')).toHaveLength(3)
+  const corrections: Summary = await (await page.request.get(summaryPath + '&detail=corrections')).json()
+  expect(corrections.correctionReport?.history).toEqual([expect.objectContaining({
+    reason: 'Внесён готовый подсчёт', before: expect.objectContaining({ good: 0, defects: 1 }),
+    after: expect.objectContaining({ good: 2, defects: 4 }),
+    defectGroups: [{ subject: 'Разъём', detail: 'Люфт контакта', quantity: 2 }, { subject: 'Корпус', detail: 'Скол крепления', quantity: 1 }],
+  })])
+  const repaired = defects.defectReports.find(item => item.subject === 'Корпус')!
+  const workflow = '/api/defects/' + encodeURIComponent(repaired.code) + '/workflow'
+  for (const [revision, status] of ['repair', 'inspection', 'good'].entries()) {
+    const result = await page.request.post(workflow, { data: { id: randomUUID(), revision, status } })
+    expect(result.ok(), await result.text()).toBeTruthy()
+  }
+  const after: Summary = await (await page.request.get(summaryPath + '&detail=defects')).json()
+  expect([after.good, after.defects]).toEqual([3, 3])
+  expect(after.defectReports.filter(item => item.status === 'good').map(item => item.code)).toEqual([repaired.code])
+
+  await page.setViewportSize({ width: 320, height: 440 })
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.getByRole('button', { name: 'Действия', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCSS('backdrop-filter', 'blur(14px) saturate(1.25)')
+  await page.emulateMedia({ forcedColors: 'active' })
+  await expect(page.getByRole('dialog')).toHaveCSS('backdrop-filter', 'none')
+  await expect(page.getByRole('button', { name: 'Добавить подсчитанное', exact: true })).toBeInViewport()
+  const { batch }: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
+  const bulk = {
+    id: randomUUID(), batchId: batch.id, modeVersion: batch.modeVersion, close: true, count: 2, defects: 2,
+    defectGroups: [
+      { subject: 'Экран', detail: 'Царапина', quantity: 1 },
+      { subject: 'Крепление', detail: 'Трещина', quantity: 1 },
+    ],
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await page.request.post('/api/counters/' + counter.id + '/fill', { data: bulk })
+    expect(result.ok(), await result.text()).toBeTruthy()
+    expect(await result.json()).toMatchObject({ closed: 2, state: { batch: { number: 3 } } })
+  }
+  const filled: Summary = await (await page.request.get(summaryPath + '&detail=defects')).json()
+  expect([filled.good, filled.defects]).toEqual([9, 7])
+  for (const number of [1, 2]) {
+    const fresh = filled.defectReports.filter(item => item.number === number && ['Экран', 'Крепление'].includes(item.subject ?? ''))
+    expect(fresh.map(item => item.subject).sort()).toEqual(['Крепление', 'Экран'])
+  }
+  await admin.close()
 })

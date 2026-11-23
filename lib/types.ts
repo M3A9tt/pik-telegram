@@ -10,6 +10,7 @@ export type Batch = {
 }
 export type Kind = 'unit' | 'defect' | 'close'
 export type DefectDetails = { subject: string; detail: string }
+export type DefectGroup = DefectDetails & { quantity: number }
 export type BatchClosure = { good: number; defects: number; defectType?: string }
 export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string; modeVersion?: number; report?: DefectDetails; serial?: string; closure?: BatchClosure }
 export type LastAddition = Pick<Member, 'name' | 'job'> & { at: string }
@@ -18,7 +19,7 @@ export type CountState = {
   batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; shiftTotals?: ShiftCounts
 }
 export type HistoryItem = {
-  id: string; number: number; label: string; target: number; counterName: string
+  id: string; counterId: string; number: number; label: string; target: number; counterName: string
   good: number; defects: number; modeVersion: number; closedAt: string; closerName: string; closerJob: string; closeDefectNote: string | null
 }
 export type CountTotals = { total: number; good: number; defects: number }
@@ -26,7 +27,7 @@ export type Summary = CountTotals & {
   sets: CountTotals; closed: number
   batchTotals: { good: number; open: number; closed: number }
   defectReports: DefectReport[]; defectMore: boolean; correctionReport?: CorrectionReport
-  batches: HistoryItem[]; open: (Omit<Batch, 'lastItem' | 'lastItemDefect' | 'lastItemSerial' | 'target'> & { name: string; target: number })[]; more: boolean; shifts: ShiftReport
+  batches: HistoryItem[]; open: (Omit<Batch, 'lastItem' | 'lastItemDefect' | 'lastItemSerial' | 'target'> & { name: string; target: number; counterId: string })[]; more: boolean; shifts: ShiftReport
 }
 
 export const shiftKinds = ['start', 'pause', 'resume', 'end'] as const
@@ -41,11 +42,12 @@ export type ShiftReport = { workMs: number; breakMs: number; history: (Shift & {
 
 export type CountValues = Pick<Batch, 'label' | 'target' | 'good' | 'defects'>
 export type CountEdit = {
-  id: string; number: number; closed: boolean; mode: CounterMode; modeVersion: number; values: CountValues; scanReminder?: boolean
+  id: string; counterId: string; number: number; closed: boolean; mode: CounterMode; modeVersion: number; values: CountValues; scanReminder?: boolean
 }
 
 export type Correction = {
   id: string; number: number; counterName: string; at: string; reason: string
+  defectGroups?: DefectGroup[]
   action: 'edit' | 'mode' | 'delete' | 'add'; before: CountValues & { mode?: CounterMode; scanReminder?: boolean }; after: CountValues & { mode?: CounterMode; scanReminder?: boolean }
 }
 
@@ -80,7 +82,7 @@ export type DefectTicket = DefectReport & {
   workflow: { status: RepairStatus; at: string; actorName: string; assigneeName: string; comment: string }[]
 }
 export type ItemHistory = {
-  id: string; number: string; serial: string | null; at: string; operator: string; counter: string; batch: number; mode: CounterMode; removed: boolean
+  id: string; number: string; serial: string | null; at: string; operator: string; counter: string; counterId: string; batch: number; mode: CounterMode; removed: boolean
   canReport: boolean; canEditSerial: boolean; defects: string[]
   serialEdits: { previous: string | null; serial: string; editor: string; at: string }[]
   corrections: { at: string; author: string; reason: string; good: number; defects: number }[]

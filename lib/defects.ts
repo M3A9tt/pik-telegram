@@ -3,7 +3,7 @@ import { database, ensureSerialAvailable, HttpError } from './db'
 import { editItemSerial } from './item-serials'
 import type { DefectReport, DefectTicket, DefectTicketEdit, DefectValues, Member } from './types'
 
-type Filters = { counter?: string; actor?: string; from?: string; to?: string; offset: number }
+type Filters = { counter?: string; defectBatch?: string; actor?: string; from?: string; to?: string; offset: number }
 type Queryable = Pick<PoolClient, 'query'>
 export type Ticket = { number: string; unit: number }
 
@@ -61,7 +61,7 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
               WHERE defect_number=d.defect_number AND NOT repaired),'{}'::int8multirange)
           END) AS units
       ) spans
-      WHERE ($4::uuid IS NULL OR c.id=$4)
+      WHERE ($4::uuid IS NULL OR c.id=$4) AND ($11::uuid IS NULL OR b.id=$11)
         AND ($5::text IS NULL OR d.actor=$5)
         AND ($6::timestamptz IS NULL OR d.at >= $6)
         AND ($7::timestamptz IS NULL OR d.at < $7)
@@ -113,7 +113,7 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
     LEFT JOIN members assignee ON assignee.id=work.assignee
     ORDER BY page.at DESC,page.id DESC,page.unit
   `, [ticket?.number ?? null, ticket?.unit ?? 0, viewer.role !== 'viewer',
-    filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset, viewer.role === 'admin', viewer.id])
+    filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset, viewer.role === 'admin', viewer.id, filters.defectBatch ?? null])
   return result.rows
 }
 
