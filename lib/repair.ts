@@ -15,7 +15,7 @@ async function activeShift(db: DB, actor: string) {
   return result.rows[0].id
 }
 
-export async function searchItems(db: DB, viewer: Member, filters: { serial?: string; counter?: string; offset: number }) {
+export async function searchItems(db: DB, viewer: Member, filters: { serial?: string; counter?: string; item?: string; offset: number }) {
   const { rows } = await db.query<ItemHistory>(`
     WITH matching AS (
       SELECT u.id,u.seq,u.serial,u.tapped_at,u.recorded_at,u.batch_id,u.actor
@@ -23,7 +23,7 @@ export async function searchItems(db: DB, viewer: Member, filters: { serial?: st
       WHERE u.kind='unit' AND (
         ($1::text IS NOT NULL AND u.serial IS NOT NULL AND
           (upper(u.serial)=upper($1) OR ($1 ~ '^[0-9]{4}([0-9]{3})?$' AND right(u.serial,length($1))=$1))) OR
-        ($6::uuid IS NOT NULL AND b.counter_id=$6)
+        ($6::uuid IS NOT NULL AND b.counter_id=$6) OR ($7::uuid IS NOT NULL AND u.id=$7)
       )
       ORDER BY u.recorded_at DESC,u.seq DESC LIMIT 31 OFFSET $5
     )
@@ -54,7 +54,7 @@ export async function searchItems(db: DB, viewer: Member, filters: { serial?: st
       WHERE e.source_id=u.id
     ) fix ON true
     ORDER BY u.recorded_at DESC,u.seq DESC
-  `, [filters.serial ?? null,viewer.role==='admin',viewer.role==='operator',viewer.id,filters.offset,filters.counter ?? null])
+  `, [filters.serial ?? null,viewer.role==='admin',viewer.role==='operator',viewer.id,filters.offset,filters.counter ?? null,filters.item ?? null])
   return { items: rows.slice(0,30), more: rows.length>30 }
 }
 
@@ -122,9 +122,7 @@ export async function transitionRepair(db: PoolClient, author: Member, code: str
   }
   if (request.revision!==report.workflowVersion || report.removed) throw new HttpError(409,'Запись изменилась. Откройте её снова.')
   const assignee = request.assignee ?? report.assigneeId ?? author.id
-  const reassigning = request.status === report.status && assignee !== report.assigneeId &&
-    (report.status === 'repair' || report.status === 'inspection')
-  if (!reassigning && !repairActions[report.status].some(([status]) => status === request.status)) {
+  if (!repairActions[report.status].some(([status]) => status === request.status)) {
     throw new HttpError(409,'Такой переход сейчас недоступен.')
   }
   if (request.assignee && assignee !== report.assigneeId && assignee !== author.id) {

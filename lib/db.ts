@@ -1,5 +1,5 @@
 import { Pool, type PoolClient } from 'pg'
-import type { Action, Batch, CountState, Counter, LastAddition, Member, ShiftBreak, ShiftCounts } from './types'
+import type { Action, Batch, CountState, Counter, DuplicateItem, LastAddition, Member, ShiftBreak, ShiftCounts } from './types'
 import { countContributionsSql } from './count-contributions'
 
 const globalDatabase = globalThis as typeof globalThis & { pikPool?: Pool }
@@ -12,7 +12,7 @@ export function database() {
 }
 
 export class HttpError extends Error {
-  constructor(public status: number, message: string) { super(message) }
+  constructor(public status: number, message: string, public duplicate?: DuplicateItem) { super(message) }
 }
 
 export async function transaction<T>(run: (db: PoolClient) => Promise<T>): Promise<T> {
@@ -69,6 +69,7 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
       ORDER BY a.seq DESC LIMIT 1
     ), shift_totals AS (
       SELECT
+        COALESCE(sum(closed),0) AS closed,
         COALESCE(sum(good) FILTER (WHERE mode <> 'set'),0) AS good,
         COALESCE(sum(defects) FILTER (WHERE mode <> 'set'),0) AS defects,
         COALESCE(sum(good) FILTER (WHERE mode = 'set'),0) AS sets_good,
@@ -117,7 +118,7 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
         ) additions ORDER BY at DESC LIMIT 1
       ) addition JOIN members m ON m.id=addition.actor
     ) AS "lastAddition", CASE WHEN current_shift.id IS NOT NULL THEN json_build_object(
-      'shiftId',current_shift.id,
+      'shiftId',current_shift.id,'closed',shift_totals.closed,
       'pieces', json_build_object('good',shift_totals.good,'defects',shift_totals.defects,'total',shift_totals.good+shift_totals.defects),
       'sets', json_build_object('good',shift_totals.sets_good,'defects',shift_totals.sets_defects,'total',shift_totals.sets_good+shift_totals.sets_defects)
     ) END AS "shiftTotals"
@@ -128,38 +129,50 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
   return { batch, unit, close, breaks, scanReminder, lastAddition, shiftTotals: shiftTotals ?? undefined }
 }
 
-export async function defectCode(db: PoolClient, number: string | null) {
+export async function defectCode(db: PoolClient, number: string | null, unit = 0) {
   if (!number) return undefined
   const { rows } = await db.query<{ code: string }>(`
     SELECT 'Б-' || l.name || '-' || COALESCE(
-      (SELECT number FROM defect_list_positions WHERE defect_number=$1 AND unit=0),
-      (SELECT list_number FROM defect_ticket_edits WHERE defect_number=$1 AND unit=0 ORDER BY revision DESC LIMIT 1),
-      lower(r.span)
+      (SELECT number FROM defect_list_positions WHERE defect_number=$1 AND unit=$2),
+      (SELECT list_number FROM defect_ticket_edits WHERE defect_number=$1 AND unit=$2 ORDER BY revision DESC LIMIT 1),
+      lower(r.span)+$2::int-r.first_unit
     ) AS code
     FROM defect_list_ranges r JOIN defect_lists l ON l.key=r.list_key
-    WHERE r.defect_number=$1 AND r.first_unit=0
-  `, [number])
+    WHERE r.defect_number=$1 AND $2::int>=r.first_unit AND $2::int-r.first_unit<upper(r.span)-lower(r.span)
+  `, [number, unit])
   return rows[0]?.code
 }
 
 export async function ensureSerialAvailable(db: PoolClient, counterId: string, serial: string, except?: string, defect?: { number: string; unit: number }) {
-  // Serial suffixes can belong to different products.
-  if (/^(?:[0-9]{4}|[0-9]{7})$/.test(serial)) return
-  const existing = await db.query(`
-    SELECT FROM events e JOIN batches b ON b.id=e.batch_id
+  // A legacy four-digit entry is too short to identify an individual item.
+  if (/^[0-9]{4}$/.test(serial)) return
+  const { rows: [existing] } = await db.query<{ item: string | null; defect: string | null; unit: number }>(`
+    SELECT * FROM (
+    SELECT e.id AS item, d.defect_number AS defect, 0 AS unit
+    FROM events e JOIN batches b ON b.id=e.batch_id LEFT JOIN events d ON d.item_id=e.id AND d.kind='defect'
     WHERE b.counter_id=$1 AND b.deleted_at IS NULL AND e.kind='unit' AND e.serial IS NOT NULL
-      AND upper(e.serial)=upper($2) AND ($3::uuid IS NULL OR e.id<>$3)
+      AND (upper(e.serial)=upper($2)
+        OR ($2 ~ '^[0-9]{7}$' AND right(e.serial,7)=$2)
+        OR (e.serial ~ '^[0-9]{7}$' AND upper(e.serial)=right($2,7)))
+      AND ($3::uuid IS NULL OR e.id<>$3)
       AND COALESCE((SELECT SUM(r.good_delta+r.defects_delta) FROM count_correction_entries r WHERE r.source_id=e.id),0)>=0
     UNION ALL
-    SELECT FROM defect_position_serials p
+    SELECT NULL::uuid, p.defect_number, p.unit FROM defect_position_serials p
     JOIN count_corrections c ON c.defect_number=p.defect_number JOIN batches b ON b.id=c.batch_id
-    WHERE p.counter_id=$1 AND upper(p.serial)=upper($2) AND b.deleted_at IS NULL
+    WHERE p.counter_id=$1 AND b.deleted_at IS NULL AND (upper(p.serial)=upper($2)
+      OR ($2 ~ '^[0-9]{7}$' AND right(p.serial,7)=$2)
+      OR (p.serial ~ '^[0-9]{7}$' AND upper(p.serial)=right($2,7)))
       AND ($4::bigint IS NULL OR (p.defect_number,p.unit)<>($4,$5))
       AND NOT EXISTS (SELECT FROM defect_accounting_exclusions x
         WHERE x.defect_number=p.defect_number AND NOT x.repaired AND x.units @> p.unit::bigint)
-    LIMIT 1
+    ) matches ORDER BY (defect IS NOT NULL) DESC,defect,unit,item LIMIT 1
   `, [counterId, serial, except ?? null, defect?.number ?? null, defect?.unit ?? null])
-  if (existing.rowCount) throw new HttpError(409, 'Этот серийный номер уже учтён в счётчике.')
+  if (existing) {
+    const code = await defectCode(db, existing.defect, existing.unit)
+    throw new HttpError(409, 'Этот серийный номер уже учтён в счётчике.', {
+      itemId: existing.item ?? undefined, defectCode: code,
+    })
+  }
 }
 
 export async function record(db: PoolClient, counterId: string, actor: Member, action: Action) {

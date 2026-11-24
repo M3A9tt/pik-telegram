@@ -52,8 +52,8 @@ const defects = `
       AND ($2::uuid IS NULL OR c.id=$2)
     UNION ALL
     SELECT w.at,c.name,b.number,COALESCE(e.serial,p.serial),
-      CASE w.status WHEN 'repair' THEN 'В ремонте' WHEN 'inspection' THEN 'На проверке'
-        WHEN 'good' THEN 'Возврат в годные' ELSE 'Списано' END,
+      CASE w.status WHEN 'repair' THEN 'Возврат на ремонт' WHEN 'inspection' THEN 'Возврат на ремонт'
+        WHEN 'good' THEN 'Годное после ремонта' ELSE 'Списано' END,
       'Б-' || l.name || '-' || COALESCE(
         (SELECT number FROM defect_list_positions WHERE defect_number=w.defect_number AND unit=w.unit),
         (SELECT list_number FROM defect_ticket_edits

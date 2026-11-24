@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowDown, ArrowUp, Clipboard, Pencil, Plus } from 'lucide-react'
 import { ApiError, api, message } from '../lib/client'
-import { repairStatuses, counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type DefectTicket, type Counter, type JoinRequest, type Member, type Role, type Summary } from '../lib/types'
+import { repairStatuses, counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type DefectTicket, type DuplicateItem, type Counter, type JoinRequest, type Member, type Role, type Summary } from '../lib/types'
 
 import { cleanDefect, CorrectionReason, defectEntered, DefectGroupsFields, DefectPicker, useDefectGroups } from './defect-entry'
 import { Dialog } from './dialog'
@@ -422,12 +422,12 @@ function DefectTicketEditor({ code, user, onClose, onSaved, onRepair }: {
   </Dialog>
 }
 
-export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounter, initialView, initialBatch, onChanged, onForbidden }: {
-  user: Member; counters: Counter[]; canAdjust: boolean; canEdit: boolean; initialCounter?: string; initialView: 'count' | 'defects' | 'corrections'
-  initialBatch?: { id: string; number: number }; onChanged: () => void; onForbidden: (text: string) => void
+export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounter, initialView, initialBatch, initialDuplicate, onChanged, onForbidden }: {
+  user: Member; counters: Counter[]; canAdjust: boolean; canEdit: boolean; initialCounter?: string; initialView: 'count' | 'defects' | 'corrections' | 'items'
+  initialBatch?: { id: string; number: number }; initialDuplicate?: DuplicateItem; onChanged: () => void; onForbidden: (text: string) => void
 }) {
   const [edit, setEdit] = useState<CountEdit>()
-  const [defectCode, setDefectCode] = useState('')
+  const [defectCode, setDefectCode] = useState(initialDuplicate?.defectCode ?? '')
   const [updatedDefect, setUpdatedDefect] = useState<DefectReport>()
   const [movingDefects, setMovingDefects] = useState(false)
   const [pendingSwap, setPendingSwap] = useState(false)
@@ -550,7 +550,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       {period === 'custom' && <><label>С даты<input type="date" value={from} onChange={event => { setFrom(event.target.value); setOffset(0) }} /></label>
         <label>По дату<input type="date" value={to} onChange={event => { setTo(event.target.value); setOffset(0) }} /></label></>}
     </div>}
-    {view==='items' && <ItemSearch onDefect={setDefectCode} />}
+    {view==='items' && <ItemSearch initialItem={initialDuplicate?.itemId} onDefect={setDefectCode} />}
     {view === 'defects' && defectBatch && <div className="group-quantity">
       <b>Брак партии №{defectBatch.number}</b>
       <button type="button" className="link-button" onClick={() => { setDefectBatch(undefined); setOffset(0) }}>Показать весь брак</button>

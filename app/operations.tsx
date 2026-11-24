@@ -31,7 +31,7 @@ export function ActionJournal({ entries,counters,onCounter,onAcknowledge,onClose
   </Dialog>
 }
 
-export function ItemSearch({ onDefect }: { onDefect:(code:string)=>void }) {
+export function ItemSearch({ onDefect, initialItem }: { onDefect:(code:string)=>void; initialItem?: string }) {
   const [items,setItems] = useState<ItemHistory[]>([])
   const [active,setActive] = useState<ItemHistory>()
   const [serialEdit, setSerialEdit] = useState<ItemHistory>()
@@ -40,6 +40,14 @@ export function ItemSearch({ onDefect }: { onDefect:(code:string)=>void }) {
   const [more,setMore] = useState(false)
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
+  useEffect(() => {
+    if (!initialItem) return
+    let active = true
+    void api<{items: ItemHistory[]}>('items?' + new URLSearchParams({ item: initialItem }))
+      .then(data => { if (active) setItems(data.items) })
+      .catch(problem => { if (active) setError(message(problem)) })
+    return () => { active = false }
+  }, [initialItem])
   async function search(serial:string,offset=0) {
     setBusy(true)
     setError('')
@@ -218,7 +226,7 @@ export function RepairEditor({ ticket,user,onSaved }: {
       void api<DefectTicket>('defects/'+encodeURIComponent(ticket.code)+'/workflow','POST',{...request,id:requestRef.current.id})
         .then(onSaved).catch(error=>setError(message(error))).finally(()=>setBusy(false))
     }}>
-      <label>Действие<select name="step">{actions.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+      <label>Решение по ремонту<select name="step" required defaultValue=""><option value="" disabled>Выберите решение</option>{actions.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
       {error && <p role="alert">{error}</p>}
       <button className="primary" disabled={busy}>Сохранить этап</button>
     </form>}

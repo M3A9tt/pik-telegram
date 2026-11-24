@@ -14,7 +14,7 @@ export type DefectGroup = DefectDetails & { quantity: number }
 export type BatchClosure = { good: number; defects: number; defectType?: string }
 export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string; modeVersion?: number; report?: DefectDetails; serial?: string; closure?: BatchClosure }
 export type LastAddition = Pick<Member, 'name' | 'job'> & { at: string }
-export type ShiftCounts = { shiftId: string; pieces: CountTotals; sets: CountTotals }
+export type ShiftCounts = { shiftId: string; closed: number; pieces: CountTotals; sets: CountTotals }
 export type CountState = {
   batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; shiftTotals?: ShiftCounts
 }
@@ -59,16 +59,18 @@ export type DefectTicketEdit = {
   revision: number; editorName: string; at: string
   before: DefectValues; after: DefectValues
 }
-export const repairStatuses = { new: 'Новый', repair: 'В ремонте', inspection: 'На проверке', good: 'Годное', scrapped: 'Списано' } as const
+export const repairStatuses = {
+  new: 'Новый', repair: 'Возврат на ремонт', inspection: 'Возврат на ремонт',
+  good: 'Годное после ремонта', scrapped: 'Списано',
+} as const
 export type RepairStatus = keyof typeof repairStatuses
-export type RepairStep = Exclude<RepairStatus, 'new'>
-export const repairActions: Record<RepairStatus, ReadonlyArray<readonly [RepairStep, string]>> = {
-  new: [['repair', 'Принять в ремонт']],
-  repair: [['inspection', 'Передать на проверку']],
-  inspection: [['good', 'Подтвердить годность'], ['repair', 'Вернуть в ремонт'], ['scrapped', 'Списать']],
-  good: [],
-  scrapped: [],
-}
+export type RepairStep = 'repair' | 'good'
+const repairDecisions = [['repair', 'Возврат на ремонт'], ['good', 'Годное после ремонта']] as const
+export const repairActions = {
+  new: repairDecisions, repair: repairDecisions, inspection: repairDecisions, good: [], scrapped: [],
+} satisfies Record<RepairStatus, ReadonlyArray<readonly [RepairStep, string]>>
+
+export type DuplicateItem = { itemId?: string; defectCode?: string }
 export type DefectReport = {
   status: RepairStatus; workflowVersion: number; assigneeId: string | null; assigneeName: string | null; reporterId: string
   closed: boolean; revision: number; canEdit: boolean; canEditSerial: boolean

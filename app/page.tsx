@@ -4,7 +4,7 @@ import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, BarChart3, Barcode, ChevronDown, CircleAlert, Clock3, Layers3, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
-import type { Batch, BatchClosure, CountEdit, CountState, Counter, DefectDetails, JoinForm, Kind, Member, ShiftBreak, ShiftCounts, ShiftKind, ShiftState } from '../lib/types'
+import type { Batch, BatchClosure, CountEdit, CountState, Counter, DefectDetails, DuplicateItem, JoinForm, Kind, Member, ShiftBreak, ShiftCounts, ShiftKind, ShiftState } from '../lib/types'
 import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
 import { SerialCountEditor } from './serial'
 import { Profile } from './profile'
@@ -15,7 +15,7 @@ import { ShiftPanel } from './shifts'
 
 type Tab = 'count' | 'summary' | 'team' | 'profile'
 type Bootstrap = { user: Member; counters: Counter[] } | JoinForm
-type Notice = { text: string; tone: 'error' | 'info' }
+type Notice = { text: string; tone: 'error' | 'info'; duplicate?: DuplicateItem }
 
 export default function Home() {
   const [loadTelegramSdk, setLoadTelegramSdk] = useState(false)
@@ -25,7 +25,8 @@ export default function Home() {
   const [telegramAppUrl, setTelegramAppUrl] = useState<string>()
   const [notice, notify] = useState<Notice>()
   const [tab, setTab] = useState<Tab>('count')
-  const [summaryView, setSummaryView] = useState<'count' | 'defects' | 'corrections'>('count')
+  const [summaryView, setSummaryView] = useState<'count' | 'defects' | 'corrections' | 'items'>('count')
+  const [summaryDuplicate, setSummaryDuplicate] = useState<DuplicateItem>()
   const [summaryBatch, setSummaryBatch] = useState<{ id: string; number: number }>()
   const [recentDefect, setRecentDefect] = useState<{ counter: string; code: string }>()
   const [profileId, setProfileId] = useState('')
@@ -153,6 +154,7 @@ export default function Home() {
     if (!account || !queueReady || user?.role === 'viewer' || worker.current || !queueRef.current.length) return
     worker.current = true
     const failures: string[] = []
+    let duplicate: DuplicateItem | undefined
     try {
       while (queueRef.current.length) {
         const [entry] = queueRef.current
@@ -183,6 +185,7 @@ export default function Home() {
             break
           }
           rejection = message(error)
+          duplicate = error.duplicate ?? duplicate
           if ('counter' in entry) {
             const { counter: target } = entry
             const state = await api<CountState>(`counters/${target}`).catch(() => null)
@@ -215,6 +218,7 @@ export default function Home() {
     } finally {
       worker.current = false
       if (failures.length) notify({
+        duplicate,
         text: failures.length === 1 ? failures[0] : `Не сохранено действий: ${failures.length}. ${failures[0]}`, tone: 'error',
       })
     }
@@ -404,7 +408,14 @@ export default function Home() {
     </main> : <>
       <main className="content">
         {notice && <div className={'notice ' + notice.tone} role={notice.tone === 'error' ? 'alert' : 'status'}>
-          <CircleAlert size={18} /><span>{notice.text}</span><button aria-label="Закрыть сообщение" onClick={() => notify(undefined)}>×</button>
+          <CircleAlert size={18} /><div><span>{notice.text}</span>
+          {notice.duplicate && <button type="button" className="notice-duplicate" onClick={() => {
+            setSummaryDuplicate(notice.duplicate)
+            setSummaryBatch(undefined)
+            setSummaryView(notice.duplicate?.defectCode ? 'defects' : 'items')
+            setTab('summary')
+            notify(undefined)
+          }}>Открыть экземпляр</button>}</div><button aria-label="Закрыть сообщение" onClick={() => notify(undefined)}>×</button>
         </div>}
         {queue.length > 0 && <div className="pending" role="status">{retrying ? 'Ожидают связи' : 'Сохраняются'} · {queue.length}</div>}
         {((tab === 'count' && unacknowledged > 0) || (tab === 'profile' && profileId === account)) &&
@@ -443,7 +454,7 @@ export default function Home() {
               </div> : <span>Добавлений пока нет</span>}
             </div>
             {view.shiftTotals && (!shift || view.shiftTotals.shiftId === currentShiftId) &&
-              <ShiftTotal counts={view.shiftTotals} sets={sets} />}
+              <ShiftTotal counts={view.shiftTotals} sets={sets} byBatch={target !== null} />}
           </div>
           <div className={target === null ? "time-grid single" : "time-grid"}>
             <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} breaks={breaks} paused={paused} />
@@ -456,7 +467,7 @@ export default function Home() {
           {selected && !batch && <div className="card empty">Загружаем счётчик…</div>}
           {!selected && <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>}
         </section>}
-        {tab === 'summary' && <SummaryPanel user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} initialBatch={summaryBatch} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
+        {tab === 'summary' && <SummaryPanel key={summaryDuplicate?.defectCode ?? summaryDuplicate?.itemId ?? 'summary'} user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} initialBatch={summaryBatch} initialDuplicate={summaryDuplicate} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
         {tab === 'team' && user.role === 'admin' && <Team user={user} onOpenProfile={openProfile} />}
         {tab === 'profile' && <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} />}
       </main>
@@ -478,8 +489,8 @@ export default function Home() {
             : <button className="primary tap" disabled={countBlocked || pendingClose} onClick={() => add('unit', batch.id)}><Plus size={26} />{sets ? '1 комплект' : '1 штука'}</button>}
         </div>}
         <nav aria-label="Разделы">
-          {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => setTab('count')}><ScanLine size={21} />Подсчёт</button>}
-          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { if (tab !== 'summary') { setSummaryBatch(undefined); setSummaryView('count') } setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><BarChart3 size={21} />Сводка</button>
+          {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => { setSummaryDuplicate(undefined); setTab('count') }}><ScanLine size={21} />Подсчёт</button>}
+          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { if (tab !== 'summary') { setSummaryDuplicate(undefined); setSummaryBatch(undefined); setSummaryView('count') } setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><BarChart3 size={21} />Сводка</button>
           {user.role === 'admin' && <button aria-current={tab === 'team' ? 'page' : undefined} onClick={() => setTab('team')}><UsersRound size={21} />Команда</button>}
           <button aria-current={tab === 'profile' && profileId === user.id ? 'page' : undefined} onClick={() => openProfile(user.id)}><UserRound size={21} />Профиль</button>
         </nav>
@@ -562,7 +573,7 @@ export default function Home() {
   </div>
 }
 
-function ShiftTotal({ counts, sets }: { counts: ShiftCounts; sets: boolean }) {
+function ShiftTotal({ counts, sets, byBatch }: { counts: ShiftCounts; sets: boolean; byBatch: boolean }) {
   const hasPieces = counts.pieces.good !== 0 || counts.pieces.defects !== 0
   const hasSets = counts.sets.good !== 0 || counts.sets.defects !== 0
   const rows = [
@@ -578,7 +589,11 @@ function ShiftTotal({ counts, sets }: { counts: ShiftCounts; sets: boolean }) {
         <span>Годные <b>{totals.good.toLocaleString('ru-RU')}</b></span>
         <span>Брак <b className="shift-total-defects">{totals.defects.toLocaleString('ru-RU')}</b></span>
       </div>
-    )}</div>
+    )}
+      {(byBatch || counts.closed > 0) && <div className="shift-total-row">
+        <span>Закрыто партий <b>{(counts.closed ?? 0).toLocaleString('ru-RU')}</b></span>
+      </div>}
+    </div>
   </div>
 }
 

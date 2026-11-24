@@ -174,9 +174,9 @@ async function handle(request: NextRequest, context: Context) {
 
     if (route === 'items' && method === 'GET') {
       const input = z.object({
-        serial: serialValue.optional(), counter: id.optional(),
+        serial: serialValue.optional(), counter: id.optional(), item: id.optional(),
         offset: z.coerce.number().int().min(0).max(100_000).default(0),
-      }).refine(value => Boolean(value.serial) !== Boolean(value.counter))
+      }).refine(value => [value.serial, value.counter, value.item].filter(Boolean).length === 1)
         .parse(Object.fromEntries(request.nextUrl.searchParams))
       return json(await searchItems(db,user,input))
     }
@@ -195,7 +195,7 @@ async function handle(request: NextRequest, context: Context) {
     }
 
     if (path[0] === 'defects' && path[2] === 'workflow' && path.length === 3 && method === 'POST') {
-      const input = z.object({ id, revision: quantity, status:z.enum(['repair','inspection','good','scrapped']),
+      const input = z.object({ id, revision: quantity, status:z.enum(['repair','good']),
         assignee:z.string().regex(/^\d{1,20}$/).optional(),comment:z.string().trim().max(240).default('') }).parse(await body(request))
       return json(await transaction(async client => transitionRepair(client,allow(await member(client,identity.id,true),'operator'),path[1],input)))
     }
@@ -404,7 +404,7 @@ async function handle(request: NextRequest, context: Context) {
 
     throw new HttpError(404, 'Страница не найдена.')
   } catch (error) {
-    if (error instanceof HttpError) return json({ error: error.message }, error.status)
+    if (error instanceof HttpError) return json({ error: error.message, duplicate: error.duplicate }, error.status)
     if (error instanceof z.ZodError) return json({ error: 'Проверьте введённые данные.' }, 400)
     console.error('Pik API', method, route, error)
     return json({ error: 'Сервер временно недоступен. Попробуйте ещё раз.' }, 503)

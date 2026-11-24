@@ -268,3 +268,5 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
   border: 0; border-radius: 8px; padding: 3px 7px; min-height: 44px;
   background: #ffe28a; color: #5c3b00; font-size: 12px; font-weight: 750;
 }
+
+.notice button.notice-duplicate { display: block; margin: 0; min-height: 44px; padding: 0; font-size: inherit; font-weight: 750; text-align: start; text-decoration: underline; }

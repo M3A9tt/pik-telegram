@@ -1183,14 +1183,17 @@ test('массовый ввод и правка не могут добавить
     expect((await rejected.json()).error).toContain('Новые изделия добавляйте через')
   }
   expect((await (await page.request.get(path)).json()).batch.good).toBe(0)
-  for (const serial of ['0000001', '0000001']) {
-    expect((await page.request.post(path + '/actions', { data: {
-      id: randomUUID(), kind: 'unit', batchId: batch.id, serial, tappedAt: Date.now(),
-    } })).ok()).toBeTruthy()
-  }
+  const add = (serial: string, batchId = batch.id) => page.request.post(path + '/actions', { data: {
+    id: randomUUID(), kind: 'unit', batchId, serial, tappedAt: Date.now(),
+  } })
+  const attempts = await Promise.all([add('0000001'), add('0000001')])
+  expect(attempts.map(response => response.status()).sort()).toEqual([200, 409])
+  expect((await add('0000002')).ok()).toBeTruthy()
   expect((await page.request.post(path + '/actions', { data: {
     id: randomUUID(), kind: 'close', batchId: batch.id, tappedAt: Date.now(),
   } })).ok()).toBeTruthy()
+  const next: CountState = await (await page.request.get(path)).json()
+  expect((await add('0000001', next.batch.id)).status()).toBe(409)
 })
 
 test('оператор включает обязательный ввод в правке и видит свои действия в профиле', async ({ page, browser }) => {
@@ -1713,11 +1716,11 @@ test('итог за смену учитывает обе границы, сме�
   }))).json()
   const current = await load()
   expect(current.shiftTotals).toEqual({
-    shiftId, pieces: { good: shiftSummary.good, defects: shiftSummary.defects, total: shiftSummary.total },
+    shiftId, closed: 1, pieces: { good: shiftSummary.good, defects: shiftSummary.defects, total: shiftSummary.total },
     sets: shiftSummary.sets,
   })
   expect(current.shiftTotals).toEqual({
-    shiftId, pieces: { good: 1, defects: 0, total: 1 },
+    shiftId, closed: 1, pieces: { good: 1, defects: 0, total: 1 },
     sets: { good: 1_000_000, defects: 25, total: 1_000_025 },
   })
 
@@ -1725,6 +1728,7 @@ test('итог за смену учитывает обе границы, сме�
   await page.locator('.counter-select select').selectOption(counter.id)
   const panel = page.locator('.count-card').getByRole('group', { name: 'За смену' })
   await expect(panel).toBeVisible()
+  await expect(panel).toContainText('Закрыто партий 1')
   await expect(panel.locator('.shift-total-row').filter({ hasText: 'Штуки' })).toContainText('Годные 1')
   await expect(panel.locator('.shift-total-row').filter({ hasText: 'Комплекты' })).toContainText('Годные 1 000 000')
   await expect(page.getByRole('button', { name: 'Итог за сутки' })).toHaveCount(0)
@@ -1790,7 +1794,25 @@ test('семь цифр сохраняются и редактируются в 
   await form.getByRole('button', { name: 'Подтвердить' }).click()
   await expect(page.locator('.recent-defect')).toBeVisible()
 
-  const legacy = 'SN-MONITOR00000123'
+  for (const serial of ['0000123', 'SN-MONITOR00000123']) {
+    const repeated = await page.request.post(path + '/actions', { data: {
+      kind: 'unit', id: randomUUID(), batchId: batch.id, serial, tappedAt: Date.now(),
+    } })
+    expect(repeated.status()).toBe(409)
+    expect(await repeated.json()).toMatchObject({ error: 'Этот серийный номер уже учтён в счётчике.' })
+  }
+  await countAction(page, 'Добавить с 7 цифрами')
+  await input.fill('0000123')
+  await form.getByRole('button', { name: 'Добавить штуку' }).click()
+  await page.getByRole('button', { name: 'Открыть экземпляр' }).click()
+  await expect(form.getByRole('heading', { name: 'Ремонт · Новый' })).toBeVisible()
+  await expect(form.getByLabel('Решение по ремонту').locator('option')).toHaveText([
+    'Выберите решение', 'Возврат на ремонт', 'Годное после ремонта',
+  ])
+  await form.getByRole('button', { name: 'Закрыть', exact: true }).click()
+  await page.getByRole('button', { name: 'Подсчёт', exact: true }).click()
+
+  const legacy = 'SN-MONITOR01000123'
   const legacyId = randomUUID()
   for (const [id, serial] of [[legacyId, legacy], [randomUUID(), '0123']]) {
     const added = await page.request.post(path + '/actions', { data: {
@@ -1798,6 +1820,10 @@ test('семь цифр сохраняются и редактируются в 
     } })
     expect(added.ok(), await added.text()).toBeTruthy()
   }
+  const duplicateSuffix = await page.request.post(path + '/actions', { data: {
+    kind: 'unit', id: randomUUID(), batchId: batch.id, serial: '1000123', tappedAt: Date.now(),
+  } })
+  expect(duplicateSuffix.status()).toBe(409)
   const duplicate = await page.request.patch('/api/items/' + batch.lastItem + '/serial', {
     data: { expected: '0000123', serial: legacy.toLowerCase() },
   })
@@ -1810,7 +1836,7 @@ test('семь цифр сохраняются и редактируются в 
   const cards = page.getByRole('article').filter({ hasText: counter.name })
   await query.fill('0000123')
   await find.click()
-  await expect(cards).toHaveCount(2)
+  await expect(cards).toHaveCount(1)
   await query.fill('0123')
   await find.click()
   await expect(cards).toHaveCount(3)
@@ -1821,12 +1847,15 @@ test('семь цифр сохраняются и редактируются в 
   await expect(form).toHaveCount(0)
   const legacyCard = cards.filter({ hasText: legacy })
   await legacyCard.getByRole('button', { name: 'Изменить 7 цифр' }).click()
-  await expect(input).toHaveValue('0000123')
+  await expect(input).toHaveValue('1000123')
   await form.getByRole('button', { name: 'Сохранить номер' }).click()
   await expect(legacyCard).toBeVisible()
   expect((await (await page.request.get('/api/items?serial=' + legacy)).json()).items)
     .toMatchObject([{ id: legacyId, serial: legacy, serialEdits: [] }])
 
+  await query.fill('0123')
+  await find.click()
+  await expect(cards).toHaveCount(3)
   const summaryPath = '/api/summary?detail=defects&counter=' + counter.id
   const report: Summary = await (await page.request.get(summaryPath)).json()
   const defectCode = report.defectReports[0].code
@@ -1899,14 +1928,14 @@ test('поздний брак по серийному номеру возвра�
   await card.getByRole('button', { name: 'Редактировать' }).click()
   const repair = repairPage.getByRole('dialog').locator('.repair-workflow')
   await expect(repair.getByLabel('Комментарий')).toHaveCount(0)
-  await expect(repair.getByLabel('Действие')).toHaveValue('repair')
+  await repair.getByLabel('Решение по ремонту').selectOption('repair')
   await repair.getByRole('button', { name: 'Сохранить этап' }).click()
-  await expect(repair.getByRole('heading')).toHaveText('Ремонт · В ремонте')
+  await expect(repair.getByRole('heading')).toHaveText('Ремонт · Возврат на ремонт')
   await expect(repair.getByText('Ответственный · Ответственный за ремонт')).toBeVisible()
-  const inspect = await page.request.post(workflow, { data: { id: randomUUID(), revision: 1, status: 'inspection' } })
+  const inspect = await page.request.post(workflow, { data: { id: randomUUID(), revision: 1, status: 'repair' } })
   expect(inspect.ok(), await inspect.text()).toBeTruthy()
-  expect(await inspect.json()).toMatchObject({ status: 'inspection', workflow: expect.arrayContaining([
-    expect.objectContaining({ status: 'inspection', actorName: 'Автор позднего брака', comment: '' }),
+  expect(await inspect.json()).toMatchObject({ status: 'repair', workflow: expect.arrayContaining([
+    expect.objectContaining({ status: 'repair', actorName: 'Автор позднего брака', comment: '' }),
   ]) })
   const result = { id: randomUUID(), revision: 2, status: 'good' }
   for(let attempt=0;attempt<2;attempt++) {
@@ -1920,7 +1949,7 @@ test('поздний брак по серийному номеру возвра�
   for(const file of ['defects','corrections']) {
     const response=await operator.request.get('/api/shifts/'+repairShift+'/export?file='+file+'&counter='+first.id)
     expect(response.ok(),await response.text()).toBeTruthy()
-    expect(await response.text()).toContain('Возврат')
+    expect(await response.text()).toContain(file === 'defects' ? 'Годное после ремонта' : 'Возврат')
   }
   const list=await page.request.get('/api/summary?actor='+actor)
   const own: Summary=await list.json()
@@ -1967,7 +1996,7 @@ test('ремонт одной единицы группового брака н�
   const initial: Summary=await (await page.request.get(path)).json()
   const [first,second,third]=initial.defectReports
   const endpoint='/api/defects/'+encodeURIComponent(first.code)+'/workflow'
-  for(const [revision,status] of ['repair','inspection','good'].entries()) {
+  for(const [revision,status] of ['repair','good'].entries()) {
     const response=await page.request.post(endpoint,{data:{id:randomUUID(),revision,status,comment:'Проверка группы'}})
     expect(response.ok(),await response.text()).toBeTruthy()
   }
@@ -2040,7 +2069,7 @@ test('подсказки и смешанный брак сохраняются �
   })])
   const repaired = defects.defectReports.find(item => item.subject === 'Корпус')!
   const workflow = '/api/defects/' + encodeURIComponent(repaired.code) + '/workflow'
-  for (const [revision, status] of ['repair', 'inspection', 'good'].entries()) {
+  for (const [revision, status] of ['repair', 'good'].entries()) {
     const result = await page.request.post(workflow, { data: { id: randomUUID(), revision, status } })
     expect(result.ok(), await result.text()).toBeTruthy()
   }

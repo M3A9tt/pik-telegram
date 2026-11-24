@@ -1,4 +1,4 @@
-import type { Action, CountState, Member, ShiftAction, ShiftBreak, ShiftState } from './types'
+import type { Action, CountState, DuplicateItem, Member, ShiftAction, ShiftBreak, ShiftState } from './types'
 
 declare global {
   interface Window {
@@ -39,7 +39,7 @@ export function notifyTelegramReady(initData: string) {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string, public telegramAppUrl?: string) { super(message) }
+  constructor(public status: number, message: string, public telegramAppUrl?: string, public duplicate?: DuplicateItem) { super(message) }
 }
 
 export async function api<T>(path: string, method = 'GET', data?: unknown, timeout = 12000): Promise<T> {
@@ -48,7 +48,7 @@ export async function api<T>(path: string, method = 'GET', data?: unknown, timeo
     ...(data !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
   })
   const payload = await result.json()
-  if (!result.ok) throw new ApiError(result.status, payload.error || 'Не удалось сохранить действие.', payload.telegramAppUrl)
+  if (!result.ok) throw new ApiError(result.status, payload.error || 'Не удалось сохранить действие.', payload.telegramAppUrl, payload.duplicate)
   return payload
 }
 
