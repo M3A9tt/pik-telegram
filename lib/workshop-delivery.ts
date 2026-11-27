@@ -2,6 +2,7 @@ import { createPublicKey, verify } from 'node:crypto'
 import type { Pool } from 'pg'
 import { workshopReport } from './workshop'
 import type { WorkshopReport, WorkshopTotals } from './types'
+import { browserUrl } from './site'
 
 const issuer = 'https://token.actions.githubusercontent.com'
 const workflow = 'M3A9tt/pik-telegram/.github/workflows/workshop-reports.yml@refs/heads/main'
@@ -79,6 +80,7 @@ ${figures(daily.totals)}`,
     ...(byCounter.length ? ['По счётчикам · годные/брак\n' + byCounter.join('\n') +
       (daily.counters.length > byCounter.length ? `
 Ещё счётчиков: ${daily.counters.length - byCounter.length}` : '')] : []),
+    'Открыть «Пик» в браузере · ' + browserUrl,
   ].join('\n\n')
 }
 
@@ -126,7 +128,7 @@ async function telegramSend(chat: string, text: string): Promise<'sent' | 'retry
   if (!token) throw new Error('TELEGRAM_BOT_TOKEN is missing')
   const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(6000),
-    body: JSON.stringify({ chat_id: chat, text }),
+    body: JSON.stringify({ chat_id: chat, text, link_preview_options: { is_disabled: true } }),
   })
   const result = await response.json()
   if (result.ok === true) return 'sent'

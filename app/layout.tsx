@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next'
+import { browserPath } from '../lib/site'
 import './style.css'
 
 // Reopening the Mini App must load the current HTML and its versioned assets.
@@ -23,6 +24,14 @@ const startup = `
       const notice = document.getElementById('pik-startup-help');
       if (notice && !notice.dataset.mounted) notice.hidden = false;
     }, 12000);
+    document.addEventListener('click', (event) => {
+      const link = event.target?.closest?.('#pik-startup-browser');
+      if (!link || !window.TelegramWebviewProxy?.postEvent) return;
+      try {
+        window.TelegramWebviewProxy.postEvent('web_app_open_link', JSON.stringify({ url: link.href }));
+        event.preventDefault();
+      } catch {}
+    });
   })();
 `
 
@@ -32,8 +41,11 @@ export default function Layout({ children }: Readonly<{ children: React.ReactNod
     {children}
     <aside id="pik-startup-help" className="entry card" hidden suppressHydrationWarning>
       <h2>«Пик» долго загружается</h2>
-      <p>Закройте окно и откройте приложение снова. Если загрузка повторится, проверьте доступ к адресу «Пика» в браузере телефона.</p>
-      <a href="/connection">Проверить соединение</a>
+      <p>Можно продолжить работу в обычном браузере.</p>
+      <div className="entry-actions">
+        <a id="pik-startup-browser" className="primary" href={browserPath} target="_blank" rel="noreferrer">Открыть в браузере</a>
+        <a href="/connection">Проверить соединение</a>
+      </div>
     </aside>
   </body></html>
 }

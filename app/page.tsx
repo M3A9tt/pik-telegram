@@ -2,7 +2,7 @@
 
 import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, BarChart3, Barcode, ChevronDown, CircleAlert, Clock3, Layers3, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
+import { Activity, BarChart3, Barcode, ChevronDown, CircleAlert, Clock3, ExternalLink, Layers3, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
 import type { Batch, BatchClosure, CountEdit, CountState, Counter, DefectDetails, DuplicateItem, JoinForm, Kind, Member, ShiftBreak, ShiftCounts, ShiftKind, ShiftState } from '../lib/types'
 import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
@@ -12,16 +12,35 @@ import { acknowledgeAction, completeAction, loadActions, saveAction, type Reject
 import { ActionJournal, PickDefectTap } from './operations'
 import { Dialog } from './dialog'
 import { ShiftPanel } from './shifts'
+import { browserPath } from '../lib/site'
 
 type Tab = 'count' | 'summary' | 'team' | 'profile'
 type Bootstrap = { user: Member; counters: Counter[] } | JoinForm
 type Notice = { text: string; tone: 'error' | 'info'; duplicate?: DuplicateItem }
+
+function BrowserLink({ className, pending = 0 }: { className?: string; pending?: number }) {
+  return <a className={className} href={browserPath} target="_blank" rel="noreferrer"
+    onClick={event => {
+      const app = window.Telegram?.WebApp
+      try {
+        if (app?.openLink) {
+          app.openLink(event.currentTarget.href, { try_instant_view: false })
+          event.preventDefault()
+        } else if (window.TelegramWebviewProxy?.postEvent) {
+          window.TelegramWebviewProxy.postEvent('web_app_open_link', JSON.stringify({ url: event.currentTarget.href }))
+          event.preventDefault()
+        }
+      } catch { /* The HTTPS link also works as a regular link. */ }
+    }}><ExternalLink size={17} /> Открыть в браузере{pending > 0 && <span aria-hidden> · {pending}</span>}</a>
+}
 
 export default function Home() {
   const [loadTelegramSdk, setLoadTelegramSdk] = useState(false)
   const [boot, setBoot] = useState<Bootstrap>()
   const [name, setName] = useState('')
   const [fatal, setFatal] = useState('')
+  const [browserSignIn, setBrowserSignIn] = useState<'required' | 'access'>()
+  const [insideTelegram, setInsideTelegram] = useState(false)
   const [telegramAppUrl, setTelegramAppUrl] = useState<string>()
   const [notice, notify] = useState<Notice>()
   const [tab, setTab] = useState<Tab>('count')
@@ -66,9 +85,12 @@ export default function Home() {
 
   const connect = useCallback(async () => {
     const attempt = ++connectAttempt.current
-    const initData = telegramLaunchData()
+    const browser = new URLSearchParams(window.location.search).get('browser') === '1'
+    const initData = browser ? '' : telegramLaunchData()
     launchData.current = initData
     setFatal('')
+    setBrowserSignIn(undefined)
+    setInsideTelegram(!browser && Boolean(initData || window.TelegramWebviewProxy || window.parent !== window))
     setTelegramAppUrl(undefined)
     let identityVerified = false
     try {
@@ -83,8 +105,14 @@ export default function Home() {
       if (attempt === connectAttempt.current && member?.role === 'viewer') setTab('summary')
     } catch (error) {
       if (attempt !== connectAttempt.current) return
+      if (error instanceof ApiError && error.status === 403 && !initData) setBrowserSignIn('access')
       if (error instanceof ApiError && error.status === 401) {
         setTelegramAppUrl(error.telegramAppUrl)
+        if (!initData) {
+          setBrowserSignIn('required')
+          setFatal('Войдите через Telegram под своим рабочим аккаунтом.')
+          return
+        }
         if (identityVerified) {
           setFatal('Telegram подтвердил аккаунт, но браузер не сохранил вход. Попробуйте открыть «Пик» в приложении Telegram.')
           return
@@ -100,7 +128,7 @@ export default function Home() {
       notice.dataset.mounted = 'true'
       notice.hidden = true
     }
-    setLoadTelegramSdk(true)
+    setLoadTelegramSdk(new URLSearchParams(window.location.search).get('browser') !== '1')
     void connect()
   }, [connect])
   const refreshApplication = useCallback(async () => {
@@ -389,12 +417,15 @@ export default function Home() {
       <h1>{fatal ? 'Откройте «Пик»' : 'Загрузка'}</h1>
       <p>{fatal || 'Подключаемся к счётчику.'}</p>
       {fatal && <>
-        {telegramAppUrl && <p>Если пользуетесь Telegram Web, откройте ссылку на «Пик» прямо в чате. Можно отправить её себе в «Избранное».</p>}
         <div className="entry-actions">
-          {telegramAppUrl && <a className="primary" href={telegramAppUrl} target="_blank" rel="noreferrer">Открыть в Telegram</a>}
-          <button className={telegramAppUrl ? 'secondary' : 'primary'} onClick={connect}>Повторить</button>
+          {browserSignIn && !insideTelegram
+            ? <a className="primary" href={browserPath + (browserSignIn === 'access' ? '?login=access' : '')}>Войти через Telegram</a>
+            : <BrowserLink className="primary" pending={queue.length} />}
+          {telegramAppUrl && <a href={telegramAppUrl} target="_blank" rel="noreferrer">Открыть в Telegram</a>}
+          <button className="secondary" onClick={connect}>Повторить</button>
           <a href="/connection" target="_blank" rel="noreferrer">Проверить соединение</a>
         </div>
+        {queue.length > 0 && <p>В этом окне ожидают отправки записи · {queue.length}. Они отправятся после восстановления связи.</p>}
       </>}
     </main> : !user ? <main className="entry card">
       {boot.user === null && (boot.requestStatus === 'pending'
@@ -465,11 +496,17 @@ export default function Home() {
             <button className="link-button" onClick={() => { setSummaryBatch(undefined); setSummaryView('defects'); setTab('summary') }}>Отчёт о браке</button>
           </div>}
           {selected && !batch && <div className="card empty">Загружаем счётчик…</div>}
-          {!selected && <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>}
+          {!selected && <>
+            <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>
+            {insideTelegram && <BrowserLink className="link-button" pending={queue.length} />}
+          </>}
         </section>}
         {tab === 'summary' && <SummaryPanel key={summaryDuplicate?.defectCode ?? summaryDuplicate?.itemId ?? 'summary'} user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} initialBatch={summaryBatch} initialDuplicate={summaryDuplicate} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
         {tab === 'team' && user.role === 'admin' && <Team user={user} onOpenProfile={openProfile} />}
-        {tab === 'profile' && <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} />}
+        {tab === 'profile' && <>
+          <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} />
+          {insideTelegram && user.role === 'viewer' && <BrowserLink className="link-button" />}
+        </>}
       </main>
       <div className="dock">
         {tab === 'count' && batch && !full && !paused && requiresSerial && <div className="scan-reminder">
@@ -524,7 +561,9 @@ export default function Home() {
           setModal(undefined); setSummaryBatch(undefined); setSummaryView('corrections'); setTab('summary')
         }}><Clock3 size={17} /> История правок</button>
         <button className="link-button" onClick={() => setModal('create')}><Plus size={17} /> Новый счётчик</button>
+        {insideTelegram && <BrowserLink className="link-button" pending={queue.length} />}
       </div>
+      {insideTelegram && queue.length > 0 && <p className="muted" role="status">В этом окне ожидают отправки записи · {queue.length}. Они отправятся после восстановления связи.</p>}
     </Dialog>}
     {(modal === 'create' || (typeof modal === 'object' && 'edit' in modal)) && <CounterEditor edit={typeof modal === 'object' && 'edit' in modal ? modal.edit : undefined}
       onClose={() => setModal(undefined)} onSaved={async item => {

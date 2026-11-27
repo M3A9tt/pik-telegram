@@ -783,11 +783,11 @@ test('вход без загрузки SDK Telegram и внесение гото
   }
 })
 
-test('обычная ссылка предлагает открыть мини-приложение, админ входит с данными Telegram', async ({ page }) => {
+test('обычная ссылка предлагает вход в браузере, админ по-прежнему входит из мини-аппы', async ({ page }) => {
   await page.goto('/')
   const launch = page.getByRole('link', { name: 'Открыть в Telegram' })
   await expect(launch).toHaveAttribute('href', 'https://t.me/pik_test_bot?startapp')
-  await expect(page.getByText(/Если пользуетесь Telegram Web/)).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Войти через Telegram' })).toHaveAttribute('href', '/browser')
   expect((await page.request.get('/api/bootstrap')).status()).toBe(401)
 
   await open(page, 900100)
@@ -841,6 +841,9 @@ test('страница показывает диагностику через Te
       if (name === 'web_app_ready' && data === JSON.stringify('')) {
         document.documentElement?.setAttribute('data-native-ready', 'yes')
       }
+      if (name === 'web_app_open_link') {
+        document.documentElement?.setAttribute('data-browser-link', JSON.parse(data).url)
+      }
     } }
   })
   await page.goto('/', { waitUntil: 'domcontentloaded' })
@@ -849,6 +852,8 @@ test('страница показывает диагностику через Te
   await page.clock.fastForward(13000)
   await expect(page.getByText('«Пик» долго загружается')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Проверить соединение' })).toHaveAttribute('href', '/connection')
+  await page.getByRole('link', { name: 'Открыть в браузере' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-browser-link', 'http://localhost:4387/browser')
 })
 
 test('обычный оператор исправляет общий подсчёт, включая закрытую партию', async ({ page, browser }) => {
@@ -2165,6 +2170,7 @@ test('мастер получает выпуск цеха и включает р
     expect(sent[0]).toContain('За 11:00–13:00\nШтуки: годные 1')
     expect(sent[0]).toContain('С начала дня\nШтуки: годные 2')
     expect(sent[0]).toContain('Выпуск участка')
+    expect(sent[0]).toContain('https://pik-telegram.vercel.app/browser')
     const evening = await deliverWorkshopReport(db, new Date(date + 'T15:10:00Z'), send)
     expect(evening.sent).toBe(1)
     expect(sent[1]).toContain('Итоги дня')

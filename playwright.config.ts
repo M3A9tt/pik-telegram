@@ -4,6 +4,12 @@ const database = process.env.TEST_DATABASE_URL
 if (!database) throw new Error('Set TEST_DATABASE_URL to a separate test database')
 
 export const token = '123456:pik-local-integration-test'
+export const browserLoginTest = {
+  TELEGRAM_LOGIN_CLIENT_ID: '123456',
+  TELEGRAM_LOGIN_CLIENT_SECRET: 'local-test-only',
+  TELEGRAM_LOGIN_REDIRECT_URI: 'http://localhost:4387/api/telegram-login/callback',
+  PIK_LOCAL_HTTP: '1',
+}
 export default defineConfig({
   testDir: './tests',
   workers: 1,
@@ -22,7 +28,7 @@ export default defineConfig({
       TELEGRAM_BOT_USERNAME: 'pik_test_bot',
       PIK_ADMIN_TELEGRAM_ID: '900100',
       SESSION_SECRET: 'local-integration-only-session-secret-2026',
-      PIK_LOCAL_HTTP: '1',
+      ...browserLoginTest,
     },
   },
 })
