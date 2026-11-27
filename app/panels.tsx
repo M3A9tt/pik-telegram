@@ -9,6 +9,7 @@ import { cleanDefect, CorrectionReason, defectEntered, DefectGroupsFields, Defec
 import { Dialog } from './dialog'
 import { ItemSearch, RepairEditor } from './operations'
 import { SerialInput } from './serial'
+import { Workshop } from './workshop'
 import { CountHistory, ShiftHistory } from './shifts'
 
 type Person = Pick<Member, 'id' | 'name' | 'job'>
@@ -433,7 +434,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [pendingSwap, setPendingSwap] = useState(false)
   const [swapError, setSwapError] = useState('')
   const [revision, setRevision] = useState(0)
-  const [view, setView] = useState<'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items'>(initialView)
+  const [view, setView] = useState<'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'workshop'>(initialView)
   const [counter, setCounter] = useState(initialCounter ?? '')
   const [actor, setActor] = useState('')
   const [defectBatch, setDefectBatch] = useState(initialBatch)
@@ -448,7 +449,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [error, setError] = useState('')
   useEffect(() => { void api<Person[]>('members').then(setPeople).catch(() => {}) }, [])
   useEffect(() => {
-    if (view==='items') return
+    if (view==='items' || view === 'workshop') return
     let active = true
     const load = async () => {
       if (document.visibilityState === 'hidden') return
@@ -530,6 +531,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   return <section>
     <h1>Сводка</h1>
     <div className="summary-switch" role="group" aria-label="Вид сводки">
+      {user.role !== 'operator' && <button className="secondary" aria-pressed={view === 'workshop'} onClick={() => setView('workshop')}>Цех</button>}
       <button className="secondary" aria-pressed={view === 'count'} onClick={() => { setView('count'); setOffset(0) }}>Подсчёт и партии</button>
       <button className="secondary" aria-pressed={view === 'batch-total'} onClick={() => { setView('batch-total'); setOffset(0) }}>Итоги партий</button>
       <button className="secondary" aria-pressed={view === 'defects'} onClick={() => { setView('defects'); setOffset(0) }}>Отчёт о браке</button>
@@ -537,7 +539,8 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       <button className="secondary" aria-pressed={view === 'shift'} onClick={() => { setView('shift'); setOffset(0) }}>Смены</button>
       <button className="secondary" aria-pressed={view === 'items'} onClick={() => setView('items')}>Поиск изделия</button>
     </div>
-    {view!=='items' && <div className="filters card">
+    {view === 'workshop' && <Workshop counters={counters} />}
+    {view !== 'items' && view !== 'workshop' && <div className="filters card">
       <label>Счётчик<select aria-label="Счётчик" value={counter} onChange={event => { setCounter(event.target.value); setDefectBatch(undefined); setOffset(0) }}>
         <option value="">Все счётчики</option>{counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
@@ -556,8 +559,8 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       <button type="button" className="link-button" onClick={() => { setDefectBatch(undefined); setOffset(0) }}>Показать весь брак</button>
     </div>}
     {view === 'defects' && !defectOrderMode && <DefectLookup updated={updatedDefect} onEdit={setDefectCode} />}
-    {view!=='items' && error && <p role="alert" className="form-error">{error}</p>}
-    {view!=='items' && !state && !error && <p>Загружаем сводку…</p>}
+    {view !== 'items' && view !== 'workshop' && error && <p role="alert" className="form-error">{error}</p>}
+    {view !== 'items' && view !== 'workshop' && !state && !error && <p>Загружаем сводку…</p>}
     {state?.correctionReport && view === 'corrections' && <CountHistory report={state.correctionReport} offset={offset} setOffset={setOffset} />}
     {state && view === 'shift' && <ShiftHistory report={state.shifts} counter={counter} offset={offset} setOffset={setOffset} />}
     {state && view === 'batch-total' && <>

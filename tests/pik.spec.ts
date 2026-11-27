@@ -2,6 +2,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { Pool } from 'pg'
+import { deliverWorkshopReport, reportWindow } from '../lib/workshop-delivery'
 import { test, expect, type APIRequestContext, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { token } from '../playwright.config'
 import { monitorDefectPositions } from '../lib/defect-positions-schema.mjs'
@@ -1919,6 +1920,10 @@ test('поздний брак по серийному номеру возвра�
   const before: Summary = await (await page.request.get(summaryPath)).json()
   expect([before.good,before.defects,before.total]).toEqual([0,1,1])
   const workflow='/api/defects/'+encodeURIComponent(before.defectReports[0].code)+'/workflow'
+  const outdated = await operator.request.post(workflow, { data: { id: randomUUID(), revision: 0, status: 'inspection' } })
+  expect(outdated.status()).toBe(409)
+  expect((await outdated.json()).error).toContain('Открыта старая версия «Пика»')
+  expect(await (await operator.request.get(workflow.replace('/workflow', ''))).json()).toMatchObject({ workflowVersion: 0 })
   const repairPage = await operator.newPage()
   await repairPage.goto('/')
   await repairPage.locator('.counter-select select').selectOption(first.id)
@@ -2104,4 +2109,67 @@ test('подсказки и смешанный брак сохраняются �
     expect(fresh.map(item => item.subject).sort()).toEqual(['Крепление', 'Экран'])
   }
   await admin.close()
+})
+
+test('мастер получает выпуск цеха и включает рассылку, отчёт объединяет два периода', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  const operator = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'viewer', 'Мастер сборки')
+  await enroll(operator, admin.request, actor + 1, 'operator', 'Оператор сводки')
+  const counter: Counter = await (await admin.request.post('/api/counters', {
+    data: { name: 'Выпуск участка', target: null },
+  })).json()
+  const path = '/api/counters/' + counter.id
+  const { batch }: CountState = await (await admin.request.get(path)).json()
+  const events = [randomUUID(), randomUUID()]
+  for (const id of events) {
+    expect((await operator.request.post(path + '/actions', {
+      data: { id, kind: 'unit', batchId: batch.id, tappedAt: Date.now() },
+    })).ok()).toBeTruthy()
+  }
+  expect((await operator.request.post('/api/workshop/subscription', { data: { enabled: true } })).status()).toBe(403)
+  expect((await page.request.post('/api/workshop/deliver')).status()).toBe(401)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Цех', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Сводка цеха' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Открыть чат бота и нажать «Старт»' })).toHaveAttribute('href', 'https://t.me/pik_test_bot')
+  await page.getByRole('button', { name: 'Подключить рассылку' }).click()
+  await expect(page.getByRole('button', { name: 'Отключить рассылку' })).toBeVisible()
+
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  try {
+    const date = '2026-10-19'
+    await db.query('UPDATE events SET recorded_at=$2 WHERE id=$1', [events[0], date + 'T07:00:00Z'])
+    await db.query('UPDATE events SET recorded_at=$2 WHERE id=$1', [events[1], date + 'T09:00:00Z'])
+    const filters = new URLSearchParams({ counter: counter.id, from: date + 'T00:00:00+03:00', to: date + 'T13:00:00+03:00' })
+    const report = await page.request.get('/api/summary/workshop?' + filters)
+    expect(report.ok(), await report.text()).toBeTruthy()
+    expect(await report.json()).toMatchObject({
+      totals: { good: 2, defects: 0, closed: 0 },
+      counters: [{ id: counter.id, good: 2 }],
+      people: [{ name: 'Оператор сводки', good: 2 }],
+    })
+    expect(reportWindow(new Date('2026-10-24T10:00:00Z'))).toBeUndefined()
+    const sent: string[] = []
+    const send = async (id: string, body: string) => {
+      expect(id).toBe(String(actor))
+      sent.push(body)
+      return 'sent' as const
+    }
+    const slot = new Date(date + 'T10:01:00Z')
+    const attempts = await Promise.all([deliverWorkshopReport(db, slot, send), deliverWorkshopReport(db, slot, send)])
+    expect(attempts.reduce((total, attempt) => total + attempt.sent, 0)).toBe(1)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toContain('За 11:00–13:00\nШтуки: годные 1')
+    expect(sent[0]).toContain('С начала дня\nШтуки: годные 2')
+    expect(sent[0]).toContain('Выпуск участка')
+    const evening = await deliverWorkshopReport(db, new Date(date + 'T15:10:00Z'), send)
+    expect(evening.sent).toBe(1)
+    expect(sent[1]).toContain('Итоги дня')
+  } finally {
+    await db.end()
+    await Promise.all([admin.close(), operator.close()])
+  }
 })

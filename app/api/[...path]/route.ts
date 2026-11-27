@@ -13,6 +13,8 @@ import { reportLateDefect, searchItems, transitionRepair } from '../../../lib/re
 import { ensureRepairSchema } from '../../../lib/repair-readiness'
 import { exportShift, shiftFiles } from '../../../lib/shift-export'
 import { profile } from '../../../lib/profiles'
+import { deliverWorkshopReport, validWorkshopScheduler } from '../../../lib/workshop-delivery'
+import { workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
 import { recordShift, shiftReport, shiftState } from '../../../lib/shifts'
 import { shiftKinds, type Member, type Role } from '../../../lib/types'
@@ -86,6 +88,11 @@ async function handle(request: NextRequest, context: Context) {
         SELECT 1 FROM members, defect_workflow, defect_accounting_exclusions, defect_list_ranges, defect_list_positions, item_serial_edits, defect_position_serials WHERE false
       `)
       return json({ status: 'ok' })
+    }
+
+    if (route === 'workshop/deliver' && method === 'POST') {
+      if (!await validWorkshopScheduler(request.headers.get('authorization'))) throw new HttpError(401, 'Недействительный запрос расписания.')
+      return json(await deliverWorkshopReport(database()))
     }
 
     if (route === 'auth' && method === 'POST') {
@@ -195,9 +202,13 @@ async function handle(request: NextRequest, context: Context) {
     }
 
     if (path[0] === 'defects' && path[2] === 'workflow' && path.length === 3 && method === 'POST') {
-      const input = z.object({ id, revision: quantity, status:z.enum(['repair','good']),
+      const input = z.object({ id, revision: quantity, status:z.enum(['repair','good','inspection','scrapped']),
         assignee:z.string().regex(/^\d{1,20}$/).optional(),comment:z.string().trim().max(240).default('') }).parse(await body(request))
-      return json(await transaction(async client => transitionRepair(client,allow(await member(client,identity.id,true),'operator'),path[1],input)))
+      const { status } = input
+      if (status === 'inspection' || status === 'scrapped') {
+        throw new HttpError(409, 'Открыта старая версия «Пика». Закройте окно целиком и снова откройте приложение из Telegram.')
+      }
+      return json(await transaction(async client => transitionRepair(client,allow(await member(client,identity.id,true),'operator'),path[1],{ ...input, status })))
     }
 
     if (path[0] === 'shifts' && path[2] === 'export' && path.length === 3 && method === 'GET') {
@@ -228,6 +239,30 @@ async function handle(request: NextRequest, context: Context) {
           return editDefect(client, editor, path[1], input)
         }))
       }
+    }
+
+    if (route === 'workshop/subscription' && (method === 'GET' || method === 'POST')) {
+      if (user.role === 'operator') throw new HttpError(403, 'Рассылку могут подключить мастера и администраторы.')
+      if (method === 'POST') {
+        const { enabled } = z.object({ enabled: z.boolean() }).parse(await body(request))
+        if (enabled) await db.query('INSERT INTO workshop_subscribers(member_id) VALUES ($1) ON CONFLICT DO NOTHING', [user.id])
+        else await db.query('DELETE FROM workshop_subscribers WHERE member_id=$1', [user.id])
+      }
+      const { rows: [subscription] } = await db.query<{ lastDelivery: string | null }>(`
+        SELECT (SELECT state FROM workshop_deliveries d WHERE d.member_id=s.member_id ORDER BY day DESC,hour DESC LIMIT 1)
+          AS "lastDelivery" FROM workshop_subscribers s WHERE s.member_id=$1
+      `, [user.id])
+      return json({ enabled: Boolean(subscription), bot: telegramBotUsername(), lastDelivery: subscription?.lastDelivery })
+    }
+
+    if (route === 'summary/workshop' && method === 'GET') {
+      if (user.role === 'operator') throw new HttpError(403, 'Сводку цеха могут открыть мастера и администраторы.')
+      const input = z.object({
+        from: z.iso.datetime({ offset: true }), to: z.iso.datetime({ offset: true }), counter: id.optional(),
+      }).parse(Object.fromEntries(request.nextUrl.searchParams))
+      const interval = Date.parse(input.to) - Date.parse(input.from)
+      if (interval <= 0 || interval > 32 * 86_400_000) throw new HttpError(400, 'Выберите период до 32 дней.')
+      return json(await workshopReport(db, input))
     }
 
     if (route === 'summary' && method === 'GET') {

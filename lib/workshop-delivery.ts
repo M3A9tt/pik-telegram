@@ -1,0 +1,136 @@
+import { createPublicKey, verify } from 'node:crypto'
+import type { Pool } from 'pg'
+import { workshopReport } from './workshop'
+import type { WorkshopReport, WorkshopTotals } from './types'
+
+const issuer = 'https://token.actions.githubusercontent.com'
+const workflow = 'M3A9tt/pik-telegram/.github/workflows/workshop-reports.yml@refs/heads/main'
+const audience = 'pik-workshop-reports'
+
+export async function validWorkshopScheduler(header: string | null) {
+  try {
+    const token = /^Bearer ([A-Za-z0-9_.-]{1,12000})$/.exec(header ?? '')?.[1]
+    if (!token) return false
+    const [head, body, signature, extra] = token.split('.')
+    if (!head || !body || !signature || extra) return false
+    const { alg, kid } = JSON.parse(Buffer.from(head, 'base64url').toString())
+    const claims = JSON.parse(Buffer.from(body, 'base64url').toString())
+    const now = Math.floor(Date.now() / 1000)
+    if (alg !== 'RS256' || typeof kid !== 'string' || claims.iss !== issuer || claims.aud !== audience ||
+        claims.repository_id !== '1463880082' || claims.workflow_ref !== workflow ||
+        !['schedule', 'workflow_dispatch'].includes(claims.event_name) ||
+        !Number.isFinite(claims.exp) || claims.exp <= now || !Number.isFinite(claims.nbf) || claims.nbf > now) return false
+    const keys = await fetch(issuer + '/.well-known/jwks', { signal: AbortSignal.timeout(5000) })
+    if (!keys.ok) return false
+    const { keys: entries } = await keys.json()
+    const key = entries.find((entry: { kid: string; kty: string }) => entry.kid === kid && entry.kty === 'RSA')
+    return Boolean(key && verify('RSA-SHA256', Buffer.from(head + '.' + body), createPublicKey({ key, format: 'jwk' }),
+      Buffer.from(signature, 'base64url')))
+  } catch {
+    return false
+  }
+}
+
+const hours = [11, 13, 16, 18]
+const moscowOffset = 3 * 3_600_000
+const format = new Intl.NumberFormat('ru-RU')
+const units = (n: number) => format.format(n)
+
+export function reportWindow(now: Date) {
+  const moscow = new Date(now.getTime() + moscowOffset)
+  if (moscow.getUTCDay() === 0 || moscow.getUTCDay() === 6) return
+  const minute = moscow.getUTCHours() * 60 + moscow.getUTCMinutes()
+  // Delayed scheduler runs can still send the original, fixed-time report.
+  const index = hours.findIndex(hour => minute >= hour * 60 && minute < hour * 60 + 50)
+  if (index < 0) return
+  const day = moscow.toISOString().slice(0, 10)
+  const at = (hour: number) => new Date(Date.parse(day + 'T00:00:00+03:00') + hour * 3_600_000).toISOString()
+  return { day, hour: hours[index], previous: hours[index - 1] ?? 0, start: at(0), from: at(hours[index - 1] ?? 0), to: at(hours[index]) }
+}
+
+const time = (hour: number) => String(hour).padStart(2, '0') + ':00'
+function figures(totals: WorkshopTotals) {
+  return [
+    `Штуки: годные ${units(totals.good)} · брак ${units(totals.defects)}`,
+    ...(totals.setsGood || totals.setsDefects ? [`Комплекты: годные ${units(totals.setsGood)} · брак ${units(totals.setsDefects)}`] : []),
+    `Закрыто партий: ${units(totals.closed)}`,
+  ].join('\n')
+}
+
+export function workshopMessage(window: NonNullable<ReturnType<typeof reportWindow>>, interval: WorkshopReport, daily: WorkshopReport) {
+  const date = window.day.split('-').reverse().join('.')
+  const recent = new Map(interval.counters.map(counter => [counter.id, counter]))
+  const byCounter = daily.counters.slice(0, 8).map(counter => {
+    const current = recent.get(counter.id)
+    const counts = (values?: WorkshopTotals) => {
+      const pieces = `${units(values?.good ?? 0)}/${units(values?.defects ?? 0)}`
+      return counter.setsGood || counter.setsDefects
+        ? pieces + `, комплекты ${units(values?.setsGood ?? 0)}/${units(values?.setsDefects ?? 0)}`
+        : pieces
+    }
+    return `${counter.name}
+  Интервал ${counts(current)} · день ${counts(counter)}`
+  })
+  return [`Пик · ${window.hour === 18 ? 'Итоги дня' : 'Сводка цеха'} · ${date}, ${time(window.hour)} МСК`,
+    `За ${time(window.previous)}–${time(window.hour)}
+${figures(interval.totals)}`,
+    `С начала дня
+${figures(daily.totals)}`,
+    ...(byCounter.length ? ['По счётчикам · годные/брак\n' + byCounter.join('\n') +
+      (daily.counters.length > byCounter.length ? `
+Ещё счётчиков: ${daily.counters.length - byCounter.length}` : '')] : []),
+  ].join('\n\n')
+}
+
+export async function deliverWorkshopReport(db: Pool, now = new Date(), send = telegramSend) {
+  const window = reportWindow(now)
+  if (!window) return { sent: 0, retry: 0, blocked: 0, uncertain: 0 }
+  const { rows: recipients } = await db.query<{ id: string }>(`
+    SELECT s.member_id AS id FROM workshop_subscribers s JOIN members m ON m.id=s.member_id
+    WHERE m.active AND m.role IN ('admin','viewer') AND NOT EXISTS (
+      SELECT FROM workshop_deliveries d WHERE d.member_id=s.member_id AND d.day=$1 AND d.hour=$2 AND d.state<>'retry'
+    ) ORDER BY s.member_id
+  `, [window.day, window.hour])
+  const stats = { sent: 0, retry: 0, blocked: 0, uncertain: 0 }
+  if (!recipients.length) return stats
+  const report = { from: window.start, to: window.to }
+  const [daily, interval] = await Promise.all([
+    workshopReport(db, report),
+    window.previous ? workshopReport(db, { ...report, from: window.from }) : undefined,
+  ])
+  const text = workshopMessage(window, interval ?? daily, daily)
+  for (let offset = 0; offset < recipients.length; offset += 10) {
+    await Promise.all(recipients.slice(offset, offset + 10).map(async ({ id }) => {
+      const key = [window.day, window.hour, id]
+      const claimed = await db.query(`
+        INSERT INTO workshop_deliveries(day,hour,member_id,state)
+        SELECT $1,$2,$3,'sending' WHERE EXISTS (
+          SELECT FROM workshop_subscribers s JOIN members m ON m.id=s.member_id
+          WHERE s.member_id=$3 AND m.active AND m.role IN ('admin','viewer')
+        )
+        ON CONFLICT (day,hour,member_id) DO UPDATE SET state='sending',updated_at=now()
+        WHERE workshop_deliveries.state='retry' RETURNING member_id
+      `, key)
+      if (!claimed.rowCount) return
+      const result = await send(id, text).catch(() => 'uncertain' as const)
+      await db.query('UPDATE workshop_deliveries SET state=$4,updated_at=now() WHERE day=$1 AND hour=$2 AND member_id=$3',
+        [...key, result])
+      stats[result]++
+    }))
+  }
+  return stats
+}
+
+async function telegramSend(chat: string, text: string): Promise<'sent' | 'retry' | 'blocked' | 'uncertain'> {
+  const token = process.env.TELEGRAM_BOT_TOKEN
+  if (!token) throw new Error('TELEGRAM_BOT_TOKEN is missing')
+  const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(6000),
+    body: JSON.stringify({ chat_id: chat, text }),
+  })
+  const result = await response.json()
+  if (result.ok === true) return 'sent'
+  if (result.error_code === 403 || result.error_code === 400) return 'blocked'
+  if (result.error_code === 429) return 'retry'
+  return 'uncertain'
+}

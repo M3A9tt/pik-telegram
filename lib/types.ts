@@ -104,3 +104,11 @@ export type ProfileView = {
   totals: Pick<Summary, 'good' | 'defects' | 'closed' | 'sets'>
   shift: Shift | null; activity: ProfileActivity[]; more: boolean
 }
+
+export type WorkshopTotals = { good: number; defects: number; setsGood: number; setsDefects: number; closed: number }
+export type WorkshopReport = {
+  totals: WorkshopTotals
+  counters: (WorkshopTotals & { id: string; name: string })[]
+  people: (WorkshopTotals & { id: string; name: string; job: string })[]
+  active: { id: string; name: string; job: string; startedAt: string; onBreakSince: string | null }[]
+}

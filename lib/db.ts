@@ -59,7 +59,7 @@ export async function currentBatch(db: PoolClient, counterId: string, actorId?: 
 export async function countState(db: Pool | PoolClient, counterId: string, actor: Member): Promise<CountState> {
   const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; shiftTotals: ShiftCounts | null }>(`
     WITH scoped_batches AS (
-      SELECT id, mode, closed_at FROM batches WHERE counter_id=$1 AND deleted_at IS NULL
+      SELECT id, counter_id, mode, closed_at FROM batches WHERE counter_id=$1 AND deleted_at IS NULL
     ), contributions AS (
       ${countContributionsSql}
     ), current_shift AS (
