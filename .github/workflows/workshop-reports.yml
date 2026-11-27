@@ -1,0 +1,20 @@
+name: Сводки цеха
+on:
+  schedule:
+    - cron: '0,10,20 8,10,13,15 * * 1-5'
+  workflow_dispatch:
+permissions:
+  id-token: write
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Отправить сводку мастерам
+        env:
+          REPORT_ENDPOINT: https://pik-telegram.vercel.app/api/workshop/deliver
+        run: |
+          set -euo pipefail
+          token="$(curl -fsS --connect-timeout 10 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=pik-workshop-reports" | jq -er .value)"
+          echo "::add-mask::$token"
+          curl -fsS --max-time 65 -X POST -H "Authorization: Bearer $token" "$REPORT_ENDPOINT"
