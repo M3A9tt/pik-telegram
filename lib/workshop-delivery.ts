@@ -123,6 +123,25 @@ export async function deliverWorkshopReport(db: Pool, now = new Date(), send = t
   return stats
 }
 
+/** За 20 минут до конца смены по расписанию — одно напоминание в бот тем, у кого смена ещё открыта. */
+export async function remindShiftEnds(db: Pool, send = telegramSend) {
+  const { rows } = await db.query<{ id: string; actor: string; planned_end: Date }>(`
+    UPDATE shifts s SET reminded_for = s.planned_end FROM members m
+    WHERE m.id = s.actor AND m.active AND s.ended_at IS NULL
+      AND s.planned_end > now() AND s.planned_end <= now() + interval '20 minutes'
+      AND s.reminded_for IS DISTINCT FROM s.planned_end
+    RETURNING s.id, s.actor, s.planned_end
+  `)
+  let sent = 0
+  for (const shift of rows) {
+    const end = shift.planned_end.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' })
+    const result = await send(shift.actor, `Смена закроется в ${end}.\n\nЕщё работаете — откройте «Пик» и нажмите «Ещё час». ` +
+      'Если считаете в последние 10 минут смены, она продлится сама.').catch(() => 'uncertain' as const)
+    if (result === 'sent') sent++
+  }
+  return sent
+}
+
 async function telegramSend(chat: string, text: string): Promise<'sent' | 'retry' | 'blocked' | 'uncertain'> {
   const token = process.env.TELEGRAM_BOT_TOKEN
   if (!token) throw new Error('TELEGRAM_BOT_TOKEN is missing')

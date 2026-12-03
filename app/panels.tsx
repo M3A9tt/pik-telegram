@@ -3,14 +3,15 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowDown, ArrowUp, Clipboard, Pencil, Plus, UserRound } from 'lucide-react'
 import { ApiError, api, message } from '../lib/client'
-import { repairStatuses, counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type DefectTicket, type DuplicateItem, type Counter, type JoinRequest, type Member, type Role, type Summary } from '../lib/types'
+import { repairStatuses, counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type DefectTicket, type DuplicateItem, type Counter, type JoinRequest, type Member, type Role, type ShiftSchedule, type ShiftState, type Summary } from '../lib/types'
 
 import { cleanDefect, CorrectionReason, defectEntered, DefectGroupsFields, DefectPicker, useDefectGroups } from './defect-entry'
 import { Dialog } from './dialog'
 import { ItemSearch, RepairEditor } from './operations'
 import { SerialInput } from './serial'
 import { Workshop } from './workshop'
-import { CountHistory, ShiftHistory } from './shifts'
+import { CountHistory, ShiftHistory, ShiftScheduleForm } from './shifts'
+import { useZones, workZones, ZonesAdmin } from './zones'
 
 type Person = Pick<Member, 'id' | 'name' | 'job'>
 
@@ -158,13 +159,14 @@ export function CounterEditor({ edit, onClose, onSaved }: {
   const [mode, setMode] = useState<CounterMode>(edit?.mode ?? 'batch')
   const byBatch = mode === 'batch'
   const [bulk, setBulk] = useState(false)
+  const zones = workZones(useZones()).filter(zone => zone.kind !== 'repair')
   const requestId = useRequestId()
   return <Dialog title={edit ? 'Настройки счётчика' : 'Новый счётчик'} onClose={onClose}>
     <form className="form" onSubmit={event => {
       const values = new FormData(event.currentTarget)
       void form.run(event, async () => {
         const input = { name: values.get('name'), target: byBatch ? Number(values.get('target')) : null,
-          scanReminder: values.has('scanReminder') }
+          scanReminder: values.has('scanReminder'), ...(values.has('zoneId') && { zoneId: String(values.get('zoneId')) || null }) }
         if (bulk) {
           const names = String(values.get('names')).split(/\r?\n/).map(name => name.trim()).filter(Boolean)
           if (names.length < 2 || names.length > 25) throw new ApiError(400, 'Укажите от 2 до 25 названий, каждое с новой строки.')
@@ -184,6 +186,10 @@ export function CounterEditor({ edit, onClose, onSaved }: {
         : <label>Название счётчика<input name="name" maxLength={80} defaultValue={edit?.name} required /></label>}
       {!edit && <label>Режим подсчёта<select value={mode} onChange={event => setMode(event.target.value as CounterMode)}>
         <option value="batch">По партиям</option><option value="piece">Поштучно</option><option value="set">Комплектами</option>
+      </select></label>}
+      {zones.length > 0 && !bulk && <label>Позиция<select name="zoneId" defaultValue={edit?.zone_id ?? ''}>
+        <option value="">Без позиции</option>
+        {zones.map(zone => <option key={zone.id} value={zone.id}>{zone.code} · {zone.name}</option>)}
       </select></label>}
       {byBatch && <label>{edit ? 'Норма для следующих партий' : 'Всего штук в партии'}<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit?.target ?? 100} required /></label>}
       <label className="check"><input type="checkbox" name="scanReminder" defaultChecked={edit?.scan_reminder} />
@@ -682,8 +688,10 @@ export function Team({ user, onOpenProfile }: { user: Member; onOpenProfile: (id
   const [application, setApplication] = useState<JoinRequest>()
   const [copied, setCopied] = useState(false)
   const [edit, setEdit] = useState<Member>()
+  const [schedule, setSchedule] = useState<ShiftSchedule>()
   useEffect(() => {
     void api<Member[]>('members').then(setMembers).catch(problem => setError(message(problem)))
+    if (user.role === 'admin') void api<ShiftState>('shift').then(state => setSchedule(state.schedule)).catch(() => {})
     const loadRequests = () => {
       if (document.visibilityState !== 'hidden') {
         void api<JoinRequest[]>('join-requests').then(setRequests).catch(problem => setError(message(problem)))
@@ -745,6 +753,10 @@ export function Team({ user, onOpenProfile }: { user: Member; onOpenProfile: (id
     {edit && <MemberEditor user={user} member={edit} onClose={() => setEdit(undefined)} onSaved={updated => {
       setMembers(current => current.map(item => item.id === updated.id ? updated : item))
       setEdit(undefined)
+    }} />}
+    {user.role === 'admin' && <ZonesAdmin />}
+  {user.role === 'admin' && <ShiftScheduleForm schedule={schedule} onSave={async value => {
+      setSchedule(await api<ShiftSchedule>('shift/schedule', 'PATCH', value))
     }} />}
   </section>
 }

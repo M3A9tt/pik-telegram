@@ -1,0 +1,35 @@
+-- Позиции цеха. Как и рабочий день, применяется при каждом migrate без номера.
+-- kind: что считается на позиции. В итог цеха («готово») входят только output и test,
+-- поэтому панели малого конвейера (pretest) не считаются дважды — их итог даёт «Тест».
+CREATE TABLE IF NOT EXISTS zones (
+  id text PRIMARY KEY,
+  code text NOT NULL UNIQUE CHECK (char_length(code) BETWEEN 1 AND 6),
+  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 60),
+  kind text NOT NULL CHECK (kind IN ('intake','blanks','output','pretest','test','packing','repair','other')),
+  repair_zone text REFERENCES zones(id),
+  position integer NOT NULL DEFAULT 0,
+  archived boolean NOT NULL DEFAULT false
+);
+INSERT INTO zones (id, code, name, kind, position) VALUES
+  ('gate', 'ШЛ', 'Шлюз', 'intake', 10),
+  ('blanks', 'ЗГ', 'Зона заготовок', 'blanks', 20),
+  ('big-repair', 'БК·Р', 'Ремонт · большой', 'repair', 31),
+  ('big', 'БК', 'Большой конвейер', 'output', 30),
+  ('small-repair', 'МК·Р', 'Ремонт · малый', 'repair', 41),
+  ('small', 'МК', 'Малый конвейер', 'pretest', 40),
+  ('test', 'ТС', 'Тест', 'test', 50),
+  ('grey', 'СЗ', 'Серая зона', 'packing', 60)
+ON CONFLICT DO NOTHING;
+-- Брак конвейеров — в их ремонт; брак Теста — в ремонт малого конвейера.
+UPDATE zones SET repair_zone = 'big-repair' WHERE id = 'big' AND repair_zone IS NULL;
+UPDATE zones SET repair_zone = 'small-repair' WHERE id IN ('small', 'test') AND repair_zone IS NULL;
+
+ALTER TABLE counters ADD COLUMN IF NOT EXISTS zone_id text REFERENCES zones(id);
+ALTER TABLE shifts ADD COLUMN IF NOT EXISTS zone_id text REFERENCES zones(id);
+CREATE TABLE IF NOT EXISTS shift_zones (
+  shift_id uuid NOT NULL REFERENCES shifts(id),
+  zone_id text NOT NULL REFERENCES zones(id),
+  started_at timestamptz NOT NULL,
+  PRIMARY KEY (shift_id, started_at)
+);
+CREATE INDEX IF NOT EXISTS counters_zone ON counters(zone_id);

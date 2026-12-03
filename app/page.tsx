@@ -4,7 +4,7 @@ import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, BarChart3, Barcode, ChevronDown, CircleAlert, Clock3, ExternalLink, Layers3, MoreHorizontal, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
-import type { Batch, BatchClosure, CountEdit, CountState, Counter, CounterTotals, DefectDetails, DuplicateItem, JoinForm, Kind, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
+import type { Batch, BatchClosure, CountEdit, CountState, Counter, CounterTotals, DefectDetails, DuplicateItem, JoinForm, Kind, Lunch, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
 import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
 import { SerialCountEditor } from './serial'
 import { Profile } from './profile'
@@ -12,6 +12,7 @@ import { acknowledgeAction, completeAction, loadActions, saveAction, type Reject
 import { ActionJournal, PickDefectTap } from './operations'
 import { Dialog } from './dialog'
 import { ShiftPanel } from './shifts'
+import { useZones } from './zones'
 import { browserPath } from '../lib/site'
 
 type Tab = 'count' | 'summary' | 'team' | 'profile'
@@ -63,6 +64,7 @@ export default function Home() {
   const [retrying, setRetrying] = useState(false)
   const [modal, setModal] = useState<'create' | 'countActions' | { edit: Counter } | { correction: CountEdit; counterId: string; kind: 'edit' | 'add' | 'fill' } | { item: string; batch: string; serial?: string } | { scan: string } | { closing: Batch } | { defectHistory: Counter }>()
   const [clock, setClock] = useState(() => Date.now())
+  const zones = useZones()
   const launchData = useRef('')
   const connectAttempt = useRef(0)
   const queueRef = useRef<Queued[]>([])
@@ -121,6 +123,21 @@ export default function Home() {
       setFatal(message(error))
     }
   }, [refresh])
+
+  // Тема: «Маркировка» (светлая) или «Прибор» (тёмная) — как в Telegram, если человек не закрепил свою.
+  useEffect(() => {
+    const app = window.Telegram?.WebApp
+    const apply = () => {
+      let saved: string | null = null
+      try { saved = localStorage.getItem('pik-theme') } catch {}
+      const theme = saved === 'light' || saved === 'dark' ? saved
+        : app?.colorScheme ?? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+      document.documentElement.dataset.theme = theme
+    }
+    apply()
+    app?.onEvent?.('themeChanged', apply)
+    return () => app?.offEvent?.('themeChanged', apply)
+  }, [loadTelegramSdk])
 
   useEffect(() => {
     const notice = document.getElementById('pik-startup-help')
@@ -307,18 +324,50 @@ export default function Home() {
     return () => { active = false; clearInterval(timer) }
   }, [canTrackShift, tab])
 
-  function markShift(kind: ShiftKind, expected: string | null) {
+  function markShift(kind: ShiftKind, expected: string | null, at?: number, zoneId?: string, lunch?: Lunch | null) {
     if (!queueReady || !user || !shift || projectShift(shift, queueRef.current, user).version !== expected) {
       notify({ text: 'Состояние смены изменилось. Повторите действие.', tone: 'error' })
       return
     }
-    const tappedAt = Date.now()
+    const tappedAt = Math.min(at ?? Date.now(), Date.now())
     shiftVersion.current++
-    setClock(tappedAt)
+    setClock(Date.now())
     setShiftError('')
-    persist([...queueRef.current, { id: crypto.randomUUID(), kind, expected, tappedAt }])
+    persist([...queueRef.current, { id: crypto.randomUUID(), kind, expected, tappedAt, ...(zoneId && { zoneId }), ...(lunch !== undefined && { lunch }) }])
     void drain()
   }
+
+  async function moveShift(zoneId: string) {
+    shiftVersion.current++
+    try { setShift(await api<ShiftState>('shift/zone', 'POST', { zoneId })) }
+    catch (error) { notify({ text: message(error), tone: 'error' }) }
+  }
+
+  async function extendShift(minutes: number) {
+    shiftVersion.current++
+    try {
+      setShift(await api<ShiftState>('shift/extend', 'POST', { minutes }))
+      notify({ text: minutes === 60 ? 'Смена продлена на час.' : `Смена продлена на ${minutes} мин.`, tone: 'info' })
+    } catch (error) {
+      notify({ text: message(error), tone: 'error' })
+    }
+  }
+
+  // За компьютером: пробел — то же, что нажать плиту «+1» (если фокус не в поле и не открыто окно).
+  useEffect(() => {
+    if (tab !== 'count') return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.code !== 'Space' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, select, textarea, button, a, [contenteditable="true"]') || document.querySelector('dialog[open]')) return
+      const pad = document.querySelector<HTMLButtonElement>('.actions > .tap')
+      if (!pad || pad.disabled) return
+      event.preventDefault()
+      pad.click()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [tab])
 
   function selectCounter(id: string) {
     setCounter(id)
@@ -326,7 +375,8 @@ export default function Home() {
   }
 
   function add(kind: Kind, batchId: string, itemId?: string, report?: DefectDetails, closure?: BatchClosure, serial?: string) {
-    if (!queueReady || !counterId || !states[counterId] || !shift || !user || onBreak(projectShift(shift, queueRef.current, user))) return
+    if (!queueReady || !counterId || !states[counterId] || !shift || !user || onBreak(projectShift(shift, queueRef.current, user)) ||
+      projectShift(shift, queueRef.current, user).last?.endedAt !== null) return
     const view = projected(states[counterId], queueRef.current, counterId)
     const pendingClose = queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId && entry.kind === 'close')
     if (pendingClose || view.batch.id !== batchId) return
@@ -373,7 +423,10 @@ export default function Home() {
   const paused = onBreak(shiftView)
   const shiftPending = queue.some(item => !('counter' in item))
   const breaks = timerBreaks(view?.breaks ?? [], shiftView?.last?.breaks ?? [], shiftPending)
-  const countBlocked = !queueReady || !shiftView || paused
+  const shiftOpen = shiftView?.last?.endedAt === null
+  const myZone = shiftView?.last?.endedAt === null ? zones?.find(item => item.id === shiftView.last!.zoneId) : undefined
+  const zoneCodes = new Map((zones ?? []).map(item => [item.id, item.code]))
+  const countBlocked = !queueReady || !shiftView || paused || !shiftOpen
   const requiresSerial = Boolean(view?.scanReminder)
   const canAdjust = user && user.role !== 'viewer'
   const canEdit = Boolean(user && (user.role === 'admin' ||
@@ -404,6 +457,10 @@ export default function Home() {
   return <div className="shell">
     {loadTelegramSdk && <Script src="https://telegram.org/js/telegram-web-app.js" strategy="afterInteractive" onReady={() => {
       const readyData = telegramLaunchData()
+      const scheme = window.Telegram?.WebApp?.colorScheme
+      let saved: string | null = null
+      try { saved = localStorage.getItem('pik-theme') } catch {}
+      if (scheme && saved !== 'light' && saved !== 'dark') document.documentElement.dataset.theme = scheme
       if (readyData && readyData !== launchData.current) void connect()
       else notifyTelegramReady(readyData)
     }} />}
@@ -456,10 +513,15 @@ export default function Home() {
         {tab === 'count' && <section>
           <h1 className="sr-only">Подсчёт</h1>
           <ShiftPanel state={shiftView} clock={clock}
-            error={shiftError} pending={shiftPending} onMark={markShift} />
+            error={shiftError} pending={shiftPending} onMark={markShift} onExtend={extendShift} onMove={moveShift} />
           {selected ? <div className="counter-select">
             <label><span className="sr-only">Счётчик</span><Layers3 size={19} /><select value={selected.id} onChange={event => selectCounter(event.target.value)}>
-              {counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              {myZone && counters.some(item => item.zone_id === myZone.id)
+                ? <><optgroup label={`Моя позиция · ${myZone.code}`}>{counters.filter(item => item.zone_id === myZone.id)
+                    .map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</optgroup>
+                  <optgroup label="Другие">{counters.filter(item => item.zone_id !== myZone.id)
+                    .map(item => <option key={item.id} value={item.id}>{zoneCodes.get(item.zone_id ?? '') ? `${zoneCodes.get(item.zone_id!)} · ` : ''}{item.name}</option>)}</optgroup></>
+                : counters.map(item => <option key={item.id} value={item.id}>{zoneCodes.get(item.zone_id ?? '') ? `${zoneCodes.get(item.zone_id!)} · ` : ''}{item.name}</option>)}
             </select><ChevronDown size={16} /></label>
             {mayConfigure && <button className="icon-button" aria-label="Настройки счётчика" onClick={() => setModal({ edit: selected })}><Settings2 size={20} /></button>}
             {batch && <button className="count-actions-button" aria-label="Действия" onClick={() => setModal('countActions')}>
@@ -477,7 +539,7 @@ export default function Home() {
               </button>}
             <div className="count-details"><span>{target === null ? 'Всего' : 'Годные'} <b>{target === null ? total : batch.good}</b></span><span>Брак <b className="warning">{batch.defects}</b></span></div>
             <div className="last-addition">
-              <UserRound size={17} />
+              {lastAddition ? <span className="avatar" aria-hidden>{lastAddition.name.trim()[0]?.toUpperCase()}</span> : <UserRound size={17} />}
               {lastAddition ? <div>
                 <span>Последним добавил</span>
                 <b>{lastAddition.name}</b>
@@ -519,10 +581,15 @@ export default function Home() {
           <button className="defect-action" disabled={countBlocked || !batch.lastItem || batch.lastItemDefect || pendingClose}
             onClick={() => batch.lastItem && setModal({ item: batch.lastItem, batch: batch.id, serial: batch.lastItemSerial ?? undefined })}><CircleAlert size={19} /> Брак</button>
           {paused
-            ? <button className="primary tap" disabled>Подсчёт на паузе</button>
+            ? <button className="primary tap" disabled>Обед · подсчёт на паузе</button>
+            : shiftView && !shiftOpen
+            ? <button className="primary tap" disabled>Начните смену, чтобы считать</button>
             : full
             ? <button className="primary tap" disabled={countBlocked || pendingHere} onClick={() => requestClose(batch)}><Layers3 size={24} />{pendingHere ? 'Сохраняем…' : 'Закрыть партию'}</button>
-            : <button className="primary tap" disabled={countBlocked || pendingClose} onClick={() => add('unit', batch.id)}><Plus size={26} />{sets ? '1 комплект' : '1 штука'}</button>}
+            : <button className={'primary tap' + (requiresSerial ? ' tap-serial' : '')} disabled={countBlocked || pendingClose} onClick={() => add('unit', batch.id)}>
+              <span className="tap-main"><Plus size={26} />{sets ? '1 комплект' : '1 штука'}</span>
+              {requiresSerial && <small className="tap-hint">сканировать или ввести 7 цифр</small>}
+            </button>}
         </div>}
         <nav aria-label="Разделы">
           {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => { setSummaryDuplicate(undefined); setTab('count') }}><ScanLine size={21} />Подсчёт</button>}

@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -13,11 +14,12 @@ import { reportLateDefect, searchItems, transitionRepair } from '../../../lib/re
 import { ensureRepairSchema } from '../../../lib/repair-readiness'
 import { exportShift, shiftFiles } from '../../../lib/shift-export'
 import { profile } from '../../../lib/profiles'
-import { deliverWorkshopReport, validWorkshopScheduler } from '../../../lib/workshop-delivery'
+import { deliverWorkshopReport, remindShiftEnds, validWorkshopScheduler } from '../../../lib/workshop-delivery'
 import { workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
-import { recordShift, shiftReport, shiftState } from '../../../lib/shifts'
-import { shiftKinds, type Member, type Role } from '../../../lib/types'
+import { listZones, moveShift, saveZone } from '../../../lib/zones'
+import { extendShift, recordShift, setSchedule, settleShifts, shiftReport, shiftState } from '../../../lib/shifts'
+import { shiftKinds, zoneKinds, type Member, type Role } from '../../../lib/types'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -32,6 +34,7 @@ const quantity = z.number().int().min(0).max(2_147_483_647)
 const countValues = z.object({ label, target: target.nullable(), good: quantity, defects: quantity })
 const role = z.enum(['admin', 'operator', 'viewer'])
 const todayCutoff = Date.UTC(2020, 0, 1)
+const zoneId = z.string().min(1).max(40)
 const tapTime = z.number().int().min(todayCutoff).max(8_640_000_000_000_000)
 const defectType = z.string().trim().min(1).max(300)
 const defectReport = z.object({ subject: text, detail: z.string().trim().min(1).max(300) })
@@ -44,6 +47,10 @@ const action = z.object({
   closure: z.object({ good: quantity, defects: quantity, defectType: defectType.optional() })
     .refine(value => value.defects > 0 || !value.defectType).optional(),
 }).refine(value => (value.kind === 'defect') === Boolean(value.itemId) && (value.kind === 'defect' || !value.report) && (value.kind === 'close' || !value.closure) && (value.kind !== 'close' || !value.serial))
+
+async function knownZone(db: PoolClient, zone: string) {
+  if (!(await db.query('SELECT 1 FROM zones WHERE id=$1 AND NOT archived', [zone])).rowCount) throw new HttpError(400, 'Такой позиции нет.')
+}
 
 function allow(user: Member | undefined, required?: Role) {
   if (!user?.active) throw new HttpError(403, 'Доступ к команде закрыт.')
@@ -92,7 +99,9 @@ async function handle(request: NextRequest, context: Context) {
 
     if (route === 'workshop/deliver' && method === 'POST') {
       if (!await validWorkshopScheduler(request.headers.get('authorization'))) throw new HttpError(401, 'Недействительный запрос расписания.')
-      return json(await deliverWorkshopReport(database()))
+      await settleShifts(database())
+      const reminders = await remindShiftEnds(database())
+      return json({ ...await deliverWorkshopReport(database()), reminders })
     }
 
     if (route === 'auth' && method === 'POST') {
@@ -168,11 +177,55 @@ async function handle(request: NextRequest, context: Context) {
 
     if (route === 'shift' && method === 'GET') {
       allow(user, 'operator')
+      await settleShifts(db)
       return json(await shiftState(db, identity.id))
     }
 
+    if (route === 'zones' && method === 'GET') {
+      allow(user)
+      return json(await listZones(db))
+    }
+
+    if (path[0] === 'zones' && path.length <= 2 && (method === 'POST' || method === 'PATCH')) {
+      const input = z.strictObject({
+        code: z.string().trim().min(1).max(6), name: z.string().trim().min(1).max(60),
+        kind: z.enum(Object.keys(zoneKinds) as [keyof typeof zoneKinds]), repairZone: zoneId.nullable().default(null),
+        position: z.number().int().min(0).max(10000).default(0), archived: z.boolean().default(false),
+      }).parse(await body(request))
+      return json(await transaction(async client => {
+        allow(await member(client, identity.id, true), 'admin')
+        return saveZone(client, { ...input, id: method === 'PATCH' ? zoneId.parse(path[1]) : undefined })
+      }), method === 'POST' ? 201 : 200)
+    }
+
+    if (route === 'shift/zone' && method === 'POST') {
+      const input = z.object({ zoneId }).parse(await body(request))
+      return json(await transaction(async client => {
+        allow(await member(client, identity.id, true), 'operator')
+        await moveShift(client, identity.id, input.zoneId)
+        return shiftState(client, identity.id)
+      }))
+    }
+
+    if (route === 'shift/extend' && method === 'POST') {
+      const { minutes } = z.object({ minutes: z.number().int().min(15).max(240) }).parse(await body(request))
+      return json(await transaction(async client => {
+        allow(await member(client, identity.id, true), 'operator')
+        return extendShift(client, identity.id, minutes)
+      }))
+    }
+
+    if (route === 'shift/schedule' && method === 'PATCH') {
+      allow(user, 'admin')
+      const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+      const input = z.object({ starts: clock, ends: clock, lunchStarts: clock.optional(), lunchEnds: clock.optional() }).parse(await body(request))
+      await setSchedule(db, input.starts, input.ends, input.lunchStarts, input.lunchEnds)
+      return json((await shiftState(db, identity.id)).schedule)
+    }
+
     if (route === 'shift/actions' && method === 'POST') {
-      const input = z.object({ id, kind: z.enum(shiftKinds), expected: id.nullable(), tappedAt: tapTime }).parse(await body(request))
+      const input = z.object({ id, kind: z.enum(shiftKinds), expected: id.nullable(), tappedAt: tapTime, zoneId: zoneId.optional(),
+        lunch: z.object({ from: tapTime, to: tapTime }).nullable().optional() }).parse(await body(request))
       return json(await transaction(async client => {
         const operator = allow(await member(client, identity.id, true), 'operator')
         return recordShift(client, operator, input)
@@ -273,6 +326,7 @@ async function handle(request: NextRequest, context: Context) {
         offset: z.coerce.number().int().min(0).max(100000).default(0),
         detail: z.enum(['defects', 'corrections']).optional(),
       }).parse(Object.fromEntries(request.nextUrl.searchParams))
+      await settleShifts(db)
       const [counts, shifts, correctionReport] = await Promise.all([
         summary(input, user),
         shiftReport(db, input, user.role === 'admin' ? '*' : user.role === 'operator' ? user.id : null),
@@ -329,12 +383,15 @@ async function handle(request: NextRequest, context: Context) {
 
     if (route === 'counters' && method === 'POST') {
       allow(user, 'operator')
-      const input = z.object({ name: text, target: target.nullable(), mode: mode.optional(), scanReminder: z.boolean().optional() }).parse(await body(request))
+      const input = z.object({ name: text, target: target.nullable(), mode: mode.optional(), scanReminder: z.boolean().optional(), zoneId: zoneId.nullable().optional() }).parse(await body(request))
       const chosen = input.mode ?? (input.target === null ? 'piece' : 'batch')
       if ((chosen === 'batch') !== (input.target !== null)) throw new HttpError(400, 'Проверьте тип и норму подсчёта.')
       return json(await transaction(async client => {
         const creator = allow(await member(client, identity.id, true), 'operator')
-        return (await createCounters(client, creator, [input.name], chosen, input.target, input.scanReminder))[0]
+        if (input.zoneId) await knownZone(client, input.zoneId)
+        const [created] = await createCounters(client, creator, [input.name], chosen, input.target, input.scanReminder)
+        if (!input.zoneId) return created
+        return (await client.query('UPDATE counters SET zone_id=$2 WHERE id=$1 RETURNING *', [created.id, input.zoneId])).rows[0]
       }), 201)
     }
 
@@ -369,7 +426,7 @@ async function handle(request: NextRequest, context: Context) {
     if (path[0] === 'counters' && path.length === 2 && method === 'PATCH') {
       allow(user, 'operator')
       const counter = id.parse(path[1])
-      const input = z.strictObject({ name: text, target: target.nullable(), scanReminder: z.boolean().optional() }).parse(await body(request))
+      const input = z.strictObject({ name: text, target: target.nullable(), scanReminder: z.boolean().optional(), zoneId: zoneId.nullable().optional() }).parse(await body(request))
       return json(await transaction(async client => {
         const editor = allow(await member(client, identity.id, true), 'operator')
         const current = (await client.query(
@@ -380,8 +437,10 @@ async function handle(request: NextRequest, context: Context) {
         if ((input.target === null) !== (current.target === null)) {
           throw new HttpError(409, 'Для другого режима создайте отдельный счётчик.')
         }
-        return (await client.query('UPDATE counters SET name=$2,target=$3,scan_reminder=COALESCE($4,scan_reminder) WHERE id=$1 RETURNING *',
-          [counter, input.name, input.target, input.scanReminder])).rows[0]
+        if (input.zoneId) await knownZone(client, input.zoneId)
+        return (await client.query(`UPDATE counters SET name=$2,target=$3,scan_reminder=COALESCE($4,scan_reminder),
+          zone_id=CASE WHEN $5::boolean THEN $6 ELSE zone_id END WHERE id=$1 RETURNING *`,
+          [counter, input.name, input.target, input.scanReminder, input.zoneId !== undefined, input.zoneId ?? null])).rows[0]
       }))
     }
 

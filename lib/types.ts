@@ -3,7 +3,14 @@ export type Role = keyof typeof roles
 export type Member = { id: string; name: string; job: string; role: Role; active: boolean; count_edit_until: string | null; can_edit_counts: boolean; is_owner?: boolean }
 export const counterModes = { piece: 'Штуки', set: 'Комплекты', batch: 'Партии' } as const
 export type CounterMode = keyof typeof counterModes
-export type Counter = { id: string; name: string; target: number | null; mode: CounterMode; owner_id: string | null; scan_reminder: boolean }
+export type Counter = { id: string; name: string; target: number | null; mode: CounterMode; owner_id: string | null; scan_reminder: boolean; zone_id?: string | null }
+export const zoneKinds = {
+  intake: 'Приёмка — принято', blanks: 'Заготовки — заготовлено', output: 'Выпуск — готовые, тестирует сам',
+  pretest: 'Сборка — уходит на тест', test: 'Тест — проверено, выпуск', packing: 'Упаковка — упаковано',
+  repair: 'Ремонт', other: 'Другое',
+} as const
+export type ZoneKind = keyof typeof zoneKinds
+export type Zone = { id: string; code: string; name: string; kind: ZoneKind; repairZone: string | null; position: number; archived: boolean }
 export type Batch = {
   id: string; number: number; label: string; target: number | null; good: number; defects: number; mode: CounterMode; modeVersion: number
   lastItem: string | null; lastItemDefect: boolean; lastItemSerial: string | null
@@ -33,12 +40,15 @@ export type Summary = CountTotals & {
 
 export const shiftKinds = ['start', 'pause', 'resume', 'end'] as const
 export type ShiftKind = typeof shiftKinds[number]
-export type ShiftAction = { id: string; kind: ShiftKind; expected: string | null; tappedAt: number }
+export type Lunch = { from: number; to: number }
+export type ShiftAction = { id: string; kind: ShiftKind; expected: string | null; tappedAt: number; zoneId?: string; lunch?: Lunch | null }
 export type ShiftBreak = { id: string; startedAt: string; endedAt: string | null }
 export type Shift = {
   id: string; name: string; job: string; startedAt: string; endedAt: string | null; breaks: ShiftBreak[]
+  plannedEnd?: string | null; autoClosed?: boolean; zoneId?: string | null; lunchConfirmed?: boolean
 }
-export type ShiftState = { version: string | null; last: Shift | null }
+export type ShiftSchedule = { starts: string; ends: string; lunchStarts?: string; lunchEnds?: string }
+export type ShiftState = { version: string | null; last: Shift | null; schedule?: ShiftSchedule }
 export type ShiftReport = { workMs: number; breakMs: number; history: (Shift & { corrections: Correction[] })[]; more: boolean }
 
 export type CountValues = Pick<Batch, 'label' | 'target' | 'good' | 'defects'>
@@ -111,5 +121,9 @@ export type WorkshopReport = {
   totals: WorkshopTotals
   counters: (WorkshopTotals & { id: string; name: string })[]
   people: (WorkshopTotals & { id: string; name: string; job: string })[]
-  active: { id: string; name: string; job: string; startedAt: string; onBreakSince: string | null }[]
+  active: { id: string; name: string; job: string; startedAt: string; onBreakSince: string | null; zoneId: string | null }[]
+  zones?: ZoneStats[]
+}
+export type ZoneStats = WorkshopTotals & {
+  id: string; people: number; resting: number; lastAt: string | null; repaired: number; scrapped: number; hourly: number[]
 }

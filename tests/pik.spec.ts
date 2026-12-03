@@ -6,7 +6,7 @@ import { deliverWorkshopReport, reportWindow } from '../lib/workshop-delivery'
 import { test, expect, type APIRequestContext, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { token } from '../playwright.config'
 import { monitorDefectPositions } from '../lib/defect-positions-schema.mjs'
-import type { CountState, Counter, DefectReport, DefectTicket, Member, Summary } from '../lib/types'
+import type { CountState, Counter, DefectReport, DefectTicket, Member, ShiftState, Summary, WorkshopReport, Zone } from '../lib/types'
 
 function telegram(id: number, invite?: string) {
   const values = new URLSearchParams({
@@ -55,6 +55,35 @@ async function countReady(page: Page) {
   )).toBeVisible()
 }
 
+/** Пики считаются только в смене: открывает смену, если её нет. */
+async function shiftOn(request: APIRequestContext) {
+  const state = await (await request.get('/api/shift')).json()
+  const open = state.last?.endedAt === null
+  if (open && !state.last.breaks.some((period: { endedAt: string | null }) => period.endedAt === null)) return
+  const result = await request.post('/api/shift/actions', { data: { id: randomUUID(), kind: open ? 'resume' : 'start', expected: state.version, tappedAt: Date.now() } })
+  expect(result.ok(), await result.text()).toBeTruthy()
+}
+
+/** Экран подсчёта: начать смену или вернуться с перерыва, если нужно. */
+async function ensureWorking(page: Page) {
+  const shift = page.getByRole('region', { name: 'Моя смена' })
+  const start = shift.getByRole('button', { name: 'Начать смену' })
+  const resume = shift.getByRole('button', { name: 'Закончить обед' })
+  const end = shift.getByRole('button', { name: 'Завершить смену' })
+  await expect(start.or(resume).or(end)).toBeVisible()
+  if (await start.isVisible()) await start.click()
+  else if (await resume.isVisible()) await resume.click()
+  await expect(end).toBeVisible()
+  await expect(resume).toHaveCount(0)
+}
+
+async function shiftOff(request: APIRequestContext) {
+  const state = await (await request.get('/api/shift')).json()
+  if (state.last?.endedAt !== null) return
+  const result = await request.post('/api/shift/actions', { data: { id: randomUUID(), kind: 'end', expected: state.version, tappedAt: Date.now() } })
+  expect(result.ok(), await result.text()).toBeTruthy()
+}
+
 async function fillDefect(scope: Page | Locator, subject: string, detail: string) {
   const field = scope.getByLabel('Что забраковано')
   const create = scope.getByRole('button', { name: 'Новый дефект', exact: true })
@@ -98,6 +127,7 @@ test('оператор считает, отмечает брак, восстан
   expect((await reuse.request.post('/api/join', { data: { name: 'Другой сотрудник', job: 'Мастер' } })).status()).toBe(403)
   await reuse.close()
 
+  await shiftOn(page.request)
   const send = '**/api/counters/*/actions'
   await page.route(send, route => route.abort())
   const tap = page.getByRole('button', { name: '1 штука' })
@@ -181,6 +211,7 @@ test('одновременные действия не переполняют и
   const firstId = Date.now()
   await enroll(first, admin.request, firstId, 'operator', 'Оператор 1')
   await enroll(second, admin.request, firstId + 1, 'operator', 'Оператор 2')
+  await Promise.all([shiftOn(first.request), shiftOn(second.request)])
   const created = await admin.request.post('/api/counters', { data: { name: 'Параллельный подсчёт', target: 2 } })
   expect(created.status()).toBe(201)
   const counter: Counter = await created.json()
@@ -230,13 +261,15 @@ test('личная смена, перерыв без связи и сводка 
   await expect(shift.getByText('Отметка ожидает сохранения')).toHaveCount(0)
 
   await page.route('**/api/shift/actions', route => route.abort())
-  await shift.getByRole('button', { name: 'Начать перерыв' }).click()
-  await expect(shift.getByText('Перерыв', { exact: true })).toBeVisible()
+  await shift.getByRole('button', { name: 'Начать обед' }).click()
+  await expect(shift.getByText('Обед', { exact: true })).toBeVisible()
   await expect(page.getByRole('status')).toContainText('Ожидают связи')
-  await shift.getByRole('button', { name: 'Продолжить' }).click()
-  await shift.getByRole('button', { name: 'Начать перерыв' }).click()
+  await shift.getByRole('button', { name: 'Закончить обед' }).click()
+  // Обед один: после него кнопки обеда нет.
+  await expect(shift.getByRole('button', { name: 'Начать обед' })).toHaveCount(0)
   await shift.getByRole('button', { name: 'Завершить смену' }).click()
-  await expect(page.getByRole('dialog')).toContainText('Текущий перерыв закончится вместе со сменой.')
+  await expect(page.getByRole('dialog')).toContainText('Проверьте обед')
+  await expect(page.getByRole('dialog').getByLabel('С', { exact: true })).not.toHaveValue('')
   await page.getByRole('button', { name: 'Завершить', exact: true }).click()
   await expect(shift.getByText('Смена завершена')).toBeVisible()
 
@@ -254,13 +287,13 @@ test('личная смена, перерыв без связи и сводка 
   await watcherPage.getByLabel('Сотрудник').selectOption(String(operatorId))
   await expect(watcherPage.getByText('Оператор смены', { exact: true })).toBeVisible()
   await expect(watcherPage.getByText('Конец смены', { exact: true })).toBeVisible()
-  await watcherPage.getByText('Перерывы (2)').click()
-  await expect(watcherPage.locator('.shift-history details li')).toHaveCount(2)
+  await watcherPage.getByText('Обед (1)').click()
+  await expect(watcherPage.locator('.shift-history details li')).toHaveCount(1)
 
   const stats: Summary = await (await watcher.request.get('/api/summary?actor=' + operatorId)).json()
   const [logged] = stats.shifts.history
-  expect(logged.breaks).toHaveLength(2)
-  expect(logged.breaks[1].endedAt).toBe(logged.endedAt)
+  expect(logged.breaks).toHaveLength(1)
+  expect(logged.lunchConfirmed).toBe(true)
   expect(stats.shifts.workMs + stats.shifts.breakMs).toBe(Date.parse(logged.endedAt!) - Date.parse(logged.startedAt))
   const denied = await watcher.request.post('/api/shift/actions', {
     data: { id: randomUUID(), kind: 'start', tappedAt: Date.now(), expected: null },
@@ -300,6 +333,8 @@ test('учитывает только время внутри периода и 
 
 test('поштучный счётчик считает без нормы и не создаёт партии', async ({ page }) => {
   await open(page, 900100)
+  await countReady(page)
+  await shiftOn(page.request)
   await countAction(page, 'Новый счётчик')
   await page.getByLabel('Режим подсчёта').selectOption('piece')
   await expect(page.getByLabel('Всего штук в партии')).toHaveCount(0)
@@ -372,6 +407,7 @@ test('владелец выдаёт админку и доверенную пр�
   const postAction = (counter: Counter, batchId: string, kind: string, itemId?: string) =>
     trusted.request.post('/api/counters/' + counter.id + '/actions',
       { data: { id: randomUUID(), batchId, kind, itemId, tappedAt: Date.now() } })
+  await shiftOn(trusted.request)
   const editPiece = () => {
     const values = { good: 0, defects: 1, label: '', target: null }
     return { expected: { ...values, good: 1, defects: 0, closed: false }, values, reason: 'Сверка остатков' }
@@ -381,6 +417,7 @@ test('владелец выдаёт админку и доверенную пр�
   expect((await postAction(pieces, piece.id, 'unit')).ok()).toBeTruthy()
   const route = '/api/batches/' + piece.id
   expect((await trusted.request.patch(route, { data: privilegedEdit() })).status()).toBe(403)
+  await Promise.all([shiftOff(trusted.request), shiftOff(page.request)])
   expect((await page.request.patch(route, { data: editPiece() })).status()).toBe(409)
   await page.getByRole('button', { name: new RegExp(name) }).click()
   await page.getByLabel('Расширенные права на партии').check()
@@ -474,14 +511,15 @@ test('во время перерыва тап и закрытие блокиру
   await page.goto('/')
   await page.getByLabel('Счётчик').selectOption(counter.id)
   await page.getByRole('button', { name: 'Начать смену' }).click()
-  await page.getByRole('button', { name: 'Начать перерыв' }).click()
+  await page.getByRole('button', { name: 'Начать обед' }).click()
   await expect(page.getByRole('button', { name: 'Подсчёт на паузе' })).toBeDisabled()
   await expect(page.getByRole('status')).toHaveCount(0)
   const during = Date.now()
   expect((await act(page.request, 'unit', during)).status()).toBe(409)
+  await shiftOn(admin.request)
   expect((await act(admin.request, 'unit')).ok()).toBeTruthy()
   expect((await act(page.request, 'close')).status()).toBe(409)
-  await page.getByRole('button', { name: 'Продолжить' }).click()
+  await page.getByRole('button', { name: 'Закончить обед' }).click()
   await expect(page.getByRole('status')).toHaveCount(0)
   expect((await act(page.request, 'close', during)).status()).toBe(409)
   await page.getByRole('button', { name: 'Закрыть партию' }).click()
@@ -497,10 +535,10 @@ test('на перерыве можно сменить тип с сохранен
   const counter: Counter = await initial.json()
   await page.reload()
   await page.locator('.counter-select select').selectOption(counter.id)
-  await page.getByRole('button', { name: 'Начать смену' }).click()
+  await ensureWorking(page)
   await page.getByRole('button', { name: '1 штука' }).click()
   await expect(page.locator('.score strong')).toHaveText('1')
-  await page.getByRole('button', { name: 'Начать перерыв' }).click()
+  await page.getByRole('button', { name: 'Начать обед' }).click()
   await expect(page.getByRole('button', { name: 'Подсчёт на паузе' })).toBeDisabled()
   await expect(page.getByRole('status')).toHaveCount(0)
   const endpoint = '/api/counters/' + counter.id
@@ -522,7 +560,7 @@ test('на перерыве можно сменить тип с сохранен
   expect((await getSummary()).sets).toEqual({ total: 1, good: 1, defects: 0 })
   expect((await getSummary()).total).toBe(0)
 
-  await page.getByRole('button', { name: 'Продолжить' }).click()
+  await page.getByRole('button', { name: 'Закончить обед' }).click()
   await expect(page.getByRole('status')).toHaveCount(0)
   const stale = await page.request.post(endpoint + '/actions', {
     data: { id: randomUUID(), batchId: original.id, modeVersion: original.modeVersion, kind: 'unit', tappedAt: Date.now() },
@@ -673,7 +711,9 @@ test('счётчик оператора виден всей команде и д
   const tap = (request: APIRequestContext) => request.post(path + '/actions', {
     data: { id: randomUUID(), batchId: state.batch.id, kind: 'unit', tappedAt: Date.now() },
   })
+  await shiftOn(other.request)
   expect((await tap(other.request)).ok()).toBeTruthy()
+  await shiftOn(admin.request)
   expect((await tap(admin.request)).ok()).toBeTruthy()
   expect((await tap(viewer.request)).status()).toBe(403)
   expect((await other.request.patch(path, { data: { name: 'Х', target: null } })).status()).toBe(404)
@@ -683,9 +723,7 @@ test('счётчик оператора виден всей команде и д
   expect((await admin.request.patch('/api/members/' + (actor + 1), {
     data: { name: 'Другой оператор', job: 'Смена 1', active: true, role: 'operator', canEditCounts: true },
   })).ok()).toBeTruthy()
-  expect((await other.request.post('/api/shift/actions', {
-    data: { id: randomUUID(), kind: 'start', expected: null, tappedAt: Date.now() },
-  })).ok()).toBeTruthy()
+  await shiftOn(other.request)
   const values = { label: '', target: null, good: 3, defects: 0 }
   const edit = (request: APIRequestContext, before: number, after: number) => request.patch('/api/batches/' + state.batch.id, {
     data: { expected: { ...values, good: before, closed: false }, values: { ...values, good: after }, reason: 'Сверка общего подсчёта' },
@@ -752,6 +790,7 @@ test('вход без загрузки SDK Telegram и внесение гото
     await form.getByLabel('Брака добавить').fill('1')
     await fillDefect(form, 'Тестовая деталь', 'Царапина')
 
+    await shiftOn(owner.request)
     const current: CountState = await (await (await owner.request.get(endpoint)).json())
     expect((await owner.request.post(endpoint + '/actions', {
       data: { id: randomUUID(), batchId: current.batch.id, kind: 'unit', tappedAt: Date.now() },
@@ -869,6 +908,7 @@ test('обычный оператор исправляет общий подсч
   const adminMember: Member = (await (await admin.request.get('/api/bootstrap')).json()).user
   expect(state.lastAddition).toBeNull()
   for (let n = 0; n < 2; n++) {
+  await shiftOn(admin.request)
     expect((await admin.request.post(path + '/actions', {
       data: { id: randomUUID(), batchId: state.batch.id, kind: 'unit', tappedAt: Date.now() },
     })).ok()).toBeTruthy()
@@ -1117,6 +1157,7 @@ test('кнопка +1 требует семь цифр только на счё�
   const admin = await browser.newContext()
   expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
   await enroll(page.context(), admin.request, Date.now(), 'operator', 'Оператор с серийными номерами')
+  await shiftOn(page.request)
   await page.goto('/')
   await countAction(page, 'Новый счётчик')
   const dialog = page.getByRole('dialog')
@@ -1173,6 +1214,8 @@ test('кнопка +1 требует семь цифр только на счё�
 
 test('массовый ввод и правка не могут добавить изделия в обход обязательного номера', async ({ page }) => {
   await open(page, 900100)
+  await countReady(page)
+  await shiftOn(page.request)
   await countReady(page)
   const counter: Counter = await (await page.request.post('/api/counters', {
     data: { name: 'Партии с обязательным номером', target: 2, scanReminder: true },
@@ -1371,7 +1414,7 @@ test('оператор закрывает неполную партию с бр�
   const first = page.getByRole('article').filter({ hasText: counter.name + ' · №1' })
   const second = page.getByRole('article').filter({ hasText: counter.name + ' · №2' })
   await expect(first.getByText('Неполная партия', { exact: true })).toBeVisible()
-  await expect(first.getByText('Есть брак', { exact: true })).toHaveCSS('background-color', 'rgb(255, 226, 138)')
+  await expect(first.getByText('Есть брак', { exact: true })).toHaveCSS('background-color', 'rgb(255, 199, 166)')
   await expect(second.getByText('Неполная партия', { exact: true })).toBeVisible()
   await expect(second.getByText('Есть брак', { exact: true })).toHaveCount(0)
   const stats: Summary = await (await admin.request.get('/api/summary?counter=' + counter.id)).json()
@@ -1511,6 +1554,7 @@ test('брак может отметить только автор послед�
   const actor = Date.now()
   await enroll(page.context(), admin.request, actor, 'operator', 'Одинаковое имя')
   await enroll(colleague, admin.request, actor + 1, 'operator', 'Одинаковое имя')
+  await Promise.all([shiftOn(page.request), shiftOn(colleague.request)])
   const created: Counter = await (await admin.request.post('/api/counters', {
     data: { name: 'Проверка авторства тапа', target: 5 },
   })).json()
@@ -1544,6 +1588,7 @@ test('старый пик можно выбрать вручную, а отчё�
   const actor = Date.now()
   await enroll(page.context(), admin.request, actor, 'operator', 'Автор выбранного пика')
   await enroll(colleague, admin.request, actor + 1, 'operator', 'Коллега с другим счётчиком')
+  await Promise.all([shiftOn(page.request), shiftOn(colleague.request)])
   const counters: Counter[] = []
   for (const name of ['Выбор сохранённого пика', 'Другой счётчик для отчёта']) {
     const created = await admin.request.post('/api/counters', { data: { name, target: null } })
@@ -1610,7 +1655,7 @@ test('группа Мониторы 2–6 реверсируется один р
   const shift = await (await page.request.get('/api/shift')).json()
   if (!shift.last || shift.last.endedAt) {
     expect((await page.request.post('/api/shift/actions', {
-      data: { id: randomUUID(), kind: 'start', expected: null, tappedAt: Date.now() },
+      data: { id: randomUUID(), kind: 'start', expected: shift.version, tappedAt: Date.now() },
     })).ok()).toBeTruthy()
   }
   const created = await page.request.post('/api/counters', { data: { name: 'Мониторы', target: null } })
@@ -1766,11 +1811,12 @@ test('итог за смену учитывает обе границы, сме�
   const afterShift = await page.request.post(endpoint + '/actions', { data: {
     id: randomUUID(), batchId: second.id, kind: 'unit', modeVersion: second.modeVersion + 1, tappedAt: Date.now(),
   } })
-  expect(afterShift.ok(), await afterShift.text()).toBeTruthy()
+  expect(afterShift.status()).toBe(409)
+  expect(await afterShift.text()).toContain('смена не идёт')
   expect((await load()).shiftTotals).toEqual(current.shiftTotals)
   await page.locator('.counter-select select').selectOption(counter.id)
   await expect(panel).toContainText('Брак 25')
-  await page.getByRole('button', { name: 'Начать смену' }).click()
+  await ensureWorking(page)
   await expect(panel).toContainText('Годные 0')
   await expect(panel).toContainText('Брак 0')
 
@@ -1779,6 +1825,7 @@ test('итог за смену учитывает обе границы, сме�
 test('семь цифр сохраняются и редактируются в подсчёте и браке, поиск находит все совпадения', async ({ page }) => {
   await open(page, 900100)
   await countReady(page)
+  await shiftOn(page.request)
   const response = await page.request.post('/api/counters', { data: { name: 'Мониторы с коротким номером', target: null } })
   expect(response.ok()).toBeTruthy()
   const counter: Counter = await response.json()
@@ -1978,6 +2025,7 @@ test('поздний брак по серийному номеру возвра�
 test('отказ со старой партией сохраняется в журнале после перезапуска', async ({page})=>{
   await open(page,900100)
   await countReady(page)
+  await shiftOn(page.request)
   const counter: Counter=await (await page.request.post('/api/counters',{data:{name:'Журнал отказов',target:2}})).json()
   const entry={id:randomUUID(),batchId:randomUUID(),batchNumber:42,counter:counter.id,kind:'unit',tappedAt:Date.now(),serial:'SN-JOURNAL'}
   await page.evaluate(entry=>localStorage.setItem('pik-taps:v1:900100:'+entry.id,JSON.stringify(entry)),entry)
@@ -2129,6 +2177,7 @@ test('мастер получает выпуск цеха и включает р
   const actor = Date.now()
   await enroll(page.context(), admin.request, actor, 'viewer', 'Мастер сборки')
   await enroll(operator, admin.request, actor + 1, 'operator', 'Оператор сводки')
+  await shiftOn(operator.request)
   const counter: Counter = await (await admin.request.post('/api/counters', {
     data: { name: 'Выпуск участка', target: null },
   })).json()
@@ -2184,4 +2233,169 @@ test('мастер получает выпуск цеха и включает р
     await db.end()
     await Promise.all([admin.close(), operator.close()])
   }
+})
+
+test('смена закрывается сама в конце рабочего дня, если нет отклика, и продлевается подсчётом или кнопкой', async ({ browser }) => {
+  const admin = await browser.newContext()
+  const operator = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(operator, admin.request, actor, 'operator', 'Оператор расписания')
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  const request = operator.request
+  const state = async () => (await (await request.get('/api/shift')).json()) as ShiftState
+  const start = async (tappedAt = Date.now()) => {
+    const { version } = await state()
+    const result = await request.post('/api/shift/actions', { data: { id: randomUUID(), kind: 'start', expected: version, tappedAt } })
+    expect(result.ok(), await result.text()).toBeTruthy()
+    return (await result.json()) as ShiftState
+  }
+  const due = (sql: string) => db.query(`UPDATE shifts SET planned_end = ${sql} WHERE actor = $1 AND ended_at IS NULL RETURNING planned_end`, [String(actor)])
+
+  // Без отклика: закрыта ровно в конце по расписанию, открытый перерыв закончился вместе со сменой.
+  const opened = await start(Date.now() - 20 * 60_000)
+  expect(opened.schedule).toMatchObject({ starts: '09:00', ends: '18:00', lunchStarts: '13:00', lunchEnds: '14:00' })
+  expect(opened.last?.plannedEnd).toBeTruthy()
+  const pause = await request.post('/api/shift/actions', { data: { id: randomUUID(), kind: 'pause', expected: opened.version, tappedAt: Date.now() - 15 * 60_000 } })
+  expect(pause.ok()).toBeTruthy()
+  const [{ planned_end: end }] = (await due("now() - interval '5 minutes'")).rows
+  const closed = await state()
+  const at = (value?: string | null) => value ? Date.parse(value) : value
+  expect(closed.last?.autoClosed).toBe(true)
+  expect(at(closed.last?.endedAt)).toBe(end.getTime())
+  expect(at(closed.last!.breaks[0].endedAt)).toBe(end.getTime())
+  expect(closed.version).not.toBe((await pause.json()).version)
+
+  // Подсчёт после 17:50 — отклик: смена остаётся открытой, а без новых подсчётов закрывается на последнем.
+  await start()
+  const created = await request.post('/api/counters', { data: { name: 'Расписание ' + actor, mode: 'batch', target: 5 } })
+  expect(created.status()).toBe(201)
+  const counter: Counter = await created.json()
+  const count: CountState = await (await request.get('/api/counters/' + counter.id)).json()
+  const tap = await request.post(`/api/counters/${counter.id}/actions`, { data: { id: randomUUID(), batchId: count.batch.id, kind: 'unit', tappedAt: Date.now() } })
+  expect(tap.ok(), await tap.text()).toBeTruthy()
+  await due("now() - interval '1 minute'")
+  expect((await state()).last?.endedAt).toBeNull()
+  const [{ recorded_at: counted }] = (await db.query(`UPDATE events SET recorded_at = now() - interval '90 minutes'
+    WHERE actor = $1 RETURNING recorded_at`, [String(actor)])).rows
+  await db.query("UPDATE shifts SET started_at = now() - interval '4 hours' WHERE actor = $1 AND ended_at IS NULL", [String(actor)])
+  await db.query("UPDATE shift_actions SET happened_at = now() - interval '4 hours' WHERE actor = $1", [String(actor)])
+  await due("now() - interval '150 minutes'")
+  const late = (await state()).last
+  expect([late?.autoClosed, at(late?.endedAt)]).toEqual([true, counted.getTime()])
+
+  // «Ещё час» сдвигает конец, закрытую смену продлить нельзя.
+  await start()
+  const [{ planned_end: before }] = (await due("now() + interval '5 minutes'")).rows
+  const extended = await request.post('/api/shift/extend', { data: { minutes: 60 } })
+  expect(extended.ok()).toBeTruthy()
+  expect(Date.parse((await extended.json() as ShiftState).last!.plannedEnd!) - before.getTime()).toBe(3_600_000)
+  const { version } = await state()
+  expect((await request.post('/api/shift/actions', { data: { id: randomUUID(), kind: 'end', expected: version, tappedAt: Date.now() } })).ok()).toBeTruthy()
+  expect((await request.post('/api/shift/extend', { data: { minutes: 60 } })).status()).toBe(409)
+
+  // Рабочий день меняет только администратор.
+  expect((await request.patch('/api/shift/schedule', { data: { starts: '08:00', ends: '17:00' } })).status()).toBe(403)
+  expect((await admin.request.patch('/api/shift/schedule', { data: { starts: '18:00', ends: '09:00' } })).status()).toBe(400)
+  expect((await admin.request.patch('/api/shift/schedule', { data: { starts: '08:00', ends: '17:30' } })).ok()).toBeTruthy()
+  expect((await state()).schedule).toMatchObject({ starts: '08:00', ends: '17:30' })
+  expect((await admin.request.patch('/api/shift/schedule', { data: { starts: '09:00', ends: '18:00' } })).ok()).toBeTruthy()
+  await db.end()
+  await Promise.all([admin.close(), operator.close()])
+})
+
+test('утром смену можно отметить с начала рабочего дня, а к концу дня — продлить', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Утренний оператор')
+  // Прошлый будний день, 10:30 по Москве: опоздание полтора часа.
+  let day = Date.now() - 86_400_000
+  while ([0, 6].includes(new Date(day + 3 * 3_600_000).getUTCDay())) day -= 86_400_000
+  const date = new Date(day + 3 * 3_600_000).toISOString().slice(0, 10)
+  await page.clock.setFixedTime(new Date(`${date}T10:30:00+03:00`))
+  await page.goto('/')
+  const shift = page.getByRole('region', { name: 'Моя смена' })
+  await expect(shift).toContainText('Рабочий день с 09:00')
+  await shift.getByRole('button', { name: 'Отметить начало в 09:00' }).click()
+  await expect(shift.getByText('Смена идёт')).toBeVisible()
+  await expect(page.getByRole('status')).toHaveCount(0, { timeout: 10000 })
+  const history: Summary = await (await page.request.get('/api/summary?actor=' + actor)).json()
+  const [morning] = history.shifts.history
+  expect([Date.parse(morning.startedAt), Date.parse(morning.endedAt!), morning.autoClosed])
+    .toEqual([Date.parse(`${date}T09:00:00+03:00`), Date.parse(`${date}T18:00:00+03:00`), true])
+
+  // Конец дня близко: вопрос «Продлить?» в строке смены.
+  await page.clock.setFixedTime(new Date())
+  await page.reload()
+  await shift.getByRole('button', { name: 'Начать смену' }).click()
+  await expect(shift.getByText('Смена идёт')).toBeVisible()
+  await expect(page.getByRole('status')).toHaveCount(0, { timeout: 10000 })
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  await db.query("UPDATE shifts SET planned_end = now() + interval '10 minutes' WHERE actor = $1 AND ended_at IS NULL", [String(actor)])
+  await db.end()
+  await page.reload()
+  await expect(shift.locator('.shift-ending')).toContainText('Смена закроется в')
+  await shift.getByRole('button', { name: 'Ещё час' }).click()
+  await expect(page.getByText('Смена продлена на час.')).toBeVisible()
+  await expect(shift.locator('.shift-ending')).toHaveCount(0)
+  await admin.close()
+})
+
+test('позиции цеха: смена на позиции, переход, счётчик позиции и цех по маршруту', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Оператор позиции')
+  const master = await browser.newContext()
+  await enroll(master, admin.request, actor + 1, 'viewer', 'Мастер позиций')
+  const zones = await (await page.request.get('/api/zones')).json() as Zone[]
+  expect(zones.map(zone => zone.code)).toEqual(expect.arrayContaining(['ШЛ', 'ЗГ', 'БК', 'БК·Р', 'МК', 'МК·Р', 'ТС', 'СЗ']))
+  expect(zones.find(zone => zone.id === 'test')).toMatchObject({ kind: 'test', repairZone: 'small-repair' })
+  expect((await page.request.post('/api/zones', { data: { code: 'Х', name: 'Х', kind: 'other' } })).status()).toBe(403)
+  expect((await admin.request.post('/api/zones', { data: { code: 'БК', name: 'Дубль', kind: 'other' } })).status()).toBe(409)
+
+  const created = await page.request.post('/api/counters', { data: { name: 'Панели БК ' + actor, mode: 'batch', target: 50, zoneId: 'big' } })
+  expect(created.status()).toBe(201)
+  const counter: Counter = await created.json()
+  expect(counter.zone_id).toBe('big')
+  expect((await page.request.post('/api/counters', { data: { name: 'Нет позиции ' + actor, target: 5, zoneId: 'nowhere' } })).status()).toBe(400)
+
+  // Утром позиция выбирается в строке смены и уходит вместе с началом смены.
+  await page.goto('/')
+  const shift = page.getByRole('region', { name: 'Моя смена' })
+  await shift.getByLabel('Позиция').selectOption('small')
+  await shift.getByRole('button', { name: 'Начать смену' }).click()
+  await expect(shift).toContainText('Малый конвейер')
+  await expect(page.getByRole('status')).toHaveCount(0, { timeout: 10000 })
+  expect((await (await page.request.get('/api/shift')).json() as ShiftState).last?.zoneId).toBe('small')
+
+  // Переход на большой конвейер: его счётчики первыми.
+  await shift.getByRole('button', { name: 'Сменить позицию' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: /Большой конвейер/ }).click()
+  await expect(shift).toContainText('Большой конвейер')
+  await expect(page.locator('.counter-select optgroup[label="Моя позиция · БК"] option')).toContainText([counter.name])
+
+  const state: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
+  for (let index = 0; index < 3; index++) {
+    expect((await page.request.post(`/api/counters/${counter.id}/actions`, {
+      data: { id: randomUUID(), batchId: state.batch.id, kind: 'unit', tappedAt: Date.now() },
+    })).ok()).toBeTruthy()
+  }
+  const day = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10)
+  const params = new URLSearchParams({ from: new Date(`${day}T00:00:00+03:00`).toISOString(), to: new Date().toISOString() })
+  const report = await (await master.request.get('/api/summary/workshop?' + params)).json() as WorkshopReport
+  const big = report.zones!.find(zone => zone.id === 'big')!
+  expect(big.good).toBeGreaterThanOrEqual(3)
+  expect(big.people).toBeGreaterThanOrEqual(1)
+  expect(big.hourly).toHaveLength(24)
+  expect(report.active.find(person => person.id === String(actor))?.zoneId).toBe('big')
+
+  const masterPage = await master.newPage()
+  await masterPage.goto('/')
+  await masterPage.getByRole('button', { name: 'Цех', exact: true }).click()
+  const map = masterPage.getByRole('region', { name: 'Цех по позициям' })
+  await expect(map).toContainText('Готово')
+  await expect(map.getByRole('article', { name: 'Большой конвейер' })).toContainText('годных')
+  await Promise.all([admin.close(), master.close()])
 })

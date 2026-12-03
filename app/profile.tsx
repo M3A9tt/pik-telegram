@@ -8,7 +8,7 @@ import { roles, type ProfileActivity, type ProfileView } from '../lib/types'
 const activityTitle: Record<ProfileActivity['kind'], string> = {
   unit: 'Добавление единицы', defect: 'Отметка брака', close: 'Закрытие партии',
   edit: 'Правка подсчёта', mode: 'Смена типа подсчёта', delete: 'Удаление партии', add: 'Готовый подсчёт',
-  start: 'Начало смены', pause: 'Начало перерыва', resume: 'Конец перерыва', end: 'Конец смены',
+  start: 'Начало смены', pause: 'Начало обеда', resume: 'Конец обеда', end: 'Конец смены',
 }
 
 function dateTime(at: string) {

@@ -12,7 +12,7 @@ export function ActionJournal({ entries,counters,onCounter,onAcknowledge,onClose
   entries: RejectedAction[]; counters: Counter[]; onCounter:(id:string)=>void
   onAcknowledge:(entry:RejectedAction)=>void; onClose:()=>void
 }) {
-  const names = { unit:'Добавление',defect:'Брак',close:'Закрытие партии',start:'Начало смены',pause:'Перерыв',resume:'Возобновление',end:'Конец смены' }
+  const names = { unit:'Добавление',defect:'Брак',close:'Закрытие партии',start:'Начало смены',pause:'Обед',resume:'С обеда',end:'Конец смены' }
   return <Dialog title="Несохранённые действия" onClose={onClose}>
     {!entries.length && <p>Отклонённых действий пока нет.</p>}
     <div className="list">{entries.map(({entry,reason,acknowledged}) => <article className="card operation-card" key={entry.id}>

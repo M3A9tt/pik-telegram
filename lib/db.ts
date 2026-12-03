@@ -209,7 +209,13 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
   const tappedAt = new Date(Math.min(action.tappedAt, Date.now()))
   const paused = await db.query(`SELECT 1 FROM shifts s JOIN shift_breaks b ON b.shift_id = s.id
     WHERE s.actor=$1 AND (b.ended_at IS NULL OR (b.started_at <= $2 AND $2 < b.ended_at)) LIMIT 1`, [actor.id, tappedAt])
-  if (paused.rowCount) throw new HttpError(409, 'Действие не учтено. Подсчёт на перерыве приостановлен.')
+  if (paused.rowCount) throw new HttpError(409, 'Действие не учтено: сейчас обед. Нажмите «С обеда», чтобы считать.')
+  // Пик учитывается только внутри смены. Отложенный тап (без связи) проходит, если был сделан до конца смены.
+  // Часы телефона могут отставать: тап до пяти минут раньше начала открытой смены относится к ней.
+  const working = await db.query(`SELECT 1 FROM shifts WHERE actor=$1 AND (
+    (started_at <= $2 AND (ended_at IS NULL OR $2 < ended_at)) OR
+    (ended_at IS NULL AND $2 >= started_at - interval '5 minutes')) LIMIT 1`, [actor.id, tappedAt])
+  if (!working.rowCount) throw new HttpError(409, 'Действие не учтено: смена не идёт. Начните смену, чтобы считать.')
   const batch = await currentBatch(db, counterId, action.kind === 'defect' ? actor.id : undefined)
   if (batch.id !== action.batchId) {
     if (action.kind === 'close' && (await db.query(

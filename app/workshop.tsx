@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { api, message } from '../lib/client'
 import type { Counter, WorkshopReport, WorkshopTotals } from '../lib/types'
+import { useZones, ZoneCode, ZoneMap } from './zones'
 
 type Subscription = { enabled: boolean; bot?: string; lastDelivery?: string }
 const formatter = new Intl.NumberFormat('ru-RU')
@@ -38,6 +39,7 @@ export function Workshop({ counters }: { counters: Counter[] }) {
   const [subscription, setSubscription] = useState<Subscription>()
   const [subscriptionError, setSubscriptionError] = useState('')
   const [saving, setSaving] = useState(false)
+  const zones = useZones()
   const key = period + ':' + counter
   const data = report?.key === key ? report.data : undefined
   useEffect(() => {
@@ -101,13 +103,15 @@ export function Workshop({ counters }: { counters: Counter[] }) {
     {error && <p className="form-error" role="alert">{error} <button type="button" className="link-button" onClick={() => setRevision(n => n + 1)}>Повторить</button></p>}
     {!data && !error && <p role="status">Загружаем выпуск цеха…</p>}
     {data && <>
+      {!counter && data.zones && <ZoneMap stats={data.zones} counters={counters} totals={data.counters} />}
       <div className="card workshop-panel"><b>Выпуск за период</b><Output totals={data.totals} /></div>
       <h2>Смены сейчас · весь цех</h2>
       <div className="list">
         {!data.active.length && <p className="card empty">Открытых смен нет.</p>}
         {data.active.map(person => <article className="card list-row" key={person.id}>
           <div><b>{person.name}</b><small>{person.job}</small></div>
-          <div><b>{person.onBreakSince ? 'Перерыв' : 'В работе'}</b>
+          {person.zoneId && <ZoneCode zone={zones?.find(zone => zone.id === person.zoneId)} />}
+          <div><b>{person.onBreakSince ? 'Обед' : 'В работе'}</b>
             <small>с {clock.format(new Date(person.onBreakSince ?? person.startedAt))} МСК</small></div>
         </article>)}
       </div>

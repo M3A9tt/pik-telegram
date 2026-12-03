@@ -1,8 +1,10 @@
 import type { Pool, PoolClient } from 'pg'
 import { HttpError } from './db'
+import { placeShift } from './zones'
 import type { Member, ShiftAction, ShiftReport, ShiftState } from './types'
 
 const details = `SELECT s.id, s.name, s.job, s.started_at AS "startedAt", s.ended_at AS "endedAt",
+  s.planned_end AS "plannedEnd", s.closed_by_schedule AS "autoClosed", s.zone_id AS "zoneId", s.lunch_confirmed AS "lunchConfirmed",
   COALESCE((SELECT json_agg(json_build_object('id', b.id, 'startedAt', b.started_at, 'endedAt', b.ended_at)
     ORDER BY b.started_at, b.id) FROM shift_breaks b WHERE b.shift_id = s.id), '[]'::json) AS breaks
   FROM shifts s`
@@ -11,7 +13,10 @@ export async function shiftState(db: Pool | PoolClient, actor: string): Promise<
   const result = await db.query<ShiftState>(`
     SELECT (SELECT id FROM shift_actions WHERE actor = $1 ORDER BY seq DESC LIMIT 1) AS version,
       (SELECT row_to_json(last) FROM (${details}
-        WHERE s.actor = $1 ORDER BY (SELECT seq FROM shift_actions WHERE id = s.id) DESC LIMIT 1) last) AS last
+        WHERE s.actor = $1 ORDER BY (SELECT seq FROM shift_actions WHERE id = s.id) DESC LIMIT 1) last) AS last,
+      (SELECT json_build_object('starts', to_char(starts, 'HH24:MI'), 'ends', to_char(ends, 'HH24:MI'),
+        'lunchStarts', to_char(lunch_starts, 'HH24:MI'), 'lunchEnds', to_char(lunch_ends, 'HH24:MI'))
+        FROM shift_schedule) AS schedule
   `, [actor])
   return result.rows[0]
 }
@@ -19,6 +24,7 @@ export async function shiftState(db: Pool | PoolClient, actor: string): Promise<
 export async function recordShift(db: PoolClient, actor: Member, action: ShiftAction) {
   // Serialize shift transitions for this operator, including when no shift exists yet.
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor.id])
+  await closeIfOverdue(db, actor.id)
   const previous = (await db.query('SELECT actor, kind FROM shift_actions WHERE id = $1', [action.id])).rows[0]
   const state = await shiftState(db, actor.id)
   if (previous) {
@@ -32,16 +38,32 @@ export async function recordShift(db: PoolClient, actor: Member, action: ShiftAc
   const resting = open?.breaks.find(interval => interval.endedAt === null)
   if (action.kind === 'start') {
     if (open) throw new HttpError(409, 'Смена уже открыта.')
-    await db.query('INSERT INTO shifts (id, actor, name, job, started_at) VALUES ($1,$2,$3,$4,$5)',
+    await db.query('INSERT INTO shifts (id, actor, name, job, started_at, planned_end) VALUES ($1,$2,$3,$4,$5,pik_planned_end($5))',
       [action.id, actor.id, actor.name, actor.job, at])
+    if (action.zoneId) await placeShift(db, action.id, action.zoneId, at)
   } else {
     if (!open) throw new HttpError(409, 'Сначала начните смену.')
     if (action.kind === 'pause') {
-      if (resting) throw new HttpError(409, 'Перерыв уже начался.')
+      if (resting) throw new HttpError(409, 'Обед уже начался.')
+      if (open.breaks.length) throw new HttpError(409, 'Обед уже был. Время обеда можно поправить при завершении смены.')
       await db.query('INSERT INTO shift_breaks (id, shift_id, started_at) VALUES ($1,$2,$3)', [action.id, open.id, at])
     }
-    if (action.kind === 'resume' && !resting) throw new HttpError(409, 'Сейчас перерыва нет.')
-    if ((action.kind === 'resume' || action.kind === 'end') && resting) {
+    if (action.kind === 'resume' && !resting) throw new HttpError(409, 'Сейчас не обед.')
+    if (action.kind === 'end' && action.lunch !== undefined) {
+      // Перед закрытием человек сам указывает обед: он заменяет отмеченный кнопкой или начатый автоматически.
+      const lunch = action.lunch
+      if (lunch) {
+        const started = Date.parse(open.startedAt)
+        if (!(lunch.from < lunch.to) || lunch.from < started || lunch.to > at.getTime() || lunch.to - lunch.from > 3 * 3_600_000) {
+          throw new HttpError(400, 'Обед должен быть внутри смены и не длиннее 3 часов.')
+        }
+      }
+      await db.query('DELETE FROM shift_breaks WHERE shift_id = $1', [open.id])
+      if (lunch) await db.query('INSERT INTO shift_breaks (id, shift_id, started_at, ended_at) VALUES (gen_random_uuid(), $1, $2, $3)',
+        [open.id, new Date(lunch.from), new Date(lunch.to)])
+      await db.query('UPDATE shifts SET lunch_confirmed = true WHERE id = $1', [open.id])
+    }
+    if ((action.kind === 'resume' || (action.kind === 'end' && action.lunch === undefined)) && resting) {
       await db.query('UPDATE shift_breaks SET ended_at = $2 WHERE id = $1', [resting.id, at])
     }
     if (action.kind === 'end') await db.query('UPDATE shifts SET ended_at = $2 WHERE id = $1', [open.id, at])
@@ -49,6 +71,84 @@ export async function recordShift(db: PoolClient, actor: Member, action: ShiftAc
   await db.query('INSERT INTO shift_actions (id, actor, kind, happened_at) VALUES ($1,$2,$3,$4)',
     [action.id, actor.id, action.kind, at])
   return shiftState(db, actor.id)
+}
+
+// Отклик — подсчёт за 10 минут до конца смены или позже: смена продлевается до часа после последнего подсчёта.
+const responseWindow = "interval '10 minutes'"
+const quietLimit = 3_600_000
+
+async function closeIfOverdue(db: PoolClient, actor: string) {
+  const open = (await db.query<{ id: string; planned_end: Date; last_action: Date; last_count: Date | null }>(`
+    SELECT s.id, s.planned_end,
+      (SELECT max(happened_at) FROM shift_actions WHERE actor = s.actor) AS last_action,
+      (SELECT max(recorded_at) FROM events WHERE actor = s.actor AND recorded_at >= s.planned_end - ${responseWindow}) AS last_count
+    FROM shifts s WHERE s.actor = $1 AND s.ended_at IS NULL AND s.planned_end <= now()
+  `, [actor])).rows[0]
+  if (!open) return false
+  if (open.last_count && open.last_count.getTime() + quietLimit > Date.now()) return false
+  const at = new Date(Math.max(open.planned_end.getTime(), open.last_count?.getTime() ?? 0, open.last_action.getTime()))
+  await db.query('UPDATE shift_breaks SET ended_at = $2 WHERE shift_id = $1 AND ended_at IS NULL', [open.id, at])
+  await db.query('UPDATE shifts SET ended_at = $2, closed_by_schedule = true WHERE id = $1', [open.id, at])
+  await db.query("INSERT INTO shift_actions (id, actor, kind, happened_at) VALUES (gen_random_uuid(), $1, 'end', $2)", [actor, at])
+  return true
+}
+
+/** Закрывает смены, у которых закончилось время по расписанию и никто не откликнулся. Дёшево, если таких нет. */
+async function startLunchIfLate(db: PoolClient, actor: string) {
+  const open = (await db.query<{ id: string; lunch: Date; last_action: Date; last_count: Date | null }>(`
+    SELECT s.id, d.lunch,
+      (SELECT max(happened_at) FROM shift_actions WHERE actor = s.actor) AS last_action,
+      (SELECT max(recorded_at) FROM events WHERE actor = s.actor AND recorded_at >= d.lunch) AS last_count
+    FROM shifts s CROSS JOIN shift_schedule c,
+      LATERAL (SELECT ((now() AT TIME ZONE 'Europe/Moscow')::date + c.lunch_starts) AT TIME ZONE 'Europe/Moscow' AS lunch) d
+    WHERE s.actor = $1 AND s.ended_at IS NULL AND s.started_at < d.lunch AND now() >= d.lunch + interval '5 minutes'
+      AND NOT EXISTS (SELECT FROM shift_breaks b WHERE b.shift_id = s.id)
+  `, [actor])).rows[0]
+  if (!open) return false
+  const at = new Date(Math.max(open.lunch.getTime(), open.last_action.getTime(), open.last_count?.getTime() ?? 0))
+  await db.query('INSERT INTO shift_breaks (id, shift_id, started_at) VALUES (gen_random_uuid(), $1, $2)', [open.id, at])
+  await db.query("INSERT INTO shift_actions (id, actor, kind, happened_at) VALUES (gen_random_uuid(), $1, 'pause', $2)", [actor, at])
+  return true
+}
+
+export async function settleShifts(db: Pool) {
+  const { rows } = await db.query<{ actor: string }>(`
+    SELECT s.actor FROM shifts s CROSS JOIN shift_schedule c WHERE s.ended_at IS NULL AND (s.planned_end <= now() OR (
+      now() >= ((now() AT TIME ZONE 'Europe/Moscow')::date + c.lunch_starts) AT TIME ZONE 'Europe/Moscow' + interval '5 minutes'
+      AND s.started_at < ((now() AT TIME ZONE 'Europe/Moscow')::date + c.lunch_starts) AT TIME ZONE 'Europe/Moscow'
+      AND NOT EXISTS (SELECT FROM shift_breaks b WHERE b.shift_id = s.id)))`)
+  let closed = 0
+  for (const { actor } of rows) {
+    const client = await db.connect()
+    try {
+      await client.query('BEGIN')
+      await client.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor])
+      if (await closeIfOverdue(client, actor)) closed++
+      else await startLunchIfLate(client, actor)
+      await client.query('COMMIT')
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally { client.release() }
+  }
+  return closed
+}
+
+export async function extendShift(db: PoolClient, actor: string, minutes: number) {
+  await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor])
+  const result = await db.query(`UPDATE shifts SET planned_end = GREATEST(planned_end, now()) + make_interval(mins => $2)
+    WHERE actor = $1 AND ended_at IS NULL`, [actor, minutes])
+  if (!result.rowCount) throw new HttpError(409, 'Смена уже закрыта.')
+  return shiftState(db, actor)
+}
+
+export async function setSchedule(db: Pool, starts: string, ends: string, lunchStarts?: string, lunchEnds?: string) {
+  if (starts >= ends) throw new HttpError(400, 'Начало рабочего дня должно быть раньше конца.')
+  if (lunchStarts && lunchEnds && !(starts < lunchStarts && lunchStarts < lunchEnds && lunchEnds < ends)) {
+    throw new HttpError(400, 'Обед должен быть внутри рабочего дня.')
+  }
+  await db.query('UPDATE shift_schedule SET starts = $1, ends = $2, lunch_starts = COALESCE($3::time, lunch_starts), lunch_ends = COALESCE($4::time, lunch_ends)',
+    [starts, ends, lunchStarts ?? null, lunchEnds ?? null])
 }
 
 export async function shiftReport(db: Pool, filters: { actor?: string; from?: string; to?: string; shiftOffset: number }, auditScope: string | null) {

@@ -5,6 +5,9 @@ declare global {
     TelegramWebviewProxy?: { postEvent: (event: string, data: string) => void }
     Telegram?: { WebApp?: {
       initData: string
+      colorScheme?: 'light' | 'dark'
+      onEvent?: (event: string, handler: () => void) => void
+      offEvent?: (event: string, handler: () => void) => void
       ready: () => void
       expand: () => void
       openLink?: (url: string, options?: { try_instant_view?: boolean }) => void
@@ -67,11 +70,13 @@ export function projectShift(base: ShiftState, queue: Queued[], member: Member):
     const at = new Date(event.tappedAt).toISOString()
     const shift = state.last
     if (event.kind === 'start') {
-      state = { version: event.id, last: { id: event.id, name: member.name, job: member.job, startedAt: at, endedAt: null, breaks: [] } }
+      state = { ...state, version: event.id, last: { id: event.id, name: member.name, job: member.job, startedAt: at, endedAt: null, breaks: [], zoneId: event.zoneId ?? null } }
     } else if (shift?.endedAt === null) {
       const breaks = event.kind === 'pause' ? [...shift.breaks, { id: event.id, startedAt: at, endedAt: null }] :
+        event.kind === 'end' && event.lunch !== undefined ? (event.lunch ? [{ id: event.id, startedAt: new Date(event.lunch.from).toISOString(),
+          endedAt: new Date(event.lunch.to).toISOString() }] : []) :
         shift.breaks.map(item => item.endedAt === null ? { ...item, endedAt: at } : item)
-      state = { version: event.id, last: { ...shift, breaks, endedAt: event.kind === 'end' ? at : null } }
+      state = { ...state, version: event.id, last: { ...shift, breaks, endedAt: event.kind === 'end' ? at : null, autoClosed: false } }
     }
   }
   return state
@@ -131,3 +136,11 @@ export function duration(ms: number, precise = false) {
   if (minutes < 60) return `${minutes} мин ${seconds % 60} с`
   return `${Math.floor(minutes / 60)} ч ${minutes % 60} мин`
 }
+
+/** Москва без перехода на летнее время: UTC+3. */
+const moscowOffset = 3 * 3_600_000
+export function moscowDay(at: number) { return new Date(at + moscowOffset).toISOString().slice(0, 10) }
+export function moscowMinutes(at: number) { const date = new Date(at + moscowOffset); return date.getUTCHours() * 60 + date.getUTCMinutes() }
+export function moscowWeekday(at: number) { return new Date(at + moscowOffset).getUTCDay() }
+export function clockMinutes(value: string) { const [hours, minutes] = value.split(':').map(Number); return hours * 60 + minutes }
+export function moscowAt(day: string, clock: string) { return Date.parse(`${day}T${clock}:00+03:00`) }
