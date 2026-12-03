@@ -57,9 +57,16 @@ export async function currentBatch(db: PoolClient, counterId: string, actorId?: 
 }
 
 export async function countState(db: Pool | PoolClient, counterId: string, actor: Member): Promise<CountState> {
-  const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; shiftTotals: ShiftCounts | null }>(`
+  const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; counterTotals: CountState['counterTotals']; shiftTotals: ShiftCounts | null }>(`
     WITH scoped_batches AS (
-      SELECT id, counter_id, mode, closed_at FROM batches WHERE counter_id=$1 AND deleted_at IS NULL
+      SELECT id, counter_id, mode, closed_at, good, defects FROM batches WHERE counter_id=$1 AND deleted_at IS NULL
+    ), counter_totals AS (
+      SELECT count(*) FILTER (WHERE closed_at IS NOT NULL) AS closed,
+        coalesce(sum(good) FILTER (WHERE mode <> 'set'),0) AS piece_good,
+        coalesce(sum(defects) FILTER (WHERE mode <> 'set'),0) AS piece_defects,
+        coalesce(sum(good) FILTER (WHERE mode = 'set'),0) AS set_good,
+        coalesce(sum(defects) FILTER (WHERE mode = 'set'),0) AS set_defects
+      FROM scoped_batches
     ), contributions AS (
       ${countContributionsSql}
     ), current_shift AS (
@@ -117,16 +124,20 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
           ) a WHERE b.counter_id=$1 AND b.deleted_at IS NULL
         ) additions ORDER BY at DESC LIMIT 1
       ) addition JOIN members m ON m.id=addition.actor
-    ) AS "lastAddition", CASE WHEN current_shift.id IS NOT NULL THEN json_build_object(
+    ) AS "lastAddition", json_build_object(
+      'closed',counter_totals.closed,
+      'pieces',json_build_object('good',counter_totals.piece_good,'defects',counter_totals.piece_defects,'total',counter_totals.piece_good+counter_totals.piece_defects),
+      'sets',json_build_object('good',counter_totals.set_good,'defects',counter_totals.set_defects,'total',counter_totals.set_good+counter_totals.set_defects)
+    ) AS "counterTotals", CASE WHEN current_shift.id IS NOT NULL THEN json_build_object(
       'shiftId',current_shift.id,'closed',shift_totals.closed,
       'pieces', json_build_object('good',shift_totals.good,'defects',shift_totals.defects,'total',shift_totals.good+shift_totals.defects),
       'sets', json_build_object('good',shift_totals.sets_good,'defects',shift_totals.sets_defects,'total',shift_totals.sets_good+shift_totals.sets_defects)
     ) END AS "shiftTotals"
-    FROM state CROSS JOIN shift_totals LEFT JOIN current_shift ON true
+    FROM state CROSS JOIN counter_totals CROSS JOIN shift_totals LEFT JOIN current_shift ON true
   `, [counterId, actor.id])
   if (!result.rows[0]) throw new HttpError(404, 'Счётчик не найден')
-  const { unit, close, breaks, scanReminder, lastAddition, shiftTotals, ...batch } = result.rows[0]
-  return { batch, unit, close, breaks, scanReminder, lastAddition, shiftTotals: shiftTotals ?? undefined }
+  const { unit, close, breaks, scanReminder, lastAddition, counterTotals, shiftTotals, ...batch } = result.rows[0]
+  return { batch, unit, close, breaks, scanReminder, lastAddition, counterTotals, shiftTotals: shiftTotals ?? undefined }
 }
 
 export async function defectCode(db: PoolClient, number: string | null, unit = 0) {

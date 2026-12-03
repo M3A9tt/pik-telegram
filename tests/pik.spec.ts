@@ -990,6 +990,11 @@ test('оператор создаёт несколько счётчиков, з�
   expect((await page.request.post(request.url(), { data: request.postDataJSON() })).status()).toBe(200)
   await tap.click()
   await expect(page.locator('.pending')).toHaveCount(0)
+  await expect(page.locator('.score strong')).toHaveText('1')
+  const lifetime = page.getByRole('group', { name: 'За всё время' })
+  await expect(lifetime.getByText('Годные 4')).toBeVisible()
+  await expect(lifetime.getByText('Брак 3')).toBeVisible()
+  await expect(lifetime.getByText('Закрыто партий 2')).toBeVisible()
 
   await page.getByRole('button', { name: 'Сводка', exact: true }).click()
   await page.getByRole('button', { name: 'Итоги партий' }).click()

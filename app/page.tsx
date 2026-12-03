@@ -4,7 +4,7 @@ import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, BarChart3, Barcode, ChevronDown, CircleAlert, Clock3, ExternalLink, Layers3, MoreHorizontal, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
-import type { Batch, BatchClosure, CountEdit, CountState, Counter, DefectDetails, DuplicateItem, JoinForm, Kind, Member, ShiftBreak, ShiftCounts, ShiftKind, ShiftState } from '../lib/types'
+import type { Batch, BatchClosure, CountEdit, CountState, Counter, CounterTotals, DefectDetails, DuplicateItem, JoinForm, Kind, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
 import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
 import { SerialCountEditor } from './serial'
 import { Profile } from './profile'
@@ -469,7 +469,7 @@ export default function Home() {
           {batch && view && <><div className="count-card">
             <div className="batch-top"><span><Layers3 size={16} /> {target === null ? (sets ? 'Подсчёт комплектов' : 'Поштучный подсчёт') : `Партия №${batch.number}${batch.label ? ' · ' + batch.label : ''}`}</span><span className={'status ' + (full ? 'ready' : '')}>{full ? 'Норма набрана' : 'В работе'}</span></div>
             <div className="score"><strong key={target === null ? batch.good : total} className="score-value">{(target === null ? batch.good : total).toLocaleString('ru-RU')}</strong>{target !== null && <span>/ {target.toLocaleString('ru-RU')}</span>}</div>
-            <div className="score-label">{target !== null ? 'Всего в партии' : sets ? 'Годные комплекты' : 'Годные штуки'}</div>
+            <div className="score-label">{target !== null ? 'Всего в партии' : sets ? 'Годные комплекты в открытой партии' : 'Годные штуки в открытой партии'}</div>
             {target !== null && <progress value={Math.min(total, target)} max={target} aria-label="Готовность партии" />}
             {!paused && !full && target !== null && (batch.good > 0 || batch.defects > 0) &&
               <button className="close-partial" disabled={countBlocked || pendingHere} onClick={() => requestClose(batch)}>
@@ -487,7 +487,8 @@ export default function Home() {
               </div> : <span>Добавлений пока нет</span>}
             </div>
             {view.shiftTotals && (!shift || view.shiftTotals.shiftId === currentShiftId) &&
-              <ShiftTotal counts={view.shiftTotals} sets={sets} byBatch={target !== null} />}
+              <TotalsRow title="За смену" counts={view.shiftTotals} sets={sets} byBatch={target !== null} />}
+            {view.counterTotals && <TotalsRow title="За всё время" counts={view.counterTotals} sets={sets} byBatch={target !== null} />}
           </div>
           <div className={target === null ? "time-grid single" : "time-grid"}>
             <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} breaks={breaks} paused={paused} />
@@ -610,7 +611,7 @@ export default function Home() {
   </div>
 }
 
-function ShiftTotal({ counts, sets, byBatch }: { counts: ShiftCounts; sets: boolean; byBatch: boolean }) {
+function TotalsRow({ title, counts, sets, byBatch }: { title: string; counts: CounterTotals; sets: boolean; byBatch: boolean }) {
   const hasPieces = counts.pieces.good !== 0 || counts.pieces.defects !== 0
   const hasSets = counts.sets.good !== 0 || counts.sets.defects !== 0
   const rows = [
@@ -618,8 +619,8 @@ function ShiftTotal({ counts, sets, byBatch }: { counts: ShiftCounts; sets: bool
     { key: 'sets', label: 'Комплекты', totals: counts.sets, show: hasSets || (!hasPieces && sets) },
   ]
   const showUnits = (hasPieces && hasSets) || (sets ? hasPieces : hasSets)
-  return <div className="shift-total" role="group" aria-label="За смену">
-    <span className="shift-total-title">За смену</span>
+  return <div className="shift-total" role="group" aria-label={title}>
+    <span className="shift-total-title">{title}</span>
     <div className="shift-total-values">{rows.filter(row => row.show).map(({ key, label, totals }) =>
       <div className="shift-total-row" key={key}>
         {showUnits && <span className="shift-total-unit">{label}</span>}
