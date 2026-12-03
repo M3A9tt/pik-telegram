@@ -6,7 +6,7 @@ import './style.css'
 export const dynamic = 'force-dynamic'
 
 export const metadata: Metadata = { title: 'Пик', description: 'Учёт штук, партий и брака в Telegram' }
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#10182A', viewportFit: 'cover' }
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#0F1620', viewportFit: 'cover' }
 
 const startup = `
   (() => {

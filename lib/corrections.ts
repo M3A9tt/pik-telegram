@@ -198,18 +198,20 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
 
 
 export async function countHistory(db: Pool, filters: {
-  counter?: string; actor?: string; from?: string; to?: string; offset: number
+  counter?: string; correctionBatch?: string; actor?: string; from?: string; to?: string; offset: number
 }): Promise<CorrectionReport> {
   const result = await db.query<SharedCorrection>(`
     WITH recent AS (
       SELECT c.*,b.number FROM count_corrections c JOIN batches b ON b.id=c.batch_id
       WHERE c.operation_parent IS NULL AND ($1::uuid IS NULL OR b.counter_id=$1)
         AND ($2::text IS NULL OR c.editor=$2)
+        AND ($6::uuid IS NULL OR c.batch_id=$6)
         AND ($3::timestamptz IS NULL OR c.recorded_at >= $3)
         AND ($4::timestamptz IS NULL OR c.recorded_at < $4)
       ORDER BY c.recorded_at DESC,c.id DESC LIMIT 31 OFFSET $5
     )
     SELECT c.id,c.number,c.counter_name AS "counterName",c.recorded_at AS at,c.reason,c.action,
+      EXISTS (SELECT FROM defect_workflow w WHERE w.id=c.id AND w.status='good') AS repaired,
       COALESCE(c.operation_summary->'before',c.before_values) AS before,
       COALESCE(c.operation_summary->'after',c.after_values) AS after,
       c.operation_summary->'defectGroups' AS "defectGroups",m.name AS "editorName",ARRAY(
@@ -223,6 +225,6 @@ export async function countHistory(db: Pool, filters: {
         WHERE collaborator.id<>c.editor ORDER BY collaborator.name,collaborator.id
       ) AS "otherParticipants"
     FROM recent c JOIN members m ON m.id=c.editor ORDER BY c.recorded_at DESC,c.id DESC
-  `, [filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset])
+  `, [filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset, filters.correctionBatch ?? null])
   return { history: result.rows.slice(0, 30), more: result.rows.length > 30 }
 }

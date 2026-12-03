@@ -42,11 +42,11 @@ export type ShiftReport = { workMs: number; breakMs: number; history: (Shift & {
 
 export type CountValues = Pick<Batch, 'label' | 'target' | 'good' | 'defects'>
 export type CountEdit = {
-  id: string; counterId: string; number: number; closed: boolean; mode: CounterMode; modeVersion: number; values: CountValues; scanReminder?: boolean
+  id: string; counterId: string; counterName: string; number: number; closed: boolean; mode: CounterMode; modeVersion: number; values: CountValues; scanReminder?: boolean
 }
 
 export type Correction = {
-  id: string; number: number; counterName: string; at: string; reason: string
+  id: string; number: number; counterName: string; at: string; reason: string; repaired?: boolean
   defectGroups?: DefectGroup[]
   action: 'edit' | 'mode' | 'delete' | 'add'; before: CountValues & { mode?: CounterMode; scanReminder?: boolean }; after: CountValues & { mode?: CounterMode; scanReminder?: boolean }
 }
@@ -94,7 +94,7 @@ export type JoinForm = { user: null; canJoin?: boolean; approvalRequired?: boole
 export type JoinRequest = { id: string; name: string; job: string; telegram_name: string; submitted_at: string }
 
 export type ProfileActivity = {
-  id: string; kind: Kind | ShiftKind | Correction['action']; at: string
+  id: string; kind: Kind | ShiftKind | Correction['action'] | 'repair-return'; at: string
   counterName: string | null; number: number | null; label: string | null; mode: CounterMode | null; deleted: boolean
   subject: string | null; detail: string | null; serial: string | null; reason: string | null
   before: Correction['before'] | null; after: Correction['after'] | null

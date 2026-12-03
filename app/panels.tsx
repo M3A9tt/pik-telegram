@@ -67,11 +67,13 @@ function defectDetails(fields: FormData): DefectDetails {
   return { subject: String(fields.get('subject') ?? '').trim(), detail: String(fields.get('detail') ?? '').trim() }
 }
 
-export function DefectEditor({ counter, sets, serial, onClose, onSave }: { counter: string; sets: boolean; serial?: string; onClose: () => void; onSave: (report: DefectDetails, scannedSerial?: string) => void }) {
+export function DefectEditor({ counter, context, onChooseEarlier, sets, serial, onClose, onSave }: { context: string; onChooseEarlier?: () => void; counter: string; sets: boolean; serial?: string; onClose: () => void; onSave: (report: DefectDetails, scannedSerial?: string) => void }) {
   const form = useSubmit()
   const [defect, setDefect] = useState({ subject: '', detail: '' })
   return <Dialog title="Отметить брак?" onClose={onClose}>
+    <strong>{context}</strong>
     <p>{sets ? 'Последний добавленный комплект перейдёт в брак.' : 'Последняя добавленная штука перейдёт в брак.'} После сохранения появится номер для маркировки.</p>
+    <button type="button" className="link-button" disabled={!onChooseEarlier} onClick={onChooseEarlier}>Выбрать ранее учтённое изделие</button>
     <form className="form" onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
@@ -117,11 +119,12 @@ export function BatchFillEditor({ counter, edit, paused, onClose, onSaved }: {
   const form = useSubmit()
   const requestId = useRequestId()
   const [close, setClose] = useState(false)
+  const [count, setCount] = useState('2')
   const [defects, setDefects] = useState('0')
   const groups = useDefectGroups(Number(defects))
   const remaining = Math.max(0, (edit.values.target ?? 0) - edit.values.good - edit.values.defects)
-  return <Dialog title="Массовый ввод партий" onClose={onClose}>
-    <p className="edit-hint">В текущей партии осталось {remaining} шт. до нормы. Новый брак тоже учитывается.</p>
+  return <Dialog title="Заполнить до нормы" onClose={onClose}>
+    <p className="edit-hint">{edit.counterName} · Партия №{edit.number}. Осталось {remaining} шт. до нормы. Новый брак тоже учитывается.</p>
     <form className="form" onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
@@ -140,9 +143,11 @@ export function BatchFillEditor({ counter, edit, paused, onClose, onSaved }: {
         <option value="close" disabled={paused}>Заполнить и закрыть партии</option>
       </select></label>
       {close && <>
-        <label>Количество партий<input name="count" type="number" inputMode="numeric" min={1} max={20} defaultValue={2} required /></label>
-        <small>Первая в списке — текущая партия. После закрытия откроется новая.</small>
+        <label>Количество партий<input name="count" type="number" inputMode="numeric" min={1} max={20} value={count} onChange={event => setCount(event.target.value)} required /></label>
+
       </>}
+      {(!close || (Number(count) >= 1 && Number(count) <= 20 && Number.isInteger(Number(count)))) &&
+        <p className="result-preview">Закроется партий · {close ? count : 0}. В открытой партии будет {close ? 0 : edit.values.target} из {edit.values.target}.</p>}
       <label>{close ? 'Новых единиц брака на партию' : 'Новых единиц брака'}<input type="number" inputMode="numeric" min={0} max={remaining} value={defects} onChange={event => setDefects(event.target.value)} required /></label>
       <DefectGroupsFields counter={counter} entry={groups} />
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
@@ -194,20 +199,19 @@ export function CounterEditor({ edit, onClose, onSaved }: {
   </Dialog>
 }
 
-export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfigureScan = false }: {
-  edit: CountEdit; onClose: () => void; onSaved: () => void; advanced?: boolean; mayConfigureScan?: boolean
+export function CountEditor({ edit, onClose, onSaved, advanced = true }: {
+  edit: CountEdit; onClose: () => void; onSaved: () => void; advanced?: boolean
 }) {
   const form = useSubmit()
   const requestId = useRequestId()
   const [resetMode, setResetMode] = useState<boolean>()
   const [mode, setMode] = useState(edit.mode)
-  const [scanReminder, setScanReminder] = useState(Boolean(edit.scanReminder))
   const [deleting, setDeleting] = useState(false)
   const [good, setGood] = useState(String(edit.values.good))
   const [defects, setDefects] = useState(String(edit.values.defects))
   const changing = mode !== edit.mode
   const action = deleting ? 'delete' : changing ? 'mode' : 'edit'
-  const addingWithRequiredSerial = action === 'edit' && (edit.scanReminder || scanReminder) &&
+  const addingWithRequiredSerial = action === 'edit' && edit.scanReminder &&
     Number(good) + Number(defects) > edit.values.good + edit.values.defects
   const groups = useDefectGroups(action === 'edit' ? Math.max(0, Number(defects) - edit.values.defects) : 0)
   const needsReason = deleting || (changing && resetMode) ||
@@ -215,16 +219,13 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
   const confirmZero = action === 'edit' && good !== '' && defects !== '' &&
     Number(good) === 0 && Number(defects) === 0 && (edit.values.good > 0 || edit.values.defects > 0)
   const title = deleting ? `Удалить партию №${edit.number}?` :
-    advanced && edit.mode === 'batch' ? `Редактировать партию №${edit.number}` : 'Исправить подсчёт'
+    edit.mode === 'batch' ? `Исправить итог · Партия №${edit.number}` : 'Исправить итог'
   return <Dialog title={title} onClose={onClose}>
-    <p className="edit-hint">Автор и причина правки будут видны в общей истории.</p>
+    <p className="edit-hint">{edit.counterName} · {edit.closed ? 'Закрытая партия' : 'Текущий подсчёт'}</p>
     <form className="form" onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
-        const scanChanged = !deleting && mayConfigureScan && edit.scanReminder !== undefined && edit.scanReminder !== scanReminder
         const payload = {
-          scanReminder: scanChanged ? scanReminder : undefined,
-          expectedScanReminder: scanChanged ? edit.scanReminder : undefined,
           action, expected: { ...edit.values, closed: edit.closed, mode: edit.mode, modeVersion: edit.modeVersion },
           mode: changing ? mode : undefined,
           reset: changing ? fields.get('reset') === 'yes' : confirmZero && fields.has('confirmZero'),
@@ -245,13 +246,6 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
         <p className="edit-hint">Партия и её количество исчезнут из сводки.{!edit.closed && ' Откроется новая партия с нуля.'}</p>
         <label className="check"><input type="checkbox" name="confirmDelete" required />Подтверждаю удаление партии</label>
       </> : <>
-        {advanced && !edit.closed && <label>Тип подсчёта<select value={mode} onChange={event => setMode(event.target.value as CounterMode)}>
-          {Object.entries(counterModes).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
-        </select></label>}
-        {advanced && mode === 'batch' && <>
-          <label>Название партии<input name="label" defaultValue={edit.values.label} maxLength={80} /></label>
-          <label>Норма партии<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit.values.target ?? 100} required /></label>
-        </>}
         {changing ? <fieldset className="reset-options">
           <legend>Обнулить текущий подсчёт?</legend>
           <label className="check"><input type="radio" name="reset" value="no" checked={resetMode === false} onChange={() => setResetMode(false)} required />Сохранить числа в новом типе</label>
@@ -261,26 +255,33 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
           <label>Годные<input name="good" type="number" inputMode="numeric" min={0} max={2_147_483_647} value={good} onChange={event => setGood(event.target.value)} required /></label>
           <label>Брак<input name="defects" type="number" inputMode="numeric" min={0} max={2_147_483_647} value={defects} onChange={event => setDefects(event.target.value)} required /></label>
         </div>}
+        {action === 'edit' && good !== '' && defects !== '' && <QuantityPreview current={edit.values.good + edit.values.defects} next={Number(good) + Number(defects)} />}
         {action === 'edit' && <DefectGroupsFields counter={edit.counterId} entry={groups} />}
         {confirmZero && <label className="check"><input type="checkbox" name="confirmZero" required />Подтверждаю обнуление подсчёта</label>}
       </>}
-      {!deleting && !edit.closed && edit.scanReminder !== undefined && <>
-        {mayConfigureScan && <label className="check">
-          <input type="checkbox" checked={scanReminder} onChange={event => setScanReminder(event.target.checked)} />
-          Требовать последние 7 цифр для каждого изделия
-        </label>}
-        {scanReminder && <p className="edit-hint">Для добавления через «+1» нужно ввести последние 7 цифр с этикетки.</p>}
-      </>}
+      {advanced && !deleting && (!edit.closed || mode === 'batch') && <details className="batch-settings"><summary>Параметры партии и режима</summary>
+        {!edit.closed && <label>Тип подсчёта<select value={mode} onChange={event => setMode(event.target.value as CounterMode)}>
+          {Object.entries(counterModes).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+        </select></label>}
+        {mode === 'batch' && <>
+          <label>Название партии<input name="label" defaultValue={edit.values.label} maxLength={80} /></label>
+          <label>Норма партии<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit.values.target ?? 100} required /></label>
+        </>}
+        {edit.mode === 'batch' && <button type="button" className="danger-link" onClick={() => setDeleting(true)}>Удалить партию</button>}
+      </details>}
       {needsReason && <CorrectionReason />}
       {addingWithRequiredSerial && <p className="edit-hint">Новые изделия добавляйте через «+1» с номером.</p>}
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <button className={deleting ? "destructive" : "primary"} disabled={form.busy || !groups.ready || addingWithRequiredSerial}>
         {deleting ? 'Удалить окончательно из сводки' : changing ? 'Изменить тип подсчёта' : 'Сохранить правку'}
       </button>
-      {deleting ? <button type="button" className="secondary" onClick={() => setDeleting(false)}>Отмена удаления</button> :
-        advanced && edit.mode === 'batch' && <button type="button" className="danger-link" onClick={() => setDeleting(true)}>Удалить партию</button>}
+      {deleting && <button type="button" className="secondary" onClick={() => setDeleting(false)}>Отмена удаления</button>}
     </form>
   </Dialog>
+}
+
+function QuantityPreview({ current, next }: { current: number; next: number }) {
+  return <p className="result-preview" aria-live="polite">Было {current.toLocaleString('ru-RU')} → станет <b>{next.toLocaleString('ru-RU')}</b></p>
 }
 
 export function AddCountEditor({ edit, onClose, onSaved }: {
@@ -288,10 +289,11 @@ export function AddCountEditor({ edit, onClose, onSaved }: {
 }) {
   const form = useSubmit()
   const requestId = useRequestId()
+  const [good, setGood] = useState('0')
   const [defects, setDefects] = useState('0')
   const groups = useDefectGroups(Number(defects))
-  return <Dialog title="Добавить подсчитанное" onClose={onClose}>
-    <p className="edit-hint">Количество прибавится к текущему итогу и сохранится в истории вашей смены.</p>
+  return <Dialog title="Прибавить количество" onClose={onClose}>
+    <p className="edit-hint">{edit.counterName}{edit.mode === 'batch' && ` · Партия №${edit.number}`}</p>
     <form className="form" onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
@@ -305,9 +307,11 @@ export function AddCountEditor({ edit, onClose, onSaved }: {
       })
     }}>
       <div className="quantity-fields">
-        <label>Годных добавить<input name="good" type="number" inputMode="numeric" min={0} max={2_147_483_647} defaultValue={0} required /></label>
+        <label>Годных добавить<input name="good" type="number" inputMode="numeric" min={0} max={2_147_483_647} value={good} onChange={event => setGood(event.target.value)} required /></label>
         <label>Брака добавить<input name="defects" type="number" inputMode="numeric" min={0} max={2_147_483_647} value={defects} onChange={event => setDefects(event.target.value)} required /></label>
       </div>
+      {good !== '' && defects !== '' && <QuantityPreview current={edit.values.good + edit.values.defects}
+        next={edit.values.good + edit.values.defects + Number(good) + Number(defects)} />}
       <DefectGroupsFields counter={edit.counterId} entry={groups} />
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <button className="primary" disabled={form.busy || !groups.ready}>Добавить к итогу</button>
@@ -434,7 +438,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [pendingSwap, setPendingSwap] = useState(false)
   const [swapError, setSwapError] = useState('')
   const [revision, setRevision] = useState(0)
-  const [view, setView] = useState<'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'workshop'>(initialView)
+  const [view, setView] = useState<'count' | 'shift' | 'defects' | 'corrections' | 'items' | 'workshop'>(initialView)
   const [counter, setCounter] = useState(initialCounter ?? '')
   const [actor, setActor] = useState('')
   const [defectBatch, setDefectBatch] = useState(initialBatch)
@@ -456,7 +460,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       const params = new URLSearchParams({ [view === 'shift' ? 'shiftOffset' : 'offset']: String(offset) })
       if (view !== 'shift' && counter) params.set('counter', counter)
       if (view === 'defects' || view === 'corrections') params.set('detail', view)
-      if (view === 'defects' && defectBatch) params.set('defectBatch', defectBatch.id)
+      if (defectBatch && (view === 'defects' || view === 'corrections')) params.set(view === 'defects' ? 'defectBatch' : 'correctionBatch', defectBatch.id)
       if (actor) params.set('actor', actor)
       if (period === 'day') params.set('from', new Date(Date.now() - 86_400_000).toISOString())
       if (period === 'today' || period === 'week') {
@@ -521,6 +525,12 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
     const right = number(b.code)
     return left > right ? -1 : left < right ? 1 : 0
   }) : defects
+  function batchReport(batch: { id: string; number: number; counterId: string }, report: 'defects' | 'corrections') {
+    setCounter(batch.counterId)
+    setDefectBatch({ id: batch.id, number: batch.number })
+    setView(report)
+    setOffset(0)
+  }
   const selected = counters.find(item => item.id === counter)
   const showPieces = selected?.mode !== 'set' || Boolean(state?.total)
   const showSets = selected?.mode === 'set' || Boolean(state?.sets.total)
@@ -530,15 +540,18 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const share = state?.total ? (state.defects / state.total * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) : '0'
   return <section>
     <h1>Сводка</h1>
-    <div className="summary-switch" role="group" aria-label="Вид сводки">
-      {user.role !== 'operator' && <button className="secondary" aria-pressed={view === 'workshop'} onClick={() => setView('workshop')}>Цех</button>}
-      <button className="secondary" aria-pressed={view === 'count'} onClick={() => { setView('count'); setOffset(0) }}>Подсчёт и партии</button>
-      <button className="secondary" aria-pressed={view === 'batch-total'} onClick={() => { setView('batch-total'); setOffset(0) }}>Итоги партий</button>
-      <button className="secondary" aria-pressed={view === 'defects'} onClick={() => { setView('defects'); setOffset(0) }}>Отчёт о браке</button>
-      <button className="secondary" aria-pressed={view === 'corrections'} onClick={() => { setView('corrections'); setOffset(0) }}>Правки подсчёта</button>
-      <button className="secondary" aria-pressed={view === 'shift'} onClick={() => { setView('shift'); setOffset(0) }}>Смены</button>
-      <button className="secondary" aria-pressed={view === 'items'} onClick={() => setView('items')}>Поиск изделия</button>
-    </div>
+    <label className="report-choice">Отчёт<select aria-label="Отчёт" value={view} onChange={event => {
+      setView(event.target.value as typeof view)
+      setDefectBatch(undefined)
+      setOffset(0)
+    }}>
+      <option value="count">Подсчёт и партии</option>
+      <option value="defects">Отчёт о браке</option>
+      <option value="corrections">Правки подсчёта</option>
+      <option value="shift">Смены</option>
+      <option value="items">Поиск изделия</option>
+      {user.role !== 'operator' && <option value="workshop">Цех</option>}
+    </select></label>
     {view === 'workshop' && <Workshop counters={counters} />}
     {view !== 'items' && view !== 'workshop' && <div className="filters card">
       <label>Счётчик<select aria-label="Счётчик" value={counter} onChange={event => { setCounter(event.target.value); setDefectBatch(undefined); setOffset(0) }}>
@@ -554,22 +567,15 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
         <label>По дату<input type="date" value={to} onChange={event => { setTo(event.target.value); setOffset(0) }} /></label></>}
     </div>}
     {view==='items' && <ItemSearch initialItem={initialDuplicate?.itemId} onDefect={setDefectCode} />}
-    {view === 'defects' && defectBatch && <div className="group-quantity">
-      <b>Брак партии №{defectBatch.number}</b>
-      <button type="button" className="link-button" onClick={() => { setDefectBatch(undefined); setOffset(0) }}>Показать весь брак</button>
+    {(view === 'defects' || view === 'corrections') && defectBatch && <div className="group-quantity">
+      <b>{view === 'defects' ? 'Брак' : 'Правки'} партии №{defectBatch.number}</b>
+      <button type="button" className="link-button" onClick={() => { setDefectBatch(undefined); setOffset(0) }}>{view === 'defects' ? 'Показать весь брак' : 'Показать все правки'}</button>
     </div>}
     {view === 'defects' && !defectOrderMode && <DefectLookup updated={updatedDefect} onEdit={setDefectCode} />}
     {view !== 'items' && view !== 'workshop' && error && <p role="alert" className="form-error">{error}</p>}
     {view !== 'items' && view !== 'workshop' && !state && !error && <p>Загружаем сводку…</p>}
     {state?.correctionReport && view === 'corrections' && <CountHistory report={state.correctionReport} offset={offset} setOffset={setOffset} />}
     {state && view === 'shift' && <ShiftHistory report={state.shifts} counter={counter} offset={offset} setOffset={setOffset} />}
-    {state && view === 'batch-total' && <>
-      <div className="stat card batch-total"><span>Годные по всем партиям</span><strong>{state.batchTotals.good.toLocaleString('ru-RU')}</strong></div>
-      <div className="stats-grid">
-        <div className="stat card"><span>Годные в закрытых партиях</span><strong>{state.batchTotals.closed.toLocaleString('ru-RU')}</strong></div>
-        <div className="stat card"><span>Годные в открытых партиях</span><strong>{state.batchTotals.open.toLocaleString('ru-RU')}</strong></div>
-      </div>
-    </>}
     {state && view === 'defects' && <>
       <div className="section-head">
         <h2>Записи о браке</h2>
@@ -611,12 +617,20 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
         ].map(stat => <div className="stat card" key={stat.title}><span>{stat.title}</span><strong>{stat.value.toLocaleString('ru-RU')}</strong>{stat.foot && <small>{stat.foot}</small>}</div>)}
       </div>}
       {showBatches && <>
+        <details className="report-totals"><summary>Итоги партий</summary>
+          <div className="stat card batch-total"><span>Годные по всем партиям</span><strong>{state.batchTotals.good.toLocaleString('ru-RU')}</strong></div>
+          <div className="stats-grid">
+            <div className="stat card"><span>Годные в закрытых партиях</span><strong>{state.batchTotals.closed.toLocaleString('ru-RU')}</strong></div>
+            <div className="stat card"><span>Годные в открытых партиях</span><strong>{state.batchTotals.open.toLocaleString('ru-RU')}</strong></div>
+          </div>
+        </details>
       <h2>Открытые партии</h2>
       {!state.open.length && <p className="empty card">Открытых партий пока нет.</p>}
       <div className="list">{state.open.map(batch => <article className="list-row card" key={batch.id}>
-        <div><b>{batch.name} · №{batch.number}</b><small>{batch.label && batch.label + ' · '}Годные {batch.good} · Брак {batch.defects}</small></div>
+        <div><b>{batch.name} · №{batch.number}</b>{batch.defects > 0 && <button className="link-button" onClick={() => batchReport(batch, 'defects')}>Есть брак</button>}<small>{batch.label && batch.label + ' · '}Годные {batch.good} · Брак {batch.defects}</small></div>
         <div className="history-total"><span className="number-tag">{batch.good + batch.defects} / {batch.target}</span>
-          {canAdjust && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, counterId: batch.counterId, number: batch.number, closed: false, mode: batch.mode, modeVersion: batch.modeVersion,
+          <button className="link-button" onClick={() => batchReport(batch, 'corrections')}>Правки</button>
+          {canAdjust && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, counterId: batch.counterId, number: batch.number, counterName: batch.name, closed: false, mode: batch.mode, modeVersion: batch.modeVersion,
             values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects } })} />}</div>
       </article>)}</div>
       <h2>История партий</h2>
@@ -626,17 +640,13 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
           <small>{batch.closerName} · {batch.closerJob}</small><small>{new Date(batch.closedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</small>
           {(batch.good + batch.defects < batch.target || batch.defects > 0) && <div className="batch-warnings">
             {batch.good + batch.defects < batch.target && <span>Неполная партия</span>}
-            {batch.defects > 0 && <button type="button" onClick={() => {
-              setCounter(batch.counterId)
-              setDefectBatch({ id: batch.id, number: batch.number })
-              setView('defects')
-              setOffset(0)
-            }}>Есть брак</button>}
+            {batch.defects > 0 && <button type="button" onClick={() => batchReport(batch, 'defects')}>Есть брак</button>}
           </div>}
           {batch.closeDefectNote && <small className="batch-defect-note">Брак при закрытии · {batch.closeDefectNote}</small>}
         </div>
         <div className="history-total"><span className="number-tag">{batch.good + batch.defects} / {batch.target}</span><small>Годные {batch.good} · Брак {batch.defects}</small>
-          {canAdjust && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, counterId: batch.counterId, number: batch.number, closed: true, mode: 'batch', modeVersion: batch.modeVersion,
+          <button className="link-button" onClick={() => batchReport(batch, 'corrections')}>Правки</button>
+          {canAdjust && <CountEditButton number={batch.number} onClick={() => setEdit({ id: batch.id, counterId: batch.counterId, number: batch.number, counterName: batch.counterName, closed: true, mode: 'batch', modeVersion: batch.modeVersion,
             values: { label: batch.label, target: batch.target, good: batch.good, defects: batch.defects } })} />}</div>
       </article>)}</div>
       {(offset > 0 || state.more) && <div className="pagination">

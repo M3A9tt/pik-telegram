@@ -74,6 +74,7 @@ export async function shiftReport(db: Pool, filters: { actor?: string; from?: st
       'history', COALESCE((SELECT json_agg(to_jsonb(h) || jsonb_build_object('corrections', COALESCE((
         SELECT jsonb_agg(jsonb_build_object('id', c.id, 'number', b.number, 'counterName', c.counter_name,
           'at', c.recorded_at, 'reason', c.reason, 'action', c.action,
+          'repaired', EXISTS (SELECT FROM defect_workflow w WHERE w.id=c.id AND w.status='good'),
           'before', COALESCE(c.operation_summary->'before',c.before_values),
           'after', COALESCE(c.operation_summary->'after',c.after_values),
           'defectGroups',c.operation_summary->'defectGroups')

@@ -7,7 +7,7 @@ import { roles, type ProfileActivity, type ProfileView } from '../lib/types'
 
 const activityTitle: Record<ProfileActivity['kind'], string> = {
   unit: 'Добавление единицы', defect: 'Отметка брака', close: 'Закрытие партии',
-  edit: 'Правка подсчёта', mode: 'Смена типа подсчёта', delete: 'Удаление партии', add: 'Готовый подсчёт',
+  edit: 'Исправлен итог', 'repair-return': 'Возврат из ремонта', mode: 'Смена типа подсчёта', delete: 'Удаление партии', add: 'Прибавлено количество',
   start: 'Начало смены', pause: 'Начало перерыва', resume: 'Конец перерыва', end: 'Конец смены',
 }
 
@@ -73,7 +73,7 @@ function ProfileAction({ item }: { item: ProfileActivity }) {
   const { before, after } = item
   return <article className="list-row card profile-action">
     <div>
-      <b>{activityTitle[item.kind]}</b>
+      <b>{before?.scanReminder !== after?.scanReminder ? 'Настройки счётчика' : activityTitle[item.kind]}</b>
       {item.counterName && <small>{item.counterName}{item.mode === 'batch' ? ` · Партия №${item.number}` : ''}{item.label ? ` · ${item.label}` : ''}</small>}
       {item.deleted && <small>Партия удалена</small>}
       {item.serial && <small>Серийный номер · {item.serial}</small>}

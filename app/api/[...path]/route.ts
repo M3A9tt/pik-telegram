@@ -267,7 +267,7 @@ async function handle(request: NextRequest, context: Context) {
 
     if (route === 'summary' && method === 'GET') {
       const input = z.object({
-        counter: id.optional(), defectBatch: id.optional(), actor: z.string().regex(/^\d{1,20}$/).optional(),
+        counter: id.optional(), defectBatch: id.optional(), correctionBatch: id.optional(), actor: z.string().regex(/^\d{1,20}$/).optional(),
         from: z.iso.datetime({ offset: true }).optional(), to: z.iso.datetime({ offset: true }).optional(),
         shiftOffset: z.coerce.number().int().min(0).max(100000).default(0),
         offset: z.coerce.number().int().min(0).max(100000).default(0),
@@ -372,13 +372,28 @@ async function handle(request: NextRequest, context: Context) {
       const input = z.strictObject({ name: text, target: target.nullable(), scanReminder: z.boolean().optional() }).parse(await body(request))
       return json(await transaction(async client => {
         const editor = allow(await member(client, identity.id, true), 'operator')
+        // Match count edits' shift-before-counter lock order.
+        await client.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [editor.id])
         const current = (await client.query(
-          'SELECT target FROM counters WHERE id=$1 AND ($2::boolean OR owner_id=$3) FOR UPDATE',
+          'SELECT target,scan_reminder FROM counters WHERE id=$1 AND ($2::boolean OR owner_id=$3) FOR UPDATE',
           [counter, editor.role === 'admin', editor.id],
         )).rows[0]
         if (!current) throw new HttpError(404, 'Счётчик не найден.')
         if ((input.target === null) !== (current.target === null)) {
           throw new HttpError(409, 'Для другого режима создайте отдельный счётчик.')
+        }
+        if (input.scanReminder !== undefined && input.scanReminder !== current.scan_reminder &&
+            (await client.query('SELECT FROM shifts WHERE actor=$1 AND ended_at IS NULL', [editor.id])).rowCount) {
+          const batch = (await client.query(
+            'SELECT id,label,target,good,defects,mode_version AS "modeVersion" FROM batches WHERE counter_id=$1 AND closed_at IS NULL AND deleted_at IS NULL', [counter],
+          )).rows[0]
+          if (batch) {
+            const { id, modeVersion, ...values } = batch
+            await correctCount(client, editor, id, {
+              action: 'edit', expected: { ...values, closed: false, modeVersion }, values,
+              scanReminder: input.scanReminder, expectedScanReminder: current.scan_reminder,
+            })
+          }
         }
         return (await client.query('UPDATE counters SET name=$2,target=$3,scan_reminder=COALESCE($4,scan_reminder) WHERE id=$1 RETURNING *',
           [counter, input.name, input.target, input.scanReminder])).rows[0]

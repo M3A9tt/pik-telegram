@@ -132,11 +132,11 @@ export function PickDefectTap({ counter, onClose, onSaved }: {
     setRevision(current => current + 1)
   }} />
   if (active) return <LateDefect key={active.id} item={active} onClose={() => setActive(undefined)} onSaved={onSaved} />
-  return <Dialog title="Выбрать пик для брака" onClose={onClose}>
+  return <Dialog title="Выбрать изделие для брака" onClose={onClose}>
     <p>{counter.name}</p>
-    {!result && !error && <p>Загружаем пики…</p>}
+    {!result && !error && <p>Загружаем изделия…</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
-    {result && !result.items.length && <p>Сохранённых пиков пока нет.</p>}
+    {result && !result.items.length && <p>Учтённых изделий пока нет.</p>}
     <div className="list">{result?.items.map(item => <article className="card operation-card" key={item.id}>
       <b>Пик №{item.number}</b>
       <div>{item.operator} · <time dateTime={item.at}>{new Date(item.at).toLocaleString('ru-RU')}</time>
@@ -227,6 +227,7 @@ export function RepairEditor({ ticket,user,onSaved }: {
         .then(onSaved).catch(error=>setError(message(error))).finally(()=>setBusy(false))
     }}>
       <label>Решение по ремонту<select name="step" required defaultValue=""><option value="" disabled>Выберите решение</option>{actions.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+      <p className="edit-hint">«Годное после ремонта» перенесёт одну единицу из брака в годные. Общее количество сохранится.</p>
       {error && <p role="alert">{error}</p>}
       <button className="primary" disabled={busy}>Сохранить этап</button>
     </form>}
