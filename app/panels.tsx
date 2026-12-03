@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowDown, ArrowUp, Clipboard, Pencil, Plus } from 'lucide-react'
+import { ArrowDown, ArrowUp, Clipboard, Pencil, Plus, UserRound } from 'lucide-react'
 import { ApiError, api, message } from '../lib/client'
 import { repairStatuses, counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type DefectTicket, type DuplicateItem, type Counter, type JoinRequest, type Member, type Role, type Summary } from '../lib/types'
 
@@ -434,7 +434,18 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [pendingSwap, setPendingSwap] = useState(false)
   const [swapError, setSwapError] = useState('')
   const [revision, setRevision] = useState(0)
-  const [view, setView] = useState<'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'workshop'>(initialView)
+  type SummaryView = 'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'workshop'
+  // Сводку открывают ради одного и того же вида: мастер — «Цех», оператор — свои партии. Запоминаем выбор на устройстве.
+  const viewKey = 'pik-summary-view:' + user.id
+  const [view, setView] = useState<SummaryView>(() => {
+    if (initialView !== 'count' || initialBatch || initialDuplicate) return initialView
+    try {
+      const saved = localStorage.getItem(viewKey) as SummaryView | null
+      if (saved && ['count', 'shift', 'batch-total', 'defects', 'corrections', 'workshop'].includes(saved) && (saved !== 'workshop' || user.role !== 'operator')) return saved
+    } catch {}
+    return initialView
+  })
+  useEffect(() => { try { localStorage.setItem(viewKey, view) } catch {} }, [view, viewKey])
   const [counter, setCounter] = useState(initialCounter ?? '')
   const [actor, setActor] = useState('')
   const [defectBatch, setDefectBatch] = useState(initialBatch)
@@ -729,7 +740,7 @@ export function Team({ user, onOpenProfile }: { user: Member; onOpenProfile: (id
         <div><b>{member.name}</b><small>{member.job}{member.id === user.id ? ' · Вы' : ''}{member.role === 'operator' && member.can_edit_counts ? ' · Расширенные права на партии' : ''}</small></div>
         <span className="number-tag">{member.active ? roles[member.role] : 'Доступ закрыт'}</span>
       </button>
-      <button className="secondary team-profile-link" aria-label="Профиль сотрудника" onClick={() => onOpenProfile(member.id)}>Профиль</button>
+      <button className="secondary team-profile-link" aria-label="Профиль сотрудника" title="Профиль" onClick={() => onOpenProfile(member.id)}><UserRound size={19} /></button>
     </div>)}</div>
     {edit && <MemberEditor user={user} member={edit} onClose={() => setEdit(undefined)} onSaved={updated => {
       setMembers(current => current.map(item => item.id === updated.id ? updated : item))

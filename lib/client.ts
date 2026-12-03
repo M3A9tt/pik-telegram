@@ -8,7 +8,7 @@ declare global {
       ready: () => void
       expand: () => void
       openLink?: (url: string, options?: { try_instant_view?: boolean }) => void
-      HapticFeedback?: { impactOccurred: (style: 'soft' | 'light') => void }
+      HapticFeedback?: { impactOccurred: (style: 'soft' | 'light') => void; notificationOccurred?: (type: 'success' | 'error' | 'warning') => void }
     } }
   }
 }

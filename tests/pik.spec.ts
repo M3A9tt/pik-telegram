@@ -1128,7 +1128,8 @@ test('кнопка +1 требует семь цифр только на счё�
   const counter = await page.locator('.counter-select select').inputValue()
   const path = '/api/counters/' + counter
   const { batch }: CountState = await (await page.request.get(path)).json()
-  for (const serial of [undefined, '0123', '012345', 'SN-0000123']) {
+  // Seven typed digits or a full scanned label that ends with them; anything shorter is rejected.
+  for (const serial of [undefined, '0123', '012345', 'SN-00123', 'SN-4726L0001406A']) {
     const rejected = await page.request.post(path + '/actions', { data: {
       id: randomUUID(), batchId: batch.id, kind: 'unit', serial, tappedAt: Date.now(),
     } })

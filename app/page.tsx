@@ -2,7 +2,7 @@
 
 import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, BarChart3, Barcode, ChevronDown, CircleAlert, Clock3, ExternalLink, Layers3, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
+import { Activity, BarChart3, Barcode, ChevronDown, CircleAlert, Clock3, ExternalLink, Layers3, MoreHorizontal, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
 import type { Batch, BatchClosure, CountEdit, CountState, Counter, DefectDetails, DuplicateItem, JoinForm, Kind, Member, ShiftBreak, ShiftCounts, ShiftKind, ShiftState } from '../lib/types'
 import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
@@ -454,12 +454,7 @@ export default function Home() {
             {unacknowledged > 0 && ` · ${unacknowledged}`}
           </button>}
         {tab === 'count' && <section>
-          <div className="count-heading">
-            <h1>Подсчёт</h1>
-            {selected && batch && <button className="secondary" onClick={() => setModal('countActions')}>
-              <Settings2 size={17} /> Действия
-            </button>}
-          </div>
+          <h1 className="sr-only">Подсчёт</h1>
           <ShiftPanel state={shiftView} clock={clock}
             error={shiftError} pending={shiftPending} onMark={markShift} />
           {selected ? <div className="counter-select">
@@ -467,12 +462,19 @@ export default function Home() {
               {counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select><ChevronDown size={16} /></label>
             {mayConfigure && <button className="icon-button" aria-label="Настройки счётчика" onClick={() => setModal({ edit: selected })}><Settings2 size={20} /></button>}
+            {batch && <button className="count-actions-button" aria-label="Действия" onClick={() => setModal('countActions')}>
+              <MoreHorizontal size={20} /><span>Действия</span>
+            </button>}
           </div> : <div className="card empty"><h2>Пока нет счётчиков</h2><p>Создайте счётчик по штукам, комплектам или партиям.</p></div>}
           {batch && view && <><div className="count-card">
             <div className="batch-top"><span><Layers3 size={16} /> {target === null ? (sets ? 'Подсчёт комплектов' : 'Поштучный подсчёт') : `Партия №${batch.number}${batch.label ? ' · ' + batch.label : ''}`}</span><span className={'status ' + (full ? 'ready' : '')}>{full ? 'Норма набрана' : 'В работе'}</span></div>
-            <div className="score"><strong>{(target === null ? batch.good : total).toLocaleString('ru-RU')}</strong>{target !== null && <span>/ {target.toLocaleString('ru-RU')}</span>}</div>
+            <div className="score"><strong key={target === null ? batch.good : total} className="score-value">{(target === null ? batch.good : total).toLocaleString('ru-RU')}</strong>{target !== null && <span>/ {target.toLocaleString('ru-RU')}</span>}</div>
             <div className="score-label">{target !== null ? 'Всего в партии' : sets ? 'Годные комплекты' : 'Годные штуки'}</div>
             {target !== null && <progress value={Math.min(total, target)} max={target} aria-label="Готовность партии" />}
+            {!paused && !full && target !== null && (batch.good > 0 || batch.defects > 0) &&
+              <button className="close-partial" disabled={countBlocked || pendingHere} onClick={() => requestClose(batch)}>
+                <Layers3 size={16} /> Закрыть партию досрочно
+              </button>}
             <div className="count-details"><span>{target === null ? 'Всего' : 'Годные'} <b>{target === null ? total : batch.good}</b></span><span>Брак <b className="warning">{batch.defects}</b></span></div>
             <div className="last-addition">
               <UserRound size={17} />
@@ -512,10 +514,6 @@ export default function Home() {
         {tab === 'count' && batch && !full && !paused && requiresSerial && <div className="scan-reminder">
           <Barcode size={20} /> Для добавления нужны последние 7 цифр
         </div>}
-        {tab === 'count' && batch && !paused && !full && target !== null && (batch.good > 0 || batch.defects > 0) &&
-          <button className="close-partial" disabled={countBlocked || pendingHere} onClick={() => requestClose(batch)}>
-            <Layers3 size={17} /> Закрыть партию досрочно
-          </button>}
         {tab === 'count' && batch && <div className="actions">
           <button className="defect-action" disabled={countBlocked || !batch.lastItem || batch.lastItemDefect || pendingClose}
             onClick={() => batch.lastItem && setModal({ item: batch.lastItem, batch: batch.id, serial: batch.lastItemSerial ?? undefined })}><CircleAlert size={19} /> Брак</button>
@@ -643,7 +641,7 @@ function Timer({ title, icon, stamps, clock, breaks, paused }: {
   return <div className="timer card">
     <div>{icon}{title}{paused && <small className="timer-pause">На паузе</small>}</div>
     <strong>{duration(workingElapsed(last, clock, breaks))}</strong>
+    <small className="timer-caption">с последнего</small>
     <small>Между: {duration(workingElapsed(Date.parse(stamps[1]), last, breaks), true)}</small>
-    <span className="sr-only">С последнего события</span>
   </div>
 }

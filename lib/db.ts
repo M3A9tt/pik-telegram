@@ -214,7 +214,8 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
   if (action.kind === 'unit' && batch.target !== null && total >= batch.target) {
     throw new HttpError(409, 'Норма уже набрана. Штука не учтена.')
   }
-  if (action.kind === 'unit' && counter.scan_reminder && !/^[0-9]{7}$/.test(action.serial ?? '')) {
+  // Seven typed digits, or a full scanned label that ends with them (SN-4726L00014041).
+  if (action.kind === 'unit' && counter.scan_reminder && !/[0-9]{7}$/.test(action.serial ?? '')) {
     throw new HttpError(400, 'Введите последние 7 цифр серийного номера.')
   }
   if (action.kind === 'defect' && (batch.lastItem !== action.itemId || batch.lastItemDefect)) {

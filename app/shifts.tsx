@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Clock3, Pause, Play, Square } from 'lucide-react'
+import { Pause, Play, Square } from 'lucide-react'
 import { duration } from '../lib/client'
 import { counterModes, type Correction, type CorrectionReport, type CountValues, type Shift, type ShiftKind, type ShiftReport, type ShiftState } from '../lib/types'
 import { Dialog } from './dialog'
@@ -26,24 +26,28 @@ export function ShiftPanel({ state, clock, error, pending, onMark }: {
   const active = last?.endedAt === null
   const resting = last?.breaks.find(period => period.endedAt === null)
   const title = active ? (resting ? 'Перерыв' : 'Смена идёт') : (last ? 'Смена завершена' : 'Смена не начата')
-  return <section className={'card shift-panel' + (resting ? ' on-break' : state && !active ? ' shift-inactive' : '')} aria-label="Моя смена">
-    <div className="shift-title"><Clock3 size={22} /><b>{state ? title : 'Моя смена'}</b></div>
-    {error && <small className="shift-note">{error}</small>}
-    {!state && !error && <small className="shift-note">Загружаем смену…</small>}
-    {last && <small className="shift-note">
-      {active && resting ? `С ${time(resting.startedAt)} · ${duration(clock - Date.parse(resting.startedAt))}` :
-        active ? `С ${time(last.startedAt)} · Работа ${duration(times(last, clock).work)}` :
-          `Начало ${time(last.startedAt)} · Конец ${time(last.endedAt!)}`}
-    </small>}
-    {pending && <small className="shift-note">Отметка ожидает сохранения</small>}
-    {state && <div className={active ? 'shift-actions shift-actions-active' : 'shift-actions'}>
-      <button className={active ? 'secondary shift-control' : 'primary shift-control shift-start'} onClick={() =>
+  const tone = resting ? ' on-break' : active ? ' shift-active' : state ? ' shift-inactive' : ''
+  return <section className={'card shift-panel' + tone} aria-label="Моя смена">
+    <div className="shift-info">
+      <div className="shift-title"><span className="shift-dot" aria-hidden /><b>{state ? title : 'Моя смена'}</b></div>
+      {error && <small className="shift-note">{error}</small>}
+      {!state && !error && <small className="shift-note">Загружаем смену…</small>}
+      {last && <small className="shift-note">
+        {active && resting ? `С ${time(resting.startedAt)} · ${duration(clock - Date.parse(resting.startedAt))}` :
+          active ? `С ${time(last.startedAt)} · в работе ${duration(times(last, clock).work)}` :
+            `Начало ${time(last.startedAt)} · Конец ${time(last.endedAt!)}`}
+      </small>}
+      {pending && <small className="shift-note">Отметка ожидает сохранения</small>}
+    </div>
+    {state && <div className="shift-actions">
+      <button className={active && !resting ? 'secondary shift-control' : 'primary shift-control shift-start'}
+        aria-label={active ? (resting ? 'Продолжить' : 'Начать перерыв') : 'Начать смену'} onClick={() =>
         onMark(active ? (resting ? 'resume' : 'pause') : 'start', state.version)}>
-        {active && !resting ? <Pause size={18} /> : <Play size={18} />}
-        {active ? (resting ? 'Продолжить' : 'Начать перерыв') : 'Начать смену'}
+        {active && !resting ? <Pause size={17} /> : <Play size={17} />}
+        {active ? (resting ? 'Продолжить' : 'Перерыв') : 'Начать смену'}
       </button>
-      {active && <button className="shift-control shift-end" onClick={() => setConfirmation({ version: state.version, onBreak: Boolean(resting) })}>
-        <Square size={17} /> Завершить смену
+      {active && <button className="shift-control shift-end" aria-label="Завершить смену" title="Завершить смену" onClick={() => setConfirmation({ version: state.version, onBreak: Boolean(resting) })}>
+        <Square size={16} />
       </button>}
     </div>}
     {confirmation && <Dialog title="Завершить смену?" onClose={() => setConfirmation(undefined)}>
