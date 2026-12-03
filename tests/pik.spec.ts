@@ -986,7 +986,7 @@ test('оператор создаёт несколько счётчиков, з�
 
   const openBulk = () => countAction(page, 'Заполнить до нормы')
   await openBulk()
-  await expect(dialog.getByText('В текущей партии осталось 2 шт. до нормы.')).toBeVisible()
+  await expect(dialog.getByText('Осталось 2 шт. до нормы.')).toBeVisible()
   await dialog.getByLabel('Что сделать').selectOption('close')
   await dialog.getByLabel('Количество партий').fill('2')
 
@@ -1375,7 +1375,7 @@ test('оператор закрывает неполную партию с бр�
   const first = page.getByRole('article').filter({ hasText: counter.name + ' · №1' })
   const second = page.getByRole('article').filter({ hasText: counter.name + ' · №2' })
   await expect(first.getByText('Неполная партия', { exact: true })).toBeVisible()
-  await expect(first.getByText('Есть брак', { exact: true })).toHaveCSS('color', 'rgb(232, 201, 138)')
+  await expect(first.getByText('Есть брак', { exact: true })).toHaveCSS('color', 'rgb(135, 68, 0)')
   await expect(second.getByText('Неполная партия', { exact: true })).toBeVisible()
   await expect(second.getByText('Есть брак', { exact: true })).toHaveCount(0)
   const stats: Summary = await (await admin.request.get('/api/summary?counter=' + counter.id)).json()
@@ -2104,7 +2104,7 @@ test('подсказки и смешанный брак сохраняются �
   await page.setViewportSize({ width: 320, height: 440 })
   await page.evaluate(() => window.scrollTo(0, 0))
   await page.getByRole('button', { name: 'Действия', exact: true }).click()
-  await expect(page.getByRole('dialog')).toHaveCSS('backdrop-filter', 'blur(14px) saturate(1.25)')
+  await expect(page.getByRole('dialog')).toHaveCSS('background-color', 'rgb(250, 250, 244)')
   await page.emulateMedia({ forcedColors: 'active' })
   await expect(page.getByRole('dialog')).toHaveCSS('backdrop-filter', 'none')
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Новый счётчик', exact: true })).toBeInViewport()

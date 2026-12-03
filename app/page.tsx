@@ -1,7 +1,7 @@
 'use client'
 
 import Script from 'next/script'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Activity, BarChart3, Barcode, ChevronDown, CircleAlert, Clock3, ExternalLink, Ellipsis, Layers3, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
 import type { Batch, BatchClosure, CountEdit, CountState, Counter, DefectDetails, DuplicateItem, JoinForm, Kind, Member, ShiftBreak, ShiftCounts, ShiftKind, ShiftState } from '../lib/types'
@@ -409,7 +409,7 @@ export default function Home() {
       else notifyTelegramReady(readyData)
     }} />}
     <header className="header">
-      <div className="brand"><span className="brand-icon"><ScanLine size={21} /></span><span>Пик</span></div>
+      <div className="brand"><span className="brand-icon"><Barcode size={21} /></span><span>Пик</span></div>
       {user && !fatal && <button className="operator operator-profile" aria-label="Открыть мой профиль" onClick={() => openProfile(user.id)}>
         <span aria-hidden>{user.name[0]?.toUpperCase()}</span><span className="profile-label"><b>{user.name}</b><small>{user.job}</small></span>
       </button>}
@@ -473,7 +473,7 @@ export default function Home() {
               </div>
               {target !== null && <div className="remaining"><small>До нормы</small><b>{Math.max(0, target - total).toLocaleString('ru-RU')} шт.</b></div>}
             </div>
-            {target !== null && <progress value={Math.min(total, target)} max={target} aria-label="Готовность партии" />}
+            {target !== null && <progress className={target <= 32 ? 'segmented' : undefined} style={{ '--segment': (100 / target) + '%' } as CSSProperties} value={Math.min(total, target)} max={target} aria-label="Готовность партии" />}
             <div className="count-details"><span>{target === null ? 'Всего' : 'Годные'} <b>{target === null ? total : batch.good}</b></span><span>Брак <b className="warning">{batch.defects}</b></span></div>
             <div className="actions">
               <button className="defect-action" disabled={countBlocked || pendingClose || (pendingHere && (!batch.lastItem || batch.lastItemDefect))}
