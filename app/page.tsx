@@ -2,7 +2,7 @@
 
 import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, BarChart3, Barcode, ChevronDown, ChevronRight, CircleAlert, Clock3, ExternalLink, Layers3, MoreHorizontal, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
+import { Activity, BarChart3, Barcode, ChevronDown, ChevronRight, CircleAlert, Clock3, ExternalLink, Layers3, MoreHorizontal, Package, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
 import type { Batch, BatchClosure, CountEdit, CountState, Counter, CounterTotals, DefectDetails, DuplicateItem, JoinForm, Kind, Lunch, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
 import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
@@ -47,7 +47,7 @@ export default function Home() {
   const [telegramAppUrl, setTelegramAppUrl] = useState<string>()
   const [notice, notify] = useState<Notice>()
   const [tab, setTab] = useState<Tab>('count')
-  const [summaryView, setSummaryView] = useState<'count' | 'defects' | 'corrections' | 'items' | 'serials'>('count')
+  const [summaryView, setSummaryView] = useState<'count' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallet-create'>('count')
   const [summarySerialShift, setSummarySerialShift] = useState<string>()
   const [summaryDuplicate, setSummaryDuplicate] = useState<DuplicateItem>()
   const [summaryBatch, setSummaryBatch] = useState<{ id: string; number: number }>()
@@ -616,6 +616,9 @@ export default function Home() {
             {view.shiftTotals && (!shift || view.shiftTotals.shiftId === currentShiftId) &&
               <TotalsRow title="За смену" onOpen={() => openSerials(view.shiftTotals?.shiftId)} counts={view.shiftTotals} sets={sets} byBatch={target !== null} />}
             {view.counterTotals && <TotalsRow title="За всё время" onOpen={() => openSerials()} counts={view.counterTotals} sets={sets} byBatch={target !== null} />}
+            {sets && <button type="button" className="close-partial" onClick={() => {
+              setSummaryDuplicate(undefined); setSummaryBatch(undefined); setSummaryView('pallet-create'); setTab('summary')
+            }}><Package size={17} aria-hidden /> Палет</button>}
           </div>
           <div className={target === null ? "time-grid single" : "time-grid"}>
             <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} breaks={breaks} paused={paused} />

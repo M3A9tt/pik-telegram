@@ -1,0 +1,170 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+import { ArrowLeft, ChevronRight, Package, Plus, RotateCw } from 'lucide-react'
+import { api, message } from '../lib/client'
+import type { Counter, Pallet, PalletMember, PalletSet } from '../lib/types'
+import { Dialog } from './dialog'
+
+const time = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' })
+const states = { good: 'Годно', defect: 'Брак', removed: 'Снят с учёта' }
+const limit = 500
+type Data<T> = { entries: T[]; next: string | null }
+type Contents = { info: Pallet; entries: PalletMember[] }
+
+export function Pallets({ counters, initialCounter, startCreating, canCreate, onBack }: {
+  counters: Counter[]; initialCounter?: string; startCreating: boolean; canCreate: boolean; onBack: () => void
+}) {
+  const available = counters.filter(counter => counter.mode==='set')
+  const [creating, setCreating] = useState(startCreating && canCreate)
+  const [counter, setCounter] = useState(startCreating
+    ? available.find(item => item.id===initialCounter)?.id ?? available[0]?.id ?? '' : '')
+  const [pages, setPages] = useState<string[]>([])
+  const [selection, setSelection] = useState<Set<string>>(new Set())
+  const [activePallet, setActivePallet] = useState<string>()
+  const [releasing, setReleasing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [revision, setRevision] = useState(0)
+  const [data, setData] = useState<{ key: string; sets?: Data<PalletSet>; pallets?: Data<Pallet>; contents?: Contents; error?: string }>()
+  const before = pages.at(-1)
+  const key = JSON.stringify([creating, counter, before, activePallet, revision])
+  const loaded = data?.key === key ? data : undefined
+  useEffect(() => {
+    if (creating && !counter) return
+    let current = true
+    const params = new URLSearchParams()
+    if (counter) params.set('counter', counter)
+    if (before) params.set('before', before)
+    const result = creating ? api<Data<PalletSet>>('pallets/candidates?' + params).then(sets => ({ sets }))
+      : activePallet ? api<Contents>('pallets/' + activePallet).then(contents => ({ contents }))
+        : api<Data<Pallet>>('pallets?' + params).then(pallets => ({ pallets }))
+    void result.then(body => { if (current) setData({ key, ...body }) },
+      reason => { if (current) setData({ key, error: message(reason) }) })
+    return () => { current = false }
+  }, [activePallet, before, counter, creating, key])
+
+  function showList() {
+    setCreating(false)
+    setActivePallet(undefined)
+    setSelection(new Set())
+    setPages([])
+    setError('')
+    setRevision(value => value + 1)
+  }
+  async function save() {
+    if (busy || !selection.size || !counter) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const result = await api<{ id: string; number: string }>('pallets', 'POST', { counter, items: [...selection] })
+      showList()
+      setActivePallet(result.id)
+      setNotice('Палет №' + result.number + ' создан. Итоги подсчёта не изменились.')
+    } catch (reason) { setError(message(reason)) }
+    finally { setBusy(false) }
+  }
+  async function release() {
+    if (busy || !activePallet) return
+    setBusy(true); setError('')
+    try {
+      await api('pallets/' + activePallet, 'PATCH', { action: 'release' })
+      setReleasing(false)
+      showList()
+      setNotice('Палет расформирован. Комплекты остались в подсчёте.')
+    } catch (reason) { setError(message(reason)) }
+    finally { setBusy(false) }
+  }
+  const rows = loaded?.sets?.entries ?? []
+  const allSelected = rows.length > 0 && rows.every(item => selection.has(item.id))
+  const next = loaded?.sets?.next ?? loaded?.pallets?.next
+  const heading = creating ? 'Собрать палет' : loaded?.contents ? 'Палет №' + loaded.contents.info.number : 'Палеты'
+  return <section className="serial-register pallets-view" aria-label="Палеты">
+    <header className="serial-register-heading">
+      <button type="button" className="serial-back" disabled={busy} onClick={() => {
+        if (creating || activePallet) { showList(); setNotice('') } else onBack()
+      }}><ArrowLeft size={17} aria-hidden /> {creating || activePallet ? 'К палетам' : 'К сводке'}</button>
+      <h1>{heading}</h1>
+    </header>
+    {!activePallet && <div className="pallet-toolbar">
+      <select aria-label="Счётчик палетов" value={counter} disabled={busy} onChange={event => {
+        setCounter(event.target.value); setSelection(new Set()); setPages([]); setError('')
+      }}>
+        {!creating && <option value="">Все счётчики</option>}
+        {creating && !available.length && <option value="">Нет счётчиков комплектов</option>}
+        {(creating ? available : counters).map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+      </select>
+      {!creating && canCreate && available.length > 0 && <button type="button" className="primary" onClick={() => {
+        setCounter(available.find(item => item.id===counter)?.id ?? available[0].id)
+        setCreating(true); setPages([]); setError(''); setNotice('')
+      }}><Plus size={18} aria-hidden /> Собрать палет</button>}
+    </div>}
+    {notice && <p className="serial-notice" role="status">{notice}</p>}
+    {error && !releasing && <p className="form-error" role="alert">{error}</p>}
+    {loaded?.error && <p className="form-error" role="alert">{loaded.error}</p>}
+    {!loaded && !(creating && !counter) && <p>Загружаем…</p>}
+    {creating && <>
+      <p className="edit-hint">Выбери уже отмеченные годные комплекты. Серийные номера не обязательны.</p>
+      {loaded?.sets && !rows.length && <p className="empty card">Нет свободных комплектов. Отметьте их на экране подсчёта.</p>}
+      {rows.length > 0 && <ul className="serial-register-list">
+        <li className="pallet-row">
+          <label><input type="checkbox" checked={allSelected} disabled={busy || (!allSelected && selection.size + rows.filter(row => !selection.has(row.id)).length > limit)}
+            onChange={() => setSelection(previous => {
+              const next = new Set(previous)
+              for (const row of rows) if (allSelected) next.delete(row.id); else next.add(row.id)
+              return next
+            })} /><b>Все на этой странице</b></label>
+        </li>
+        {rows.map(item => <li className="pallet-row" key={item.id}>
+          <label><input type="checkbox" checked={selection.has(item.id)} disabled={busy || (!selection.has(item.id) && selection.size >= limit)} onChange={event => {
+            const checked = event.target.checked
+            setSelection(previous => { const next = new Set(previous); if (checked) next.add(item.id); else next.delete(item.id); return next })
+          }} />
+          <span className="serial-row-primary">
+            <b>{item.serial ?? 'Комплект · запись №' + item.recordNumber}</b>
+            <small>{time.format(new Date(item.at))} · {item.operator}{!item.serial && ' · Без серийника'}</small>
+          </span></label>
+        </li>)}
+      </ul>}
+    </>}
+    {loaded?.pallets && (loaded.pallets.entries.length > 0 ? <ul className="serial-register-list">
+      {loaded.pallets.entries.map(item => <li className="pallet-row" key={item.id}>
+        <button type="button" className="pallet-open" onClick={() => { setActivePallet(item.id); setNotice('') }}>
+          <Package size={20} aria-hidden />
+          <span className="serial-row-primary"><b>Палет №{item.number}</b>
+            <small>{item.counter} · {item.quantity} компл. · {time.format(new Date(item.at))}</small>
+          </span>
+          <ChevronRight size={17} aria-hidden />
+        </button>
+      </li>)}
+    </ul> : <p className="empty card">Здесь появятся собранные палеты.</p>)}
+    {loaded?.contents && <>
+      <p className="edit-hint">{loaded.contents.info.counter} · {loaded.contents.info.creator} · {loaded.contents.info.quantity} компл.</p>
+      <ul className="serial-register-list">
+        {loaded.contents.entries.map(item => <li className="pallet-row pallet-content-item" key={item.id}>
+          <span className="serial-row-primary"><b>{item.serial ?? 'Комплект · запись №' + item.recordNumber}</b>
+            {!item.serial && <small>Без серийника</small>}</span>
+          <span className="serial-status" data-status={item.status}>{states[item.status]}</span>
+        </li>)}
+      </ul>
+      {loaded.contents.info.canRelease && <button type="button" className="danger-link pallet-release" onClick={() => { setError(''); setReleasing(true) }}>Расформировать палет</button>}
+    </>}
+    {!activePallet && (pages.length > 0 || next) && <div className="pagination">
+      <button type="button" className="secondary" disabled={!pages.length || busy} onClick={() => setPages(value => value.slice(0,-1))}>Назад</button>
+      <button type="button" className="secondary" disabled={!next || busy} onClick={() => { if (next) setPages(value => [...value, next]) }}>Дальше</button>
+    </div>}
+    {creating && counter && <div className="pallet-save">
+      <button type="button" className="secondary" aria-label="Обновить свободные комплекты" disabled={busy} onClick={() => {
+        setPages([]); setSelection(new Set()); setError(''); setRevision(value => value + 1)
+      }}><RotateCw size={18} aria-hidden /></button>
+      <button type="button" className="primary" disabled={!selection.size || busy} onClick={() => void save()}>
+        {busy ? 'Сохраняем…' : 'Собрать палет' + (selection.size ? ' · ' + selection.size + ' компл.' : '')}
+      </button>
+    </div>}
+    {releasing && <Dialog title="Расформировать палет?" locked={busy} onClose={() => { if (!busy) setReleasing(false) }}>
+      <p>Комплекты останутся в подсчёте, их можно будет собрать в другой палет.</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <button className="destructive" type="button" disabled={busy} onClick={() => void release()}>Расформировать</button>
+    </Dialog>}
+  </section>
+}

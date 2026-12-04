@@ -363,3 +363,19 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .serial-entry-actions { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 8px; }
 .serial-entry-actions button { min-height: 44px; }
 .serial-notice { color: var(--good); font-size: 13px; }
+
+.pallet-toolbar, .pallet-save { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.pallet-toolbar select { flex: 1 1 158px; min-width: 0; min-height: 44px; }
+.pallet-toolbar button, .pallet-save button { min-height: 44px; display: inline-flex; gap: 7px; align-items: center; justify-content: center; }
+.pallet-save { position: sticky; bottom: calc(58px + env(safe-area-inset-bottom)); padding-block: 8px; background: var(--bg); margin: 8px 0 0; z-index: 1; }
+.pallet-save .primary { flex: 1; }
+.pallet-row + .pallet-row { border-top: 1px solid var(--line-soft); }
+.pallet-row label, .pallet-open, .pallet-content-item { display: flex; gap: 12px; align-items: center; padding: 8px 12px; min-height: 50px; }
+.pallet-row label { cursor: pointer; }
+.pallet-row input[type=checkbox] { margin: 0; flex: 0 0 21px; width: 21px; height: 21px; }
+.pallet-open { width: 100%; text-align: left; background: transparent; border: 0; color: inherit; }
+.pallet-open .serial-row-primary, .pallet-content-item .serial-row-primary { flex: 1; min-width: 0; }
+.pallet-content-item .serial-status[data-status=removed] { color: var(--muted); }
+.pallet-release { min-height: 44px; margin-top: 8px; }
+
+@media (min-width: 960px) { .pallet-save { bottom: 0; } }

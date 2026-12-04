@@ -133,3 +133,13 @@ export type SerialRegisterEntry = {
   id: string; serial: string | null; recordNumber: string | null; at: string; counter: string; operator: string
   batch: number; batchOpen: boolean; mode: CounterMode; canManage: boolean; status: RepairStatus | 'defect'
 }
+
+export type Pallet = {
+  id: string; number: string; counter: string; creator: string; at: string; quantity: number; canRelease: boolean
+}
+export type PalletSet = {
+  id: string; recordNumber: string; serial: string | null; operator: string; at: string
+}
+export type PalletMember = {
+  id: string; recordNumber: string; serial: string | null; status: 'good' | 'defect' | 'removed'
+}

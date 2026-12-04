@@ -10,6 +10,7 @@ import { Dialog } from './dialog'
 import { ItemSearch, RepairEditor } from './operations'
 import { SerialInput } from './serial'
 import { SerialRegister } from './serial-register'
+import { Pallets } from './pallets'
 import { Workshop } from './workshop'
 import { CountHistory, ShiftHistory, ShiftScheduleForm } from './shifts'
 import { useZones, workZones, ZonesAdmin } from './zones'
@@ -435,7 +436,7 @@ function DefectTicketEditor({ code, user, onClose, onSaved, onRepair }: {
 }
 
 export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounter, initialView, initialBatch, initialDuplicate, initialSerialShift, latestShift, onChanged, onForbidden }: {
-  user: Member; counters: Counter[]; canAdjust: boolean; canEdit: boolean; initialCounter?: string; initialView: 'count' | 'defects' | 'corrections' | 'items' | 'serials'
+  user: Member; counters: Counter[]; canAdjust: boolean; canEdit: boolean; initialCounter?: string; initialView: 'count' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallet-create'
   initialBatch?: { id: string; number: number }; initialDuplicate?: DuplicateItem; initialSerialShift?: string; latestShift?: string; onChanged: () => void; onForbidden: (text: string) => void
 }) {
   const [edit, setEdit] = useState<CountEdit>()
@@ -445,7 +446,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [pendingSwap, setPendingSwap] = useState(false)
   const [swapError, setSwapError] = useState('')
   const [revision, setRevision] = useState(0)
-  type SummaryView = 'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'serials' | 'workshop'
+  type SummaryView = 'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'serials' | 'workshop' | 'pallets' | 'pallet-create'
   // Сводку открывают ради одного и того же вида: мастер — «Цех», оператор — свои партии. Запоминаем выбор на устройстве.
   const viewKey = 'pik-summary-view:' + user.id
   const [view, setView] = useState<SummaryView>(() => {
@@ -473,7 +474,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [error, setError] = useState('')
   useEffect(() => { void api<Person[]>('members').then(setPeople).catch(() => {}) }, [])
   useEffect(() => {
-    if (view==='items' || view === 'serials' || view === 'workshop') return
+    if (view==='items' || view === 'serials' || view === 'workshop' || view === 'pallets' || view === 'pallet-create') return
     let active = true
     const load = async () => {
       if (document.visibilityState === 'hidden') return
@@ -553,6 +554,8 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const setShare = state?.sets.total
     ? (state.sets.defects / state.sets.total * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) : '0'
   const share = state?.total ? (state.defects / state.total * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) : '0'
+  if (view === 'pallets' || view === 'pallet-create') return <Pallets counters={counters} initialCounter={initialCounter}
+    startCreating={view === 'pallet-create'} canCreate={user.role !== 'viewer'} onBack={() => setView('count')} />
   if (view === 'serials') return <SerialRegister counters={counters}
     initialCounter={initialView === 'serials' ? initialCounter : undefined}
     initialShift={initialView === 'serials' ? initialSerialShift : undefined} latestShift={latestShift}
@@ -569,6 +572,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       <button className="secondary" aria-pressed={view === 'corrections'} onClick={() => { setView('corrections'); setOffset(0) }}>Правки подсчёта</button>
       <button className="secondary" aria-pressed={view === 'shift'} onClick={() => { setView('shift'); setOffset(0) }}>Смены</button>
       <button className="secondary" aria-pressed={false} onClick={() => setView('serials')}>Серийники и комплекты</button>
+      <button className="secondary" aria-pressed={false} onClick={() => setView('pallets')}>Палеты</button>
       <button className="secondary" aria-pressed={view === 'items'} onClick={() => setView('items')}>Поиск изделия</button>
     </div>
     {view === 'workshop' && <Workshop counters={counters} />}

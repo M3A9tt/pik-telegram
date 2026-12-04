@@ -8,6 +8,7 @@ import { correctCount, countHistory } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, transaction, undoTap } from '../../../lib/db'
 import { defectSuggestions } from '../../../lib/defect-suggestions'
 import { editItemSerial } from '../../../lib/item-serials'
+import { createPallet, listPallets, palletCandidates, palletContents, releasePallet } from '../../../lib/pallets'
 import { changeRegister, serialRegister } from '../../../lib/serial-register'
 import { editDefect, findDefect, swapDefectNumbers } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
@@ -27,6 +28,7 @@ export const dynamic = 'force-dynamic'
 
 const id = z.uuid()
 const text = z.string().trim().min(1).max(80)
+const pageNumber = z.string().regex(/^[1-9]\d{0,18}$/).refine(value => BigInt(value) <= 9223372036854775807n)
 const label = z.string().trim().max(80)
 const target = z.number().int().min(1).max(1_000_000)
 const mode = z.enum(['piece', 'set', 'batch'])
@@ -94,7 +96,7 @@ async function handle(request: NextRequest, context: Context) {
     if (route === 'health' && method === 'GET') {
       await ensureRepairSchema()
       await database().query(`
-        SELECT 1 FROM members, defect_workflow, defect_accounting_exclusions, defect_list_ranges, defect_list_positions, item_serial_edits, defect_position_serials WHERE false
+        SELECT 1 FROM members, defect_workflow, defect_accounting_exclusions, defect_list_ranges, defect_list_positions, item_serial_edits, defect_position_serials, pallets, pallet_items WHERE false
       `)
       return json({ status: 'ok' })
     }
@@ -142,7 +144,7 @@ async function handle(request: NextRequest, context: Context) {
     }
 
     allow(user)
-    if (['summary', 'defects', 'items', 'serial-register', 'counters', 'shifts'].includes(path[0])) {
+    if (['summary', 'defects', 'items', 'serial-register', 'pallets', 'counters', 'shifts'].includes(path[0])) {
       await ensureRepairSchema()
     }
     if (route === 'join-requests' && method === 'GET') {
@@ -232,6 +234,33 @@ async function handle(request: NextRequest, context: Context) {
         const operator = allow(await member(client, identity.id, true), 'operator')
         return recordShift(client, operator, input)
       }))
+    }
+
+    if (route === 'pallets' && method === 'GET') {
+      const { counter, before } = z.object({ counter: id.optional(), before: pageNumber.optional() })
+        .parse(Object.fromEntries(request.nextUrl.searchParams))
+      return json(await listPallets(db, user, counter, before))
+    }
+    if (route === 'pallets/candidates' && method === 'GET') {
+      allow(user, 'operator')
+      const { counter, before } = z.object({ counter: id, before: pageNumber.optional() })
+        .parse(Object.fromEntries(request.nextUrl.searchParams))
+      return json(await palletCandidates(db, user, counter, before))
+    }
+    if (route === 'pallets' && method === 'POST') {
+      const { counter, items } = z.object({ counter: id, items: z.array(id).min(1).max(500)
+        .refine(items => new Set(items.map(item => item.toLowerCase())).size === items.length) }).parse(await body(request))
+      return json(await transaction(async client =>
+        createPallet(client, allow(await member(client, identity.id, true), 'operator'), counter, items)), 201)
+    }
+    if (path[0] === 'pallets' && path.length === 2 && method === 'GET') {
+      return json(await palletContents(db, user, id.parse(path[1])))
+    }
+    if (path[0] === 'pallets' && path.length === 2 && method === 'PATCH') {
+      const pallet = id.parse(path[1])
+      z.object({ action: z.literal('release') }).parse(await body(request))
+      return json(await transaction(async client =>
+        releasePallet(client, allow(await member(client, identity.id, true), 'operator'), pallet)))
     }
 
     if (route === 'serial-register' && method === 'GET') {

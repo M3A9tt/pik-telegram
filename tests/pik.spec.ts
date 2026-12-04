@@ -2769,3 +2769,98 @@ test('комплект без серийника учитывается и уд�
   expect(history.correctionReport?.history[0]?.reason).toMatch(/комплект.*Удалено из реестра/)
   await admin.close()
 })
+
+test('палет собирает только выбранные годные комплекты и не меняет счётчики', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Оператор палета')
+  await shiftOn(page.request)
+  const createCounter = async (label: string, mode: 'set' | 'piece') => {
+    const response = await page.request.post('/api/counters', { data: { name: label + ' ' + actor, mode, target: null } })
+    expect(response.ok(), await response.text()).toBeTruthy()
+    return (await response.json()) as Counter
+  }
+  const counter = await createCounter('Поддоны', 'set')
+  const other = await createCounter('Другой комплект', 'set')
+  const statePath = '/api/counters/' + counter.id
+  const getState = async (): Promise<CountState> => (await page.request.get(statePath)).json()
+  async function add(id: string, serial?: string) {
+    const path = '/api/counters/' + id
+    const state: CountState = await (await page.request.get(path)).json()
+    const item = randomUUID()
+    const result = await page.request.post(path + '/actions', { data: {
+      id: item, batchId: state.batch.id, modeVersion: state.batch.modeVersion, kind: 'unit', tappedAt: Date.now(), serial,
+    } })
+    expect(result.ok(), await result.text()).toBeTruthy()
+    return item
+  }
+  const first = await add(counter.id)
+  const second = await add(counter.id, 'PALLET-' + actor)
+  const third = await add(counter.id)
+  const bad = await add(counter.id, 'BAD-' + actor)
+  const wrongCounter = await add(other.id)
+  const before = await getState()
+  const mark = await page.request.post(statePath + '/actions', { data: {
+    id: randomUUID(), itemId: bad, batchId: before.batch.id, modeVersion: before.batch.modeVersion,
+    kind: 'defect', tappedAt: Date.now(), report: { subject: 'Крепёж', detail: 'Не хватает детали' },
+  } })
+  expect(mark.ok(), await mark.text()).toBeTruthy()
+  const totals = (await getState()).counterTotals
+  for (const items of [[first, first], [bad], [wrongCounter], [randomUUID()]]) {
+    const result = await page.request.post('/api/pallets', { data: { counter: counter.id, items } })
+    expect(result.status()).toBe(items.length > 1 ? 400 : 409)
+  }
+
+  await page.goto('/')
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await page.getByRole('button', { name: 'Палет', exact: true }).click()
+  const palletView = page.getByRole('region', { name: 'Палеты' })
+  await expect(palletView.getByLabel('Счётчик палетов')).toHaveValue(counter.id)
+  await expect(palletView.getByRole('checkbox')).toHaveCount(4)
+  await expect(palletView.getByText('BAD-' + actor)).toHaveCount(0)
+  await palletView.getByRole('checkbox', { name: 'Все на этой странице' }).check()
+  await palletView.getByRole('checkbox', { name: 'PALLET-' + actor }).uncheck()
+  await palletView.getByRole('button', { name: 'Собрать палет · 2 компл.' }).click()
+  await expect(palletView.getByRole('status')).toContainText('Итоги подсчёта не изменились')
+  await expect(palletView.getByRole('listitem')).toHaveCount(2)
+  await expect(palletView.getByText('Без серийника')).toHaveCount(2)
+  expect((await getState()).counterTotals).toEqual(totals)
+  expect((await page.request.post('/api/pallets', { data: { counter: counter.id, items: [first] } })).status()).toBe(409)
+
+  await page.getByRole('button', { name: 'Подсчёт', exact: true }).click()
+  await page.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await page.getByRole('button', { name: 'Палеты', exact: true }).click()
+  const card = palletView.getByRole('button', { name: /Палет №.*Поддоны/ })
+  await card.click()
+  await expect(palletView.getByRole('listitem')).toHaveCount(2)
+  await palletView.getByRole('button', { name: 'Расформировать палет' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Расформировать', exact: true }).click()
+  await expect(palletView.getByRole('status')).toContainText('Комплекты остались в подсчёте')
+  expect((await getState()).counterTotals).toEqual(totals)
+  const candidates = async () => (await page.request.get('/api/pallets/candidates?counter=' + counter.id)).json()
+  expect((await candidates()).entries.map((entry: { id: string }) => entry.id)).toEqual([third, second, first])
+  const concurrent = await Promise.all([0, 1].map(() => page.request.post('/api/pallets', {
+    data: { counter: counter.id, items: [first, second] },
+  })))
+  expect(concurrent.map(response => response.status()).sort()).toEqual([201, 409])
+  const saved = await concurrent.find(response => response.ok())!.json()
+
+  const observer = await browser.newContext()
+  await enroll(observer, admin.request, actor + 1, 'viewer', 'Смотрит палеты')
+  expect((await observer.request.get('/api/pallets/' + saved.id)).ok()).toBeTruthy()
+  expect((await observer.request.get('/api/pallets/candidates?counter=' + counter.id)).status()).toBe(403)
+  expect((await observer.request.patch('/api/pallets/' + saved.id, { data: { action: 'release' } })).status()).toBe(403)
+  expect((await observer.request.post('/api/pallets', { data: { counter: counter.id, items: [third] } })).status()).toBe(403)
+  const removal = await page.request.patch('/api/serial-register/tap:' + first, { data: {
+    action: 'remove', expected: null, status: 'good', expectedMode: 'set', reason: 'Лишняя запись',
+  } })
+  expect(removal.ok(), await removal.text()).toBeTruthy()
+  const details = await (await page.request.get('/api/pallets/' + saved.id)).json()
+  expect(details.entries).toEqual([
+    expect.objectContaining({ id: first, status: 'removed' }),
+    expect.objectContaining({ id: second, serial: 'PALLET-' + actor, status: 'good' }),
+  ])
+  await observer.close()
+  await admin.close()
+})
