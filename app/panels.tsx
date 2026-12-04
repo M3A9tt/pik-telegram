@@ -170,7 +170,7 @@ export function CounterEditor({ edit, onClose, onSaved }: {
       const values = new FormData(event.currentTarget)
       void form.run(event, async () => {
         const input = { name: values.get('name'), target: byBatch ? Number(values.get('target')) : null,
-          scanReminder: values.has('scanReminder'), ...(values.has('zoneId') && { zoneId: String(values.get('zoneId')) || null }) }
+          scanReminder: mode === 'set' ? undefined : values.has('scanReminder'), ...(values.has('zoneId') && { zoneId: String(values.get('zoneId')) || null }) }
         if (bulk) {
           const names = String(values.get('names')).split(/\r?\n/).map(name => name.trim()).filter(Boolean)
           if (names.length < 2 || names.length > 25) throw new ApiError(400, 'Укажите от 2 до 25 названий, каждое с новой строки.')
@@ -196,8 +196,9 @@ export function CounterEditor({ edit, onClose, onSaved }: {
         {zones.map(zone => <option key={zone.id} value={zone.id}>{zone.code} · {zone.name}</option>)}
       </select></label>}
       {byBatch && <label>{edit ? 'Норма для следующих партий' : 'Всего штук в партии'}<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit?.target ?? 100} required /></label>}
-      <label className="check"><input type="checkbox" name="scanReminder" defaultChecked={edit?.scan_reminder} />
-        Требовать последние 7 цифр для каждого изделия</label>
+      {mode === 'set' ? <p className="edit-hint">Серийный номер комплекта можно добавить, но он не обязателен.</p> :
+        <label className="check"><input type="checkbox" name="scanReminder" defaultChecked={edit?.scan_reminder} />
+          Требовать последние 7 цифр для каждого изделия</label>}
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <button className="primary" disabled={form.busy}>{edit ? 'Сохранить' : bulk ? 'Создать счётчики' : 'Создать счётчик'}</button>
     </form>
@@ -217,7 +218,7 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
   const [defects, setDefects] = useState(String(edit.values.defects))
   const changing = mode !== edit.mode
   const action = deleting ? 'delete' : changing ? 'mode' : 'edit'
-  const addingWithRequiredSerial = action === 'edit' && (edit.scanReminder || scanReminder) &&
+  const addingWithRequiredSerial = action === 'edit' && mode !== 'set' && (edit.scanReminder || scanReminder) &&
     Number(good) + Number(defects) > edit.values.good + edit.values.defects
   const groups = useDefectGroups(action === 'edit' ? Math.max(0, Number(defects) - edit.values.defects) : 0)
   const needsReason = deleting || (changing && resetMode) ||
@@ -231,7 +232,7 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
     <form className="form" onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
-        const scanChanged = !deleting && mayConfigureScan && edit.scanReminder !== undefined && edit.scanReminder !== scanReminder
+        const scanChanged = !deleting && edit.mode !== 'set' && mode !== 'set' && mayConfigureScan && edit.scanReminder !== undefined && edit.scanReminder !== scanReminder
         const payload = {
           scanReminder: scanChanged ? scanReminder : undefined,
           expectedScanReminder: scanChanged ? edit.scanReminder : undefined,
@@ -274,7 +275,7 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
         {action === 'edit' && <DefectGroupsFields counter={edit.counterId} entry={groups} />}
         {confirmZero && <label className="check"><input type="checkbox" name="confirmZero" required />Подтверждаю обнуление подсчёта</label>}
       </>}
-      {!deleting && !edit.closed && edit.scanReminder !== undefined && <>
+      {!deleting && !edit.closed && edit.mode !== 'set' && mode !== 'set' && edit.scanReminder !== undefined && <>
         {mayConfigureScan && <label className="check">
           <input type="checkbox" checked={scanReminder} onChange={event => setScanReminder(event.target.checked)} />
           Требовать последние 7 цифр для каждого изделия
@@ -567,7 +568,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       <button className="secondary" aria-pressed={view === 'defects'} onClick={() => { setView('defects'); setOffset(0) }}>Отчёт о браке</button>
       <button className="secondary" aria-pressed={view === 'corrections'} onClick={() => { setView('corrections'); setOffset(0) }}>Правки подсчёта</button>
       <button className="secondary" aria-pressed={view === 'shift'} onClick={() => { setView('shift'); setOffset(0) }}>Смены</button>
-      <button className="secondary" aria-pressed={false} onClick={() => setView('serials')}>Серийники</button>
+      <button className="secondary" aria-pressed={false} onClick={() => setView('serials')}>Серийники и комплекты</button>
       <button className="secondary" aria-pressed={view === 'items'} onClick={() => setView('items')}>Поиск изделия</button>
     </div>
     {view === 'workshop' && <Workshop counters={counters} />}

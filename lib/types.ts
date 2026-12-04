@@ -130,6 +130,6 @@ export type ZoneStats = WorkshopTotals & {
 }
 
 export type SerialRegisterEntry = {
-  id: string; serial: string; at: string; counter: string; operator: string
+  id: string; serial: string | null; recordNumber: string | null; at: string; counter: string; operator: string
   batch: number; batchOpen: boolean; mode: CounterMode; canManage: boolean; status: RepairStatus | 'defect'
 }

@@ -51,10 +51,10 @@ export function SerialRegister({ counters, initialCounter, initialShift, latestS
     return () => { active = false; clearInterval(timer) }
   }, [counter, key, offset, serial, shift])
 
-  return <section className="serial-register" aria-label="Серийники">
+  return <section className="serial-register" aria-label="Серийники и комплекты">
     <header className="serial-register-heading">
       <button type="button" className="serial-back" onClick={onBack}><ArrowLeft size={17} aria-hidden /> К сводке</button>
-      <h1>Серийники</h1>
+      <h1>Серийники и комплекты</h1>
     </header>
     <form className="serial-register-controls" onSubmit={event => {
       event.preventDefault()
@@ -103,15 +103,15 @@ export function SerialRegister({ counters, initialCounter, initialShift, latestS
       setRevision(current => current + 1)
     }} />}
     {notice && <p className="serial-notice" role="status">{notice}</p>}
-    {error ? <p className="form-error" role="alert">{error}</p> : !result ? <p>Загружаем серийники…</p>
-      : result.entries.length === 0 ? <p className="empty card">Серийников по этим фильтрам нет.</p> :
+    {error ? <p className="form-error" role="alert">{error}</p> : !result ? <p>Загружаем записи…</p>
+      : result.entries.length === 0 ? <p className="empty card">По этим фильтрам ничего не найдено.</p> :
         <ul className="serial-register-list">
           {result.entries.map(entry => <li className="serial-register-entry" key={entry.id}>
             <details>
               <summary>
                 <span className="serial-row-primary">
-                  <b className="mono">{entry.serial}</b>
-                  <small>{compactTime.format(new Date(entry.at))}{!counter && ` · ${entry.counter}`}</small>
+                  <b className={entry.serial ? "mono" : undefined}>{entry.serial ?? setLabel(entry)}</b>
+                  <small>{compactTime.format(new Date(entry.at))}{!counter && ` · ${entry.counter}`}{entry.mode === 'set' && (entry.serial ? ' · Комплект' : ' · Без серийника')}</small>
                 </span>
                 <span className="serial-status" data-status={entry.status}>{labels[entry.status]}</span>
                 <ChevronDown size={16} className="serial-chevron" aria-hidden />
@@ -121,8 +121,8 @@ export function SerialRegister({ counters, initialCounter, initialShift, latestS
                 <p>{timeFormat.format(new Date(entry.at))} МСК{entry.mode === 'batch'
                   ? ` · Партия №${entry.batch} (${entry.batchOpen ? 'открыта' : 'закрыта'})` : ''}</p>
                 {entry.canManage && <div className="serial-entry-actions">
-                  <button type="button" className="secondary" onClick={() => setSelected({ entry, action: 'edit' })}>Редактировать</button>
-                  <button type="button" className="danger-link" onClick={() => setSelected({ entry, action: 'remove' })}>Удалить</button>
+                  <button type="button" className="secondary" onClick={() => setSelected({ entry, action: 'edit' })}>{entry.serial ? 'Редактировать' : 'Добавить номер'}</button>
+                  <button type="button" className="danger-link" onClick={() => setSelected({ entry, action: 'remove' })}>{entry.mode === 'set' ? 'Удалить комплект' : 'Удалить'}</button>
                 </div>}
               </div>
             </details>
@@ -144,24 +144,31 @@ export function SerialRegister({ counters, initialCounter, initialShift, latestS
   </section>
 }
 
+function setLabel(entry: SerialRegisterEntry) {
+  return `Комплект · запись №${entry.recordNumber}`
+}
+
 function RegisterEdit({ entry, action, onClose, onSaved }: {
   entry: SerialRegisterEntry; action: 'edit' | 'remove'; onClose: () => void; onSaved: (serial?: string) => void
 }) {
   const remove = action === 'remove'
-  const [value, setValue] = useState(remove ? '' : entry.serial)
+  const set = entry.mode === 'set'
+  const [value, setValue] = useState(remove ? '' : entry.serial ?? '')
+  const minLength = remove ? 3 : 1
+  const canSubmit = remove && set && !value.trim() || value.trim().length >= minLength
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  return <Dialog title={remove ? 'Снять изделие с учёта?' : 'Редактировать серийный номер'} onClose={() => { if (!busy) onClose() }} locked={busy}>
-    <p className="edit-hint mono">{entry.serial}</p>
-    {remove && <p className="edit-hint">Из подсчёта вычтется одна единица ({entry.status === 'good' ? 'годное' : 'брак'}). Причина останется в истории правок.</p>}
+  return <Dialog title={remove ? (set ? 'Снять комплект с учёта?' : 'Снять изделие с учёта?') : entry.serial ? 'Редактировать серийный номер' : 'Добавить серийный номер'} onClose={() => { if (!busy) onClose() }} locked={busy}>
+    <p className="edit-hint">{entry.serial ?? setLabel(entry)}</p>
+    {remove && <p className="edit-hint">Из подсчёта вычтется {set ? 'один комплект' : 'одна единица'} ({entry.status === 'good' ? 'годное' : 'брак'}). Причина останется в истории правок.</p>}
     <form className="form" onSubmit={async event => {
       event.preventDefault()
-      if (busy) return
+      if (busy || !canSubmit) return
       setBusy(true)
       setError('')
       try {
         const response = await api<{ serial?: string }>('serial-register/' + encodeURIComponent(entry.id), 'PATCH',
-          remove ? { action, expected: entry.serial, status: entry.status, reason: value.trim() } :
+          remove ? { action, expected: entry.serial, status: entry.status, expectedMode: entry.mode, reason: value.trim() || 'Удалено из реестра' } :
             { action, expected: entry.serial, serial: value.trim() })
         onSaved(response.serial)
       } catch (problem) {
@@ -170,13 +177,13 @@ function RegisterEdit({ entry, action, onClose, onSaved }: {
         setBusy(false)
       }
     }}>
-      <label>{remove ? 'Причина удаления' : 'Новый серийный номер'}
-        <input value={value} onChange={event => setValue(event.target.value)} required minLength={remove ? 3 : 1}
+      <label>{remove ? set ? 'Причина удаления (необязательно)' : 'Причина удаления' : 'Новый серийный номер'}
+        <input value={value} onChange={event => setValue(event.target.value)} required={!remove || !set} minLength={minLength}
           maxLength={remove ? 150 : 120} disabled={busy} autoComplete="off" />
       </label>
       {error && <p className="form-error" role="alert">{error}</p>}
-      <button className={remove ? 'destructive' : 'primary'} disabled={busy || value.trim().length < (remove ? 3 : 1)}>
-        {busy ? 'Сохраняем…' : remove ? 'Удалить одну запись' : 'Сохранить номер'}
+      <button className={remove ? 'destructive' : 'primary'} disabled={busy || !canSubmit}>
+        {busy ? 'Сохраняем…' : remove ? set ? 'Удалить комплект' : 'Удалить одну запись' : 'Сохранить номер'}
       </button>
       <button type="button" className="secondary" disabled={busy} onClick={onClose}>Отмена</button>
     </form>

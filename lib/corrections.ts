@@ -124,7 +124,7 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
 
   const good = after.good - before.good
   const defects = after.defects - before.defects
-  if ((counter.scan_reminder || edit.scanReminder) && good + defects > 0) {
+  if (after.mode !== 'set' && (counter.scan_reminder || edit.scanReminder) && good + defects > 0) {
     throw new HttpError(409, 'Новые изделия добавляйте через «+1» с номером.')
   }
   if (edit.action === 'edit' && !scanChanged && !good && !defects && before.label === after.label && before.target === after.target) return

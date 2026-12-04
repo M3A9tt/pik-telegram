@@ -85,7 +85,7 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
       WHERE source_at >= current_shift.started_at
         AND source_at < COALESCE(current_shift.ended_at, statement_timestamp())
     ), state AS (
-      SELECT b.id, b.number, b.label, b.target, b.mode, b.mode_version AS "modeVersion", c.scan_reminder AS "scanReminder",
+      SELECT b.id, b.number, b.label, b.target, b.mode, b.mode_version AS "modeVersion", (b.mode<>'set' AND c.scan_reminder) AS "scanReminder",
         b.good, b.defects, CASE WHEN last.actor=$2 AND NOT last.removed THEN last.id END AS "lastItem",
         COALESCE(last.actor=$2 AND last.defect, false) AS "lastItemDefect",
         CASE WHEN last.actor=$2 AND NOT last.removed THEN last.serial END AS "lastItemSerial",
@@ -258,7 +258,7 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     throw new HttpError(409, 'Норма уже набрана. Штука не учтена.')
   }
   // Seven typed digits, or a full scanned label that ends with them (SN-4726L00014041).
-  if (action.kind === 'unit' && counter.scan_reminder && !/[0-9]{7}$/.test(action.serial ?? '')) {
+  if (action.kind === 'unit' && batch.mode !== 'set' && counter.scan_reminder && !/[0-9]{7}$/.test(action.serial ?? '')) {
     throw new HttpError(400, 'Введите последние 7 цифр серийного номера.')
   }
   if (action.kind === 'defect' && (batch.lastItem !== action.itemId || batch.lastItemDefect)) {

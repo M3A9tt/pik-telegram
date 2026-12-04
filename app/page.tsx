@@ -399,7 +399,7 @@ export default function Home() {
       return
     }
     if (kind === 'close' && queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId)) return
-    if (kind === 'unit' && view.scanReminder && !serial) {
+    if (kind === 'unit' && view.batch.mode !== 'set' && view.scanReminder && !serial) {
       setModal({ scan: batchId })
       return
     }
@@ -490,7 +490,7 @@ export default function Home() {
   const myZone = shiftView?.last?.endedAt === null ? zones?.find(item => item.id === shiftView.last!.zoneId) : undefined
   const zoneCodes = new Map((zones ?? []).map(item => [item.id, item.code]))
   const countBlocked = !queueReady || !shiftView || paused || !shiftOpen
-  const requiresSerial = Boolean(view?.scanReminder)
+  const requiresSerial = !sets && Boolean(view?.scanReminder)
   const canAdjust = user && user.role !== 'viewer'
   const canEdit = Boolean(user && (user.role === 'admin' ||
     (user.count_edit_until && Date.parse(user.count_edit_until) > clock)))
@@ -756,7 +756,7 @@ function TotalsRow({ title, counts, sets, byBatch, onOpen }: { title: string; co
   ]
   const showUnits = (hasPieces && hasSets) || (sets ? hasPieces : hasSets)
   return <div className="shift-total" role="group" aria-label={title}>
-    <button className="shift-total-link" aria-label={`Серийники · ${title}`} onClick={onOpen} type="button">
+    <button className="shift-total-link" aria-label={`${sets ? 'Комплекты' : 'Серийники'} · ${title}`} onClick={onOpen} type="button">
       <span className="shift-total-title">{title}</span><ChevronRight size={16} aria-hidden />
     </button>
     <div className="shift-total-values">{rows.filter(row => row.show).map(({ key, label, totals }) =>

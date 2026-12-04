@@ -11,7 +11,7 @@ type Position = { item: string } | { number: string; unit: number }
 
 const entries = (item: string, defect: string, unit: string) => `
       SELECT 'tap:' || u.id AS id,u.serial,u.recorded_at AS source_at,u.tapped_at AS at,b.counter_id,b.number AS batch,
-        b.closed_at IS NULL AS "batchOpen",b.mode,u.actor,b.id AS batch_id,u.id AS source_id,d.defect_number,0 AS unit,
+        b.closed_at IS NULL AS "batchOpen",b.mode,u.actor,b.id AS batch_id,u.id AS source_id,d.defect_number,0 AS unit,u.seq::text AS "recordNumber",
         COALESCE((SELECT source_at FROM count_correction_entries
           WHERE correction_id=w.id AND source_id=u.id AND good_delta>0),u.recorded_at) AS ledger_at,
         CASE WHEN fix.defects + (d.id IS NOT NULL)::int > 0 THEN COALESCE(w.status, 'defect') ELSE 'good' END AS status
@@ -25,12 +25,12 @@ const entries = (item: string, defect: string, unit: string) => `
       LEFT JOIN LATERAL (
         SELECT id,status FROM defect_workflow WHERE defect_number=d.defect_number AND unit=0 ORDER BY version DESC LIMIT 1
       ) w ON true
-      WHERE (${item}::uuid IS NULL OR u.id=${item}) AND ${defect}::bigint IS NULL AND u.kind='unit' AND u.serial IS NOT NULL AND b.deleted_at IS NULL AND fix.total>=0
+      WHERE (${item}::uuid IS NULL OR u.id=${item}) AND ${defect}::bigint IS NULL AND u.kind='unit' AND (u.serial IS NOT NULL OR b.mode='set') AND b.deleted_at IS NULL AND fix.total>=0
         AND ($1::uuid IS NULL OR b.counter_id=$1)
       UNION ALL
       SELECT 'defect:' || p.defect_number || ':' || p.unit,p.serial,e.source_at,c.recorded_at,b.counter_id,b.number,
         b.closed_at IS NULL,b.mode,e.actor,b.id,
-        CASE WHEN w.status='good' THEN w.id ELSE c.id END,p.defect_number,p.unit,
+        CASE WHEN w.status='good' THEN w.id ELSE c.id END,p.defect_number,p.unit,NULL::text,
         COALESCE((SELECT source_at FROM count_correction_entries
           WHERE correction_id=w.id AND source_id=w.id AND good_delta>0),e.source_at),
         COALESCE(w.status, 'defect')
@@ -57,7 +57,7 @@ export async function serialRegister(db: DB, viewer: Member, filters: {
       SELECT started_at, COALESCE(ended_at, statement_timestamp()) AS end_at
       FROM shifts WHERE id=$2 AND actor=$3
     ), entries AS (${entries('$6', '$7', '$8')})
-    SELECT e.id,e.serial,e.at,e.batch,e."batchOpen",e.mode,e.status,
+    SELECT e.id,e.serial,e."recordNumber",e.at,e.batch,e."batchOpen",e.mode,e.status,
       c.name AS counter,m.name AS operator,($9::boolean OR ($10::boolean AND e.actor=$3)) AS "canManage"
     FROM entries e JOIN counters c ON e.counter_id=c.id JOIN members m ON m.id=e.actor
     WHERE ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM shift_window s
@@ -69,7 +69,7 @@ export async function serialRegister(db: DB, viewer: Member, filters: {
   return { entries: rows.slice(0,30), more: rows.length>30 }
 }
 
-type Entry = Pick<SerialRegisterEntry, 'serial' | 'status'> & {
+type Entry = Pick<SerialRegisterEntry, 'serial' | 'status' | 'mode' | 'recordNumber'> & {
   actor: string; ledger_at: string; batch_id: string; counter_id: string; source_id: string
   defect_number: string | null; unit: number
 }
@@ -77,7 +77,7 @@ type Entry = Pick<SerialRegisterEntry, 'serial' | 'status'> & {
 async function currentEntry(db: DB, position: Position) {
   const { rows: [entry] } = await db.query<Entry>(`
     WITH entries AS (${entries('$2', '$3', '$4')})
-    SELECT actor,ledger_at::text,batch_id,counter_id,source_id,defect_number,unit,serial,status FROM entries
+    SELECT actor,ledger_at::text,batch_id,counter_id,source_id,defect_number,unit,serial,status,mode,"recordNumber" FROM entries
   `, [null, 'item' in position ? position.item : null, 'number' in position ? position.number : null,
     'unit' in position ? position.unit : null])
   if (!entry) throw new HttpError(404, 'Запись не найдена или уже снята с учёта.')
@@ -91,8 +91,8 @@ function canManage(viewer: Member, entry: Entry) {
 }
 
 export async function changeRegister(db: PoolClient, editor: Member, position: Position, input: {
-  expected: string; serial: string
-} | { expected: string; status: SerialRegisterEntry['status']; reason: string }) {
+  expected: string | null; serial: string
+} | { expected: string | null; expectedMode?: SerialRegisterEntry['mode']; status: SerialRegisterEntry['status']; reason: string }) {
   const original = await currentEntry(db, position)
   canManage(editor, original)
   // Same lock order as counting and repair. Keep the original contribution date for every correction.
@@ -105,7 +105,7 @@ export async function changeRegister(db: PoolClient, editor: Member, position: P
   }
   const entry = await currentEntry(db, position)
   canManage(editor, entry)
-  if (entry.serial !== input.expected || ('status' in input && entry.status !== input.status)) {
+  if (entry.serial !== input.expected || ('status' in input && (entry.status !== input.status || (input.expectedMode && entry.mode !== input.expectedMode)))) {
     throw new HttpError(409, 'Запись изменилась. Откройте её снова.')
   }
 
@@ -136,7 +136,7 @@ export async function changeRegister(db: PoolClient, editor: Member, position: P
   const after = { ...before, good: before.good - Number(isGood), defects: before.defects - Number(!isGood) }
   const correction = randomUUID()
   await insertCorrectionRows(db, correctionRows(correction, entry.batch_id, before, after, []), {
-    actor: editor.id, shift: shift.id, counterName: counter, reason: 'Снят с учёта ' + entry.serial + ': ' + input.reason, action: 'edit',
+    actor: editor.id, shift: shift.id, counterName: counter, reason: 'Снят с учёта ' + (entry.serial ?? 'комплект (запись №' + entry.recordNumber + ')') + ': ' + input.reason, action: 'edit',
   })
   await db.query(`INSERT INTO count_correction_entries(correction_id,source_id,actor,source_at,good_delta,defects_delta)
     VALUES($1,$2,$3,$4,$5,$6)`, [correction, entry.source_id, entry.actor, entry.ledger_at, isGood ? -1 : 0, isGood ? 0 : -1])

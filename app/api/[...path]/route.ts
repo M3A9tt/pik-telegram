@@ -249,8 +249,8 @@ async function handle(request: NextRequest, context: Context) {
         unit && /^\d{1,10}$/.test(unit) && extra === undefined ? { number: key, unit: quantity.parse(Number(unit)) } : null
       if (!position) throw new HttpError(400, 'Неизвестный тип записи.')
       const input = z.discriminatedUnion('action', [
-        z.object({ action: z.literal('edit'), expected: serialValue, serial: serialValue }),
-        z.object({ action: z.literal('remove'), expected: serialValue, status: z.union([z.literal('defect'), z.enum(repairStatusesKeys)]),
+        z.object({ action: z.literal('edit'), expected: serialValue.nullable(), serial: serialValue }),
+        z.object({ action: z.literal('remove'), expected: serialValue.nullable(), expectedMode: mode.optional(), status: z.union([z.literal('defect'), z.enum(repairStatusesKeys)]),
           reason: z.string().trim().min(3).max(150) }),
       ]).parse(await body(request))
       return json(await transaction(async client =>
