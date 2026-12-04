@@ -1101,16 +1101,18 @@ test('общая ссылка принимает несколько заявок
   await review.getByLabel('Роль сотрудника').selectOption('viewer')
   await review.getByRole('button', { name: 'Одобрить заявку' }).click()
   await expect(review).toHaveCount(0)
-  await firstPage.getByRole('button', { name: 'Проверить статус' }).click()
-  await expect(firstPage.getByRole('heading', { name: 'Сводка' })).toBeVisible()
+  // The pending screen polls automatically, so its status button may already have disappeared.
+  await firstPage.bringToFront()
+  await expect(firstPage.getByRole('heading', { name: 'Сводка' })).toBeVisible({ timeout: 12_000 })
   await expect(firstPage.getByText('Анна Проверенная', { exact: true })).toBeVisible()
   expect((await first.request.get('/api/summary')).ok()).toBeTruthy()
 
   await page.getByRole('button', { name: /Другая заявка/ }).click()
   await review.getByRole('button', { name: 'Отклонить' }).click()
   await expect(review).toHaveCount(0)
-  await secondPage.getByRole('button', { name: 'Проверить статус' }).click()
-  await expect(secondPage.getByRole('heading', { name: 'Заявку отклонили' })).toBeVisible()
+  // The pending screen polls automatically, so its status button may already have disappeared.
+  await secondPage.bringToFront()
+  await expect(secondPage.getByRole('heading', { name: 'Заявку отклонили' })).toBeVisible({ timeout: 12_000 })
   expect((await second.request.get('/api/summary')).status()).toBe(403)
   expect((await second.request.post('/api/join', { data: { name: 'Повтор', job: 'Сборщик' } })).status()).toBe(403)
   await Promise.all([first.close(), second.close(), delegated.close()])
@@ -2557,6 +2559,21 @@ test('общая сводка показывает каждый серийник
   await expect(register.getByLabel('Период')).toHaveValue('shift')
   await expect(register.getByLabel('Счётчик')).toHaveValue(counter.id)
   await expect(register.getByRole('listitem')).toHaveCount(2)
+  await expect(register.getByRole('heading', { name: 'Серийники' })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Вид сводки' })).toHaveCount(0)
+  const resultRows = register.locator('summary')
+  const box = await resultRows.first().boundingBox()
+  expect(box?.height).toBeGreaterThanOrEqual(44)
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(page.viewportSize()!.width)
+  if (process.env.PIK_SERIAL_SCREENSHOT) {
+    const theme = await page.evaluate(() => {
+      const current = document.documentElement.dataset.theme
+      document.documentElement.dataset.theme = 'dark'
+      return current ?? 'light'
+    })
+    await page.screenshot({ path: process.env.PIK_SERIAL_SCREENSHOT })
+    await page.evaluate(value => { document.documentElement.dataset.theme = value }, theme)
+  }
   await expect(register.getByRole('listitem').filter({ hasText: numbers[1] })).toContainText('Брак')
   await register.getByText(numbers[0], { exact: true }).click()
   await expect(register.getByRole('listitem').filter({ hasText: numbers[0] }).getByText('Партия №1 (открыта)', { exact: false })).toBeVisible()

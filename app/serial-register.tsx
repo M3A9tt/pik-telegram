@@ -1,15 +1,17 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { ArrowLeft, ChevronDown, RotateCw, Search } from 'lucide-react'
 import { api, message } from '../lib/client'
 import { repairStatuses, type Counter, type SerialRegisterEntry } from '../lib/types'
 
 type Result = { entries: SerialRegisterEntry[]; more: boolean }
 const labels = { ...repairStatuses, good: 'Годно', new: 'Брак', defect: 'Брак' }
+const compactTime = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' })
 const timeFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Moscow' })
 
-export function SerialRegister({ counters, initialCounter, initialShift, latestShift }: {
-  counters: Counter[]; initialCounter?: string; initialShift?: string; latestShift?: string
+export function SerialRegister({ counters, initialCounter, initialShift, latestShift, onBack }: {
+  counters: Counter[]; initialCounter?: string; initialShift?: string; latestShift?: string; onBack: () => void
 }) {
   const [counter, setCounter] = useState(initialCounter ?? '')
   const [shift, setShift] = useState(initialShift ?? '')
@@ -43,44 +45,66 @@ export function SerialRegister({ counters, initialCounter, initialShift, latestS
     return () => { active = false; clearInterval(timer) }
   }, [counter, key, offset, serial, shift])
 
-  return <section aria-label="Серийники">
-    <form className="filters card" onSubmit={event => {
+  return <section className="serial-register" aria-label="Серийники">
+    <header className="serial-register-heading">
+      <button type="button" className="serial-back" onClick={onBack}><ArrowLeft size={17} aria-hidden /> К сводке</button>
+      <h1>Серийники</h1>
+    </header>
+    <form className="serial-register-controls" onSubmit={event => {
       event.preventDefault()
       setOffset(0)
       setSerial(query.trim())
       setRevision(value => value + 1)
     }}>
-      <label>Счётчик<select value={counter} onChange={event => { setCounter(event.target.value); setOffset(0) }}>
-        <option value="">Все счётчики</option>
-        {counters.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
-      </select></label>
-      <label>Период<select value={shift ? 'shift' : 'all'} onChange={event => {
-        setShift(event.target.value === 'shift' ? latestShift ?? initialShift ?? '' : '')
-        setOffset(0)
-      }}>
-        <option value="all">За всё время</option>
-        <option value="shift" disabled={!latestShift && !initialShift}>За смену</option>
-      </select></label>
-      <label>Серийный номер<input value={query} onChange={event => setQuery(event.target.value)} maxLength={120}
-        placeholder="Полный номер или последние 4/7 цифр" /></label>
-      <button className="secondary" type="submit">{query.trim() ? 'Найти' : 'Обновить список'}</button>
+      <div className="serial-register-filters">
+        <select aria-label="Счётчик" value={counter} onChange={event => { setCounter(event.target.value); setOffset(0) }}>
+          <option value="">Все счётчики</option>
+          {counters.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+        </select>
+        <select aria-label="Период" value={shift ? 'shift' : 'all'} onChange={event => {
+          setShift(event.target.value === 'shift' ? latestShift ?? initialShift ?? '' : '')
+          setOffset(0)
+        }}>
+          <option value="all">За всё время</option>
+          <option value="shift" disabled={!latestShift && !initialShift}>За смену</option>
+        </select>
+      </div>
+      <div className="serial-search">
+        <input aria-label="Серийный номер" type="search" enterKeyHint="search" value={query}
+          onChange={event => {
+            const value = event.target.value
+            setQuery(value)
+            if (!value) { setSerial(''); setOffset(0) }
+          }} maxLength={120} placeholder="Номер или последние 4/7 цифр" />
+        <button type="submit" aria-label={query.trim() ? 'Найти' : 'Обновить список'}>
+          {query.trim() ? <Search size={19} aria-hidden /> : <RotateCw size={18} aria-hidden />}
+        </button>
+      </div>
     </form>
     {error ? <p className="form-error" role="alert">{error}</p> : !result ? <p>Загружаем серийники…</p>
-      : result.entries.length === 0 ? <p className="empty card">Серийников по этим фильтрам нет.</p> : <>
+      : result.entries.length === 0 ? <p className="empty card">Серийников по этим фильтрам нет.</p> :
         <ul className="serial-register-list">
-          {result.entries.map(entry => <li className="card serial-register-entry" key={entry.id}>
+          {result.entries.map(entry => <li className="serial-register-entry" key={entry.id}>
             <details>
-              <summary><b className="mono">{entry.serial}</b><span data-status={entry.status}>{labels[entry.status]}</span></summary>
-              <p>{entry.counter} · {entry.operator}</p>
-              <p>{timeFormat.format(new Date(entry.at))} МСК{entry.mode === 'batch'
-                ? ` · Партия №${entry.batch} (${entry.batchOpen ? 'открыта' : 'закрыта'})` : ''}</p>
+              <summary>
+                <span className="serial-row-primary">
+                  <b className="mono">{entry.serial}</b>
+                  <small>{compactTime.format(new Date(entry.at))}{!counter && ` · ${entry.counter}`}</small>
+                </span>
+                <span className="serial-status" data-status={entry.status}>{labels[entry.status]}</span>
+                <ChevronDown size={16} className="serial-chevron" aria-hidden />
+              </summary>
+              <div className="serial-row-details">
+                <p>{entry.counter} · {entry.operator}</p>
+                <p>{timeFormat.format(new Date(entry.at))} МСК{entry.mode === 'batch'
+                  ? ` · Партия №${entry.batch} (${entry.batchOpen ? 'открыта' : 'закрыта'})` : ''}</p>
+              </div>
             </details>
           </li>)}
-        </ul>
-      </>}
-    {result && (offset > 0 || result.more) && <div className="pager">
-          <button type="button" className="secondary" disabled={!offset} onClick={() => setOffset(value => value - 30)}>Назад</button>
-          <button type="button" className="secondary" disabled={!result.more} onClick={() => setOffset(value => value + 30)}>Дальше</button>
-        </div>}
+        </ul>}
+    {result && (offset > 0 || result.more) && <div className="pagination">
+      <button type="button" className="secondary" disabled={!offset} onClick={() => setOffset(value => value - 30)}>Назад</button>
+      <button type="button" className="secondary" disabled={!result.more} onClick={() => setOffset(value => value + 30)}>Дальше</button>
+    </div>}
   </section>
 }
