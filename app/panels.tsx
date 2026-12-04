@@ -9,6 +9,7 @@ import { cleanDefect, CorrectionReason, defectEntered, DefectGroupsFields, Defec
 import { Dialog } from './dialog'
 import { ItemSearch, RepairEditor } from './operations'
 import { SerialInput } from './serial'
+import { SerialRegister } from './serial-register'
 import { Workshop } from './workshop'
 import { CountHistory, ShiftHistory, ShiftScheduleForm } from './shifts'
 import { useZones, workZones, ZonesAdmin } from './zones'
@@ -432,9 +433,9 @@ function DefectTicketEditor({ code, user, onClose, onSaved, onRepair }: {
   </Dialog>
 }
 
-export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounter, initialView, initialBatch, initialDuplicate, onChanged, onForbidden }: {
-  user: Member; counters: Counter[]; canAdjust: boolean; canEdit: boolean; initialCounter?: string; initialView: 'count' | 'defects' | 'corrections' | 'items'
-  initialBatch?: { id: string; number: number }; initialDuplicate?: DuplicateItem; onChanged: () => void; onForbidden: (text: string) => void
+export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounter, initialView, initialBatch, initialDuplicate, initialSerialShift, latestShift, onChanged, onForbidden }: {
+  user: Member; counters: Counter[]; canAdjust: boolean; canEdit: boolean; initialCounter?: string; initialView: 'count' | 'defects' | 'corrections' | 'items' | 'serials'
+  initialBatch?: { id: string; number: number }; initialDuplicate?: DuplicateItem; initialSerialShift?: string; latestShift?: string; onChanged: () => void; onForbidden: (text: string) => void
 }) {
   const [edit, setEdit] = useState<CountEdit>()
   const [defectCode, setDefectCode] = useState(initialDuplicate?.defectCode ?? '')
@@ -443,7 +444,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [pendingSwap, setPendingSwap] = useState(false)
   const [swapError, setSwapError] = useState('')
   const [revision, setRevision] = useState(0)
-  type SummaryView = 'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'workshop'
+  type SummaryView = 'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'serials' | 'workshop'
   // Сводку открывают ради одного и того же вида: мастер — «Цех», оператор — свои партии. Запоминаем выбор на устройстве.
   const viewKey = 'pik-summary-view:' + user.id
   const [view, setView] = useState<SummaryView>(() => {
@@ -471,7 +472,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [error, setError] = useState('')
   useEffect(() => { void api<Person[]>('members').then(setPeople).catch(() => {}) }, [])
   useEffect(() => {
-    if (view==='items' || view === 'workshop') return
+    if (view==='items' || view === 'serials' || view === 'workshop') return
     let active = true
     const load = async () => {
       if (document.visibilityState === 'hidden') return
@@ -560,10 +561,13 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       <button className="secondary" aria-pressed={view === 'defects'} onClick={() => { setView('defects'); setOffset(0) }}>Отчёт о браке</button>
       <button className="secondary" aria-pressed={view === 'corrections'} onClick={() => { setView('corrections'); setOffset(0) }}>Правки подсчёта</button>
       <button className="secondary" aria-pressed={view === 'shift'} onClick={() => { setView('shift'); setOffset(0) }}>Смены</button>
+      <button className="secondary" aria-pressed={view === 'serials'} onClick={() => setView('serials')}>Серийники</button>
       <button className="secondary" aria-pressed={view === 'items'} onClick={() => setView('items')}>Поиск изделия</button>
     </div>
+    {view === 'serials' && <SerialRegister counters={counters} initialCounter={initialView === 'serials' ? initialCounter : undefined}
+      initialShift={initialView === 'serials' ? initialSerialShift : undefined} latestShift={latestShift} />}
     {view === 'workshop' && <Workshop counters={counters} />}
-    {view !== 'items' && view !== 'workshop' && <div className="filters card">
+    {view !== 'items' && view !== 'serials' && view !== 'workshop' && <div className="filters card">
       <label>Счётчик<select aria-label="Счётчик" value={counter} onChange={event => { setCounter(event.target.value); setDefectBatch(undefined); setOffset(0) }}>
         <option value="">Все счётчики</option>{counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
@@ -586,8 +590,8 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       <button type="button" className="link-button" onClick={() => { setDefectBatch(undefined); setOffset(0) }}>Показать весь брак</button>
     </div>}
     {view === 'defects' && !defectOrderMode && <DefectLookup updated={updatedDefect} onEdit={setDefectCode} />}
-    {view !== 'items' && view !== 'workshop' && error && <p role="alert" className="form-error">{error}</p>}
-    {view !== 'items' && view !== 'workshop' && !state && !error && <p>Загружаем сводку…</p>}
+    {view !== 'items' && view !== 'serials' && view !== 'workshop' && error && <p role="alert" className="form-error">{error}</p>}
+    {view !== 'items' && view !== 'serials' && view !== 'workshop' && !state && !error && <p>Загружаем сводку…</p>}
     {state?.correctionReport && view === 'corrections' && <CountHistory report={state.correctionReport} offset={offset} setOffset={setOffset} />}
     {state && view === 'shift' && <ShiftHistory report={state.shifts} counter={counter} offset={offset} setOffset={setOffset} />}
     {state && view === 'batch-total' && <>

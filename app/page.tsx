@@ -2,7 +2,7 @@
 
 import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, BarChart3, Barcode, ChevronDown, CircleAlert, Clock3, ExternalLink, Layers3, MoreHorizontal, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
+import { Activity, BarChart3, Barcode, ChevronDown, ChevronRight, CircleAlert, Clock3, ExternalLink, Layers3, MoreHorizontal, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
 import type { Batch, BatchClosure, CountEdit, CountState, Counter, CounterTotals, DefectDetails, DuplicateItem, JoinForm, Kind, Lunch, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
 import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
@@ -47,7 +47,8 @@ export default function Home() {
   const [telegramAppUrl, setTelegramAppUrl] = useState<string>()
   const [notice, notify] = useState<Notice>()
   const [tab, setTab] = useState<Tab>('count')
-  const [summaryView, setSummaryView] = useState<'count' | 'defects' | 'corrections' | 'items'>('count')
+  const [summaryView, setSummaryView] = useState<'count' | 'defects' | 'corrections' | 'items' | 'serials'>('count')
+  const [summarySerialShift, setSummarySerialShift] = useState<string>()
   const [summaryDuplicate, setSummaryDuplicate] = useState<DuplicateItem>()
   const [summaryBatch, setSummaryBatch] = useState<{ id: string; number: number }>()
   const [recentDefect, setRecentDefect] = useState<{ counter: string; code: string }>()
@@ -279,6 +280,14 @@ export default function Home() {
     window.addEventListener('online', drain)
     return () => { clearInterval(timer); window.removeEventListener('online', drain) }
   }, [drain])
+
+  function openSerials(shiftId?: string) {
+    setSummaryDuplicate(undefined)
+    setSummaryBatch(undefined)
+    setSummarySerialShift(shiftId)
+    setSummaryView('serials')
+    setTab('summary')
+  }
 
   const currentShiftId = shift?.last?.id
   const currentShiftEndedAt = shift?.last?.endedAt
@@ -605,8 +614,8 @@ export default function Home() {
               </div> : <span>Добавлений пока нет</span>}
             </div>
             {view.shiftTotals && (!shift || view.shiftTotals.shiftId === currentShiftId) &&
-              <TotalsRow title="За смену" counts={view.shiftTotals} sets={sets} byBatch={target !== null} />}
-            {view.counterTotals && <TotalsRow title="За всё время" counts={view.counterTotals} sets={sets} byBatch={target !== null} />}
+              <TotalsRow title="За смену" onOpen={() => openSerials(view.shiftTotals?.shiftId)} counts={view.shiftTotals} sets={sets} byBatch={target !== null} />}
+            {view.counterTotals && <TotalsRow title="За всё время" onOpen={() => openSerials()} counts={view.counterTotals} sets={sets} byBatch={target !== null} />}
           </div>
           <div className={target === null ? "time-grid single" : "time-grid"}>
             <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} breaks={breaks} paused={paused} />
@@ -622,7 +631,7 @@ export default function Home() {
             {insideTelegram && <BrowserLink className="link-button" pending={queue.length} />}
           </>}
         </section>}
-        {tab === 'summary' && <SummaryPanel key={summaryDuplicate?.defectCode ?? summaryDuplicate?.itemId ?? 'summary'} user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} initialBatch={summaryBatch} initialDuplicate={summaryDuplicate} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
+        {tab === 'summary' && <SummaryPanel key={summaryDuplicate?.defectCode ?? summaryDuplicate?.itemId ?? 'summary'} user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} initialSerialShift={summarySerialShift} latestShift={currentShiftId} initialBatch={summaryBatch} initialDuplicate={summaryDuplicate} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
         {tab === 'team' && user.role === 'admin' && <Team user={user} onOpenProfile={openProfile} />}
         {tab === 'profile' && <>
           <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} onTour={() => setTour('again')} />
@@ -738,7 +747,7 @@ export default function Home() {
   </div>
 }
 
-function TotalsRow({ title, counts, sets, byBatch }: { title: string; counts: CounterTotals; sets: boolean; byBatch: boolean }) {
+function TotalsRow({ title, counts, sets, byBatch, onOpen }: { title: string; counts: CounterTotals; sets: boolean; byBatch: boolean; onOpen: () => void }) {
   const hasPieces = counts.pieces.good !== 0 || counts.pieces.defects !== 0
   const hasSets = counts.sets.good !== 0 || counts.sets.defects !== 0
   const rows = [
@@ -747,7 +756,9 @@ function TotalsRow({ title, counts, sets, byBatch }: { title: string; counts: Co
   ]
   const showUnits = (hasPieces && hasSets) || (sets ? hasPieces : hasSets)
   return <div className="shift-total" role="group" aria-label={title}>
-    <span className="shift-total-title">{title}</span>
+    <button className="shift-total-link" aria-label={`Серийники · ${title}`} onClick={onOpen} type="button">
+      <span className="shift-total-title">{title}</span><ChevronRight size={16} aria-hidden />
+    </button>
     <div className="shift-total-values">{rows.filter(row => row.show).map(({ key, label, totals }) =>
       <div className="shift-total-row" key={key}>
         {showUnits && <span className="shift-total-unit">{label}</span>}

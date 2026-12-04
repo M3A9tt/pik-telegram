@@ -331,3 +331,11 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .tour-dots span.current { width: 24px; background: var(--ink); }
 @media (prefers-reduced-motion: reduce) { .tour-dots span { transition: none; } }
 .tour-again { display: inline-flex; align-items: center; gap: 8px; margin: 12px 0; }
+
+.shift-total-link { display: inline-flex; gap: 5px; align-items: center; align-self: flex-start; min-height: 36px; margin: -7px 0; border: 0; background: none; color: inherit; padding: 0; }
+.shift-total-link svg { color: var(--muted); }
+.serial-register-list { list-style: none; padding: 0; display: grid; gap: 8px; }
+.serial-register-entry summary { cursor: pointer; display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.serial-register-entry summary b { overflow-wrap: anywhere; min-width: 0; }
+.serial-register-entry summary span:not([data-status="good"]) { color: var(--warn, #ffae42); }
+.serial-register-entry p { margin: 8px 0 0; color: var(--muted); }

@@ -2059,6 +2059,14 @@ test('ремонт одной единицы группового брака н�
   const path='/api/summary?detail=defects&counter='+counter.id
   const initial: Summary=await (await page.request.get(path)).json()
   const [first,second,third]=initial.defectReports
+  const registerUrl='/api/serial-register?counter='+counter.id
+  for (const [index,ticket] of [first,second,third].entries()) {
+    const saved=await page.request.patch('/api/defects/'+encodeURIComponent(ticket.code),{data:{
+      subject:ticket.subject,detail:ticket.detail,revision:0,expectedSerial:null,serial:'ГРУППА-123456'+index,
+    }})
+    expect(saved.ok(),await saved.text()).toBeTruthy()
+  }
+  expect((await (await page.request.get(registerUrl)).json()).entries).toHaveLength(3)
   const endpoint='/api/defects/'+encodeURIComponent(first.code)+'/workflow'
   for(const [revision,status] of ['repair','good'].entries()) {
     const response=await page.request.post(endpoint,{data:{id:randomUUID(),revision,status,comment:'Проверка группы'}})
@@ -2075,6 +2083,13 @@ test('ремонт одной единицы группового брака н�
   const queue: Summary=await (await page.request.get(path+'&repairZone=small-repair')).json()
   expect(queue.defectReports.map(x=>x.code)).toEqual([second.code])
   expect(await (await page.request.get('/api/defects/'+encodeURIComponent(third.code))).json()).toMatchObject({removed:true})
+  const register=await page.request.get(registerUrl)
+  expect(register.ok(),await register.text()).toBeTruthy()
+  expect((await register.json()).entries).toEqual(expect.arrayContaining([
+    expect.objectContaining({ serial:'ГРУППА-1234560',status:'good' }),
+    expect.objectContaining({ serial:'ГРУППА-1234561',status:'defect' }),
+  ]))
+  expect((await register.json()).entries).toHaveLength(2)
 })
 
 test('подсказки и смешанный брак сохраняются одной правкой с отдельными номерами', async ({ page, browser }) => {
@@ -2508,4 +2523,55 @@ test('обучение: обязательно при первом входе, �
   await masterPage.getByRole('dialog').getByRole('button', { name: 'Дальше' }).click()
   await expect(masterPage.getByRole('dialog')).toContainText('Цех по позициям')
   await Promise.all([admin.close(), master.close()])
+})
+
+test('общая сводка показывает каждый серийник, открытая партия не скрыта', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Реестр серийников')
+  await shiftOn(page.request)
+  const counter: Counter = await (await page.request.post('/api/counters', { data: { name: 'Реестр ' + actor, target: 100 } })).json()
+  const state: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
+  const numbers = [11, 12, 13].map(n => 'РЕЕСТР-' + actor + n)
+  for (const [index, serial] of [...numbers, undefined].entries()) {
+    const id = randomUUID()
+    const base = `/api/counters/${counter.id}`
+    const tap = await page.request.post(base + '/actions', { data: { id, batchId: state.batch.id, kind: 'unit', tappedAt: Date.now(), serial } })
+    expect(tap.ok(), await tap.text()).toBeTruthy()
+    if (index === 1) {
+      const bad = await page.request.post(base + '/actions', { data: {
+        id: randomUUID(), batchId: state.batch.id, kind: 'defect', itemId: id, tappedAt: Date.now(), report: { subject: 'Панель', detail: 'Полоса' },
+      } })
+      expect(bad.ok(), await bad.text()).toBeTruthy()
+    }
+    if (index === 2) {
+      const undone = await page.request.post(base + '/undo', { data: { itemId: id } })
+      expect(undone.ok(), await undone.text()).toBeTruthy()
+    }
+  }
+  await page.goto('/')
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await page.getByRole('button', { name: 'Серийники · За смену' }).click()
+  const register = page.getByRole('region', { name: 'Серийники' })
+  await expect(register.getByLabel('Период')).toHaveValue('shift')
+  await expect(register.getByLabel('Счётчик')).toHaveValue(counter.id)
+  await expect(register.getByRole('listitem')).toHaveCount(2)
+  await expect(register.getByRole('listitem').filter({ hasText: numbers[1] })).toContainText('Брак')
+  await register.getByText(numbers[0], { exact: true }).click()
+  await expect(register.getByRole('listitem').filter({ hasText: numbers[0] }).getByText('Партия №1 (открыта)', { exact: false })).toBeVisible()
+  await page.getByRole('button', { name: 'Подсчёт', exact: true }).click()
+  await page.getByRole('button', { name: 'Серийники · За всё время' }).click()
+  await expect(register.getByLabel('Период')).toHaveValue('all')
+  await expect(register.getByRole('listitem')).toHaveCount(2)
+  await expect(register.getByText(numbers[2], { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Подсчёт', exact: true }).click()
+  await page.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await page.getByRole('button', { name: 'Серийники', exact: true }).click()
+  await expect(register.getByLabel('Счётчик')).toHaveValue('')
+  await register.getByLabel('Серийный номер').fill(numbers[0])
+  await register.getByRole('button', { name: 'Найти', exact: true }).click()
+  await expect(register.getByRole('listitem')).toHaveCount(1)
+  await expect(register.getByText(numbers[0], { exact: true })).toBeVisible()
+  await admin.close()
 })

@@ -128,3 +128,8 @@ export type WorkshopReport = {
 export type ZoneStats = WorkshopTotals & {
   id: string; people: number; resting: number; lastAt: string | null; repaired: number; scrapped: number; hourly: number[]
 }
+
+export type SerialRegisterEntry = {
+  id: string; serial: string; at: string; counter: string; operator: string
+  batch: number; batchOpen: boolean; mode: CounterMode; status: RepairStatus | 'defect'
+}

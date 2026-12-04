@@ -8,6 +8,7 @@ import { correctCount, countHistory } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, transaction, undoTap } from '../../../lib/db'
 import { defectSuggestions } from '../../../lib/defect-suggestions'
 import { editItemSerial } from '../../../lib/item-serials'
+import { serialRegister } from '../../../lib/serial-register'
 import { editDefect, findDefect, swapDefectNumbers } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
 import { reportLateDefect, searchItems, transitionRepair } from '../../../lib/repair'
@@ -140,7 +141,7 @@ async function handle(request: NextRequest, context: Context) {
     }
 
     allow(user)
-    if (['summary', 'defects', 'items', 'counters', 'shifts'].includes(path[0])) {
+    if (['summary', 'defects', 'items', 'serial-register', 'counters', 'shifts'].includes(path[0])) {
       await ensureRepairSchema()
     }
     if (route === 'join-requests' && method === 'GET') {
@@ -230,6 +231,14 @@ async function handle(request: NextRequest, context: Context) {
         const operator = allow(await member(client, identity.id, true), 'operator')
         return recordShift(client, operator, input)
       }))
+    }
+
+    if (route === 'serial-register' && method === 'GET') {
+      const input = z.object({
+        counter: id.optional(), shift: id.optional(), serial: serialValue.optional(),
+        offset: z.coerce.number().int().min(0).max(100_000).default(0),
+      }).parse(Object.fromEntries(request.nextUrl.searchParams))
+      return json(await serialRegister(db, identity.id, input))
     }
 
     if (route === 'items' && method === 'GET') {
