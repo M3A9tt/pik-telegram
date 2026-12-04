@@ -3,7 +3,7 @@ import { database, ensureSerialAvailable, HttpError } from './db'
 import { editItemSerial } from './item-serials'
 import type { DefectReport, DefectTicket, DefectTicketEdit, DefectValues, Member } from './types'
 
-type Filters = { counter?: string; defectBatch?: string; actor?: string; from?: string; to?: string; offset: number }
+type Filters = { counter?: string; defectBatch?: string; actor?: string; from?: string; to?: string; offset: number; repairZone?: string }
 type Queryable = Pick<PoolClient, 'query'>
 export type Ticket = { number: string; unit: number }
 
@@ -59,9 +59,19 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
           ELSE int8multirange(CASE WHEN original=1 THEN int8range(0,1) ELSE int8range(1,original::bigint+1) END)
             -COALESCE((SELECT range_agg(units) FROM defect_accounting_exclusions
               WHERE defect_number=d.defect_number AND NOT repaired),'{}'::int8multirange)
+            -CASE WHEN $12::text IS NULL THEN '{}'::int8multirange ELSE COALESCE((
+              SELECT range_agg(int8range(unit::bigint,unit::bigint+1))
+              FROM (
+                SELECT DISTINCT ON (unit) unit,status FROM defect_workflow
+                WHERE defect_number=d.defect_number ORDER BY unit,version DESC
+              ) latest_status
+              WHERE status IN ('good','scrapped')
+            ),'{}'::int8multirange) END
           END) AS units
       ) spans
       WHERE ($4::uuid IS NULL OR c.id=$4) AND ($11::uuid IS NULL OR b.id=$11)
+        -- Очередь ремонта: брак позиций, чей брак уходит в этот ремонт, ещё не годный и не списанный.
+        AND ($12::text IS NULL OR c.zone_id=$12 OR c.zone_id IN (SELECT id FROM zones WHERE repair_zone=$12))
         AND ($5::text IS NULL OR d.actor=$5)
         AND ($6::timestamptz IS NULL OR d.at >= $6)
         AND ($7::timestamptz IS NULL OR d.at < $7)
@@ -113,7 +123,7 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
     LEFT JOIN members assignee ON assignee.id=work.assignee
     ORDER BY page.at DESC,page.id DESC,page.unit
   `, [ticket?.number ?? null, ticket?.unit ?? 0, viewer.role !== 'viewer',
-    filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset, viewer.role === 'admin', viewer.id, filters.defectBatch ?? null])
+    filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset, viewer.role === 'admin', viewer.id, filters.defectBatch ?? null, filters.repairZone ?? null])
   return result.rows
 }
 

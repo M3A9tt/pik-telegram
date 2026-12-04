@@ -14,8 +14,10 @@ export function cleanDefect({ subject, detail }: DefectDetails) {
   return { subject: subject.trim(), detail: detail.trim() }
 }
 
-export function DefectPicker({ counter, value, onChange }: {
+export function DefectPicker({ counter, value, onChange, onQuick }: {
   counter: string; value: DefectDetails; onChange: (value: DefectDetails) => void
+  /** Частый дефект одним нажатием: сразу записать, без «Подтвердить». */
+  onQuick?: (value: DefectDetails) => void
 }) {
   const [query, setQuery] = useState('')
   const [manual, setManual] = useState(false)
@@ -47,9 +49,11 @@ export function DefectPicker({ counter, value, onChange }: {
     {!manual && <>
       <label>Найти похожий дефект<input type="search" value={query} maxLength={100} autoComplete="off"
         placeholder="Деталь или описание" onChange={event => setQuery(event.target.value)} /></label>
-      {!!items?.length && <div className="defect-suggestions" role="group" aria-label={query ? 'Совпадения' : 'Частые дефекты'}>
-        {items.map(item => <button key={JSON.stringify(item)} type="button" className="secondary" onClick={() => {
+      {!query && onQuick && !!items?.length && <small className="defect-quick-hint">Частый дефект — нажмите, и брак запишется сразу</small>}
+      {!!items?.length && <div className={'defect-suggestions' + (!query && onQuick ? ' defect-quick' : '')} role="group" aria-label={query ? 'Совпадения' : 'Частые дефекты'}>
+        {(!query && onQuick ? items.slice(0, 4) : items).map(item => <button key={JSON.stringify(item)} type="button" className="secondary" onClick={() => {
           onChange(item)
+          if (!query && onQuick) { onQuick(item); return }
           setSelected(true)
         }}><b>{item.subject}</b><small>{item.detail}</small></button>)}
       </div>}

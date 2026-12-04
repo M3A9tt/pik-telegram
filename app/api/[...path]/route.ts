@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { session, setSession, telegramIdentity } from '../../../lib/auth'
 import { createCounters, fillBatches, once } from '../../../lib/bulk'
 import { correctCount, countHistory } from '../../../lib/corrections'
-import { countEditPermission, countState, database, HttpError, member, record, transaction } from '../../../lib/db'
+import { countEditPermission, countState, database, HttpError, member, record, transaction, undoTap } from '../../../lib/db'
 import { defectSuggestions } from '../../../lib/defect-suggestions'
 import { editItemSerial } from '../../../lib/item-serials'
 import { editDefect, findDefect, swapDefectNumbers } from '../../../lib/defects'
@@ -324,7 +324,7 @@ async function handle(request: NextRequest, context: Context) {
         from: z.iso.datetime({ offset: true }).optional(), to: z.iso.datetime({ offset: true }).optional(),
         shiftOffset: z.coerce.number().int().min(0).max(100000).default(0),
         offset: z.coerce.number().int().min(0).max(100000).default(0),
-        detail: z.enum(['defects', 'corrections']).optional(),
+        detail: z.enum(['defects', 'corrections']).optional(), repairZone: zoneId.optional(),
       }).parse(Object.fromEntries(request.nextUrl.searchParams))
       await settleShifts(db)
       const [counts, shifts, correctionReport] = await Promise.all([
@@ -353,6 +353,13 @@ async function handle(request: NextRequest, context: Context) {
         return record(client, counter, operator, input)
       })
       return json({ ...await countState(db, counter, user), defectCode })
+    }
+
+    if (path[0] === 'counters' && path.length === 3 && path[2] === 'undo' && method === 'POST') {
+      const counter = id.parse(path[1])
+      const { itemId } = z.object({ itemId: id }).parse(await body(request))
+      await transaction(async client => undoTap(client, counter, allow(await member(client, identity.id, true), 'operator'), itemId))
+      return json(await countState(db, counter, user))
     }
 
     if (path[0] === 'batches' && path.length === 2 && method === 'PATCH') {

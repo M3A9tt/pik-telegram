@@ -2044,7 +2044,7 @@ test('отказ со старой партией сохраняется в жу
 test('ремонт одной единицы группового брака не затрагивает соседние номера',async ({page})=>{
   await open(page,900100)
   await countReady(page)
-  const counter: Counter=await (await page.request.post('/api/counters',{data:{name:'Групповой ремонт',target:null}})).json()
+  const counter: Counter=await (await page.request.post('/api/counters',{data:{name:'Групповой ремонт',target:null,zoneId:'test'}})).json()
   const shift=await (await page.request.get('/api/shift')).json()
   if (!shift.last || shift.last.endedAt) expect((await page.request.post('/api/shift/actions',{data:{
     id:randomUUID(),kind:'start',expected:shift.version,tappedAt:Date.now(),
@@ -2072,6 +2072,8 @@ test('ремонт одной единицы группового брака н�
   const final: Summary=await (await page.request.get(path)).json()
   expect([final.good,final.defects,final.total]).toEqual([1,1,2])
   expect(final.defectReports.map(x=>[x.code,x.status])).toEqual([[first.code,'good'],[second.code,'new']])
+  const queue: Summary=await (await page.request.get(path+'&repairZone=small-repair')).json()
+  expect(queue.defectReports.map(x=>x.code)).toEqual([second.code])
   expect(await (await page.request.get('/api/defects/'+encodeURIComponent(third.code))).json()).toMatchObject({removed:true})
 })
 
@@ -2397,5 +2399,113 @@ test('позиции цеха: смена на позиции, переход, �
   const map = masterPage.getByRole('region', { name: 'Цех по позициям' })
   await expect(map).toContainText('Готово')
   await expect(map.getByRole('article', { name: 'Большой конвейер' })).toContainText('годных')
+  await Promise.all([admin.close(), master.close()])
+})
+
+test('путь изделия: один серийник на разных позициях показывается по порядку', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Путь изделия')
+  await shiftOn(page.request)
+  const serial = 'SN-4726L' + String(actor).slice(-7).padStart(7, '0')
+  for (const [zone, name] of [['small', 'Сборка МК '], ['test', 'Тест панелей ']] as const) {
+    const counter: Counter = await (await page.request.post('/api/counters', { data: { name: name + actor, target: null, zoneId: zone } })).json()
+    const state: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
+    const tap = await page.request.post(`/api/counters/${counter.id}/actions`, { data: { id: randomUUID(), batchId: state.batch.id, kind: 'unit', tappedAt: Date.now(), serial } })
+    expect(tap.ok(), await tap.text()).toBeTruthy()
+  }
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await page.getByRole('button', { name: 'Поиск изделия' }).click()
+  await page.getByRole('textbox', { name: /Последние 7 или 4 цифры/ }).fill(serial.slice(-7))
+  await page.getByRole('button', { name: 'Найти изделие' }).click()
+  const path = page.getByRole('region', { name: 'Путь изделия' })
+  await expect(path.locator('li')).toHaveCount(2)
+  await expect(path.locator('li').first()).toContainText('собрана')
+  await expect(path.locator('li').last()).toContainText('проверена')
+  await admin.close()
+})
+
+test('последний тап можно отменить 5 секунд, повторная отправка его не вернёт, очередь ремонта по позиции', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Отмена тапа')
+  await shiftOn(page.request)
+  const counter: Counter = await (await page.request.post('/api/counters', { data: { name: 'Отмена ' + actor, target: null, zoneId: 'test' } })).json()
+  const state: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
+  const tap = { id: randomUUID(), batchId: state.batch.id, kind: 'unit', tappedAt: Date.now() }
+  expect((await page.request.post(`/api/counters/${counter.id}/actions`, { data: tap })).ok()).toBeTruthy()
+  const undone = await page.request.post(`/api/counters/${counter.id}/undo`, { data: { itemId: tap.id } })
+  expect(undone.ok(), await undone.text()).toBeTruthy()
+  expect(((await undone.json()) as CountState).batch.good).toBe(0)
+  expect((await page.request.post(`/api/counters/${counter.id}/actions`, { data: tap })).ok()).toBeTruthy()
+  expect(((await (await page.request.get('/api/counters/' + counter.id)).json()) as CountState).batch.good).toBe(0)
+
+  await page.goto('/')
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await page.getByRole('button', { name: /1 штука/ }).click()
+  await page.getByRole('button', { name: 'Отменить последний тап' }).click()
+  await expect(page.getByText('Тап отменён.')).toBeVisible()
+  await page.waitForTimeout(3500)
+  await expect.poll(async () => ((await (await page.request.get('/api/counters/' + counter.id)).json()) as CountState).batch.good).toBe(0)
+
+  await page.context().setOffline(true)
+  try {
+    await page.getByRole('button', { name: /1 штука/ }).click()
+    await page.getByRole('button', { name: 'Отменить последний тап' }).click()
+    await expect(page.getByText('Тап отменён.')).toBeVisible()
+  } finally {
+    await page.context().setOffline(false)
+  }
+  await page.reload()
+  await expect(page.locator('.score strong')).toHaveText('0')
+  await expect(page.locator('.pending')).toHaveCount(0)
+
+  // Брак на Тесте попадает в очередь ремонта малого конвейера, пока не годен и не списан.
+  const next = { id: randomUUID(), batchId: state.batch.id, kind: 'unit', tappedAt: Date.now() }
+  expect((await page.request.post(`/api/counters/${counter.id}/actions`, { data: next })).ok()).toBeTruthy()
+  expect((await page.request.post(`/api/counters/${counter.id}/actions`, { data: {
+    id: randomUUID(), batchId: state.batch.id, kind: 'defect', itemId: next.id, tappedAt: Date.now(), report: { subject: 'Панель', detail: 'Полоса' } } })).ok()).toBeTruthy()
+  const queue = await (await page.request.get('/api/summary?detail=defects&repairZone=small-repair&counter=' + counter.id)).json() as Summary
+  expect(queue.defectReports).toHaveLength(1)
+  const other = await (await page.request.get('/api/summary?detail=defects&repairZone=big-repair&counter=' + counter.id)).json() as Summary
+  expect(other.defectReports).toHaveLength(0)
+  await admin.close()
+})
+
+test('обучение: обязательно при первом входе, своё для сборщика и мастера, заново из профиля', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Новичок')
+  await page.addInitScript(() => { (window as { __pikTour?: boolean }).__pikTour = true })
+  await page.goto('/')
+  const tour = page.getByRole('dialog')
+  await expect(tour).toContainText('Это «Пик»')
+  await expect(tour.getByRole('button', { name: 'Закрыть' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(tour).toBeVisible()
+  for (let step = 0; step < 5; step++) await tour.getByRole('button', { name: 'Дальше' }).click()
+  await expect(tour).toContainText('Обед и конец дня')
+  await tour.getByRole('button', { name: 'Понятно, начинаем' }).click()
+  await expect(tour).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('region', { name: 'Моя смена' })).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Профиль', exact: true }).click()
+  await page.getByRole('button', { name: 'Пройти обучение заново' }).click()
+  await expect(page.getByRole('dialog')).toContainText('Это «Пик»')
+  await page.getByRole('dialog').getByRole('button', { name: 'Закрыть' }).first().click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  const master = await browser.newContext()
+  await enroll(master, admin.request, actor + 1, 'viewer', 'Мастер обучения')
+  const masterPage = await master.newPage()
+  await masterPage.addInitScript(() => { (window as { __pikTour?: boolean }).__pikTour = true })
+  await masterPage.goto('/')
+  await masterPage.getByRole('dialog').getByRole('button', { name: 'Дальше' }).click()
+  await expect(masterPage.getByRole('dialog')).toContainText('Цех по позициям')
   await Promise.all([admin.close(), master.close()])
 })

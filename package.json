@@ -11,7 +11,9 @@
     "start": "next start",
     "migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "playwright test"
+    "test": "playwright test",
+    "merge:check": "node --env-file=.env.local scripts/merge-counters.mjs \"Тест Мониторы=>Мониторы\" \"Тест=>Мониторы\" \"Тест 1 декабря=>Мониторы\" \"Тест монитров 3 декабря=>Мониторы\" \"Удали это=>Корыто\"",
+    "merge:apply": "node --env-file=.env.local scripts/merge-counters.mjs \"Тест Мониторы=>Мониторы\" \"Тест=>Мониторы\" \"Тест 1 декабря=>Мониторы\" \"Тест монитров 3 декабря=>Мониторы\" \"Удали это=>Корыто\" --apply"
   },
   "type": "module",
   "dependencies": {

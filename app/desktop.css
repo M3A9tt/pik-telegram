@@ -48,3 +48,6 @@
   .shell { grid-template-columns: 248px minmax(0, 1fr) auto; }
   .actions { width: 340px; }
 }
+@media (min-width: 960px) {
+  .undo-bar { position: fixed; bottom: 24px; left: 50%; translate: -50% 0; z-index: 5; min-width: 320px; margin: 0; box-shadow: var(--sheet); }
+}

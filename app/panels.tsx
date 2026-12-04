@@ -12,6 +12,7 @@ import { SerialInput } from './serial'
 import { Workshop } from './workshop'
 import { CountHistory, ShiftHistory, ShiftScheduleForm } from './shifts'
 import { useZones, workZones, ZonesAdmin } from './zones'
+import { RatioBar } from './art'
 
 type Person = Pick<Member, 'id' | 'name' | 'job'>
 
@@ -71,16 +72,18 @@ function defectDetails(fields: FormData): DefectDetails {
 export function DefectEditor({ counter, sets, serial, onClose, onSave }: { counter: string; sets: boolean; serial?: string; onClose: () => void; onSave: (report: DefectDetails, scannedSerial?: string) => void }) {
   const form = useSubmit()
   const [defect, setDefect] = useState({ subject: '', detail: '' })
+  const formRef = useRef<HTMLFormElement>(null)
+  const scanned = () => String(formRef.current ? new FormData(formRef.current).get('serial') ?? '' : '').trim() || undefined
   return <Dialog title="Отметить брак?" onClose={onClose}>
     <p>{sets ? 'Последний добавленный комплект перейдёт в брак.' : 'Последняя добавленная штука перейдёт в брак.'} После сохранения появится номер для маркировки.</p>
-    <form className="form" onSubmit={event => {
+    <form className="form" ref={formRef} onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
         if (!defectEntered(defect)) return
         onSave(cleanDefect(defect), String(fields.get('serial') ?? '').trim() || undefined)
       })
     }}>
-      <DefectPicker counter={counter} value={defect} onChange={setDefect} />
+      <DefectPicker counter={counter} value={defect} onChange={setDefect} onQuick={item => onSave(cleanDefect(item), scanned())} />
       <SerialInput initial={serial} readOnly={Boolean(serial)} />
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <div className="dialog-actions">
@@ -454,6 +457,8 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   useEffect(() => { try { localStorage.setItem(viewKey, view) } catch {} }, [view, viewKey])
   const [counter, setCounter] = useState(initialCounter ?? '')
   const [actor, setActor] = useState('')
+  const [repairZone, setRepairZone] = useState('')
+  const repairZones = workZones(useZones()).filter(zone => zone.kind === 'repair')
   const [defectBatch, setDefectBatch] = useState(initialBatch)
   const [period, setPeriod] = useState('all')
   const [from, setFrom] = useState('')
@@ -461,7 +466,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [offset, setOffset] = useState(0)
   const [people, setPeople] = useState<Person[]>([])
   const [report, setReport] = useState<{ key: string; stats: Summary }>()
-  const reportKey = JSON.stringify([view, counter, defectBatch, actor, period, from, to, offset])
+  const reportKey = JSON.stringify([view, counter, defectBatch, actor, period, from, to, offset, repairZone])
   const state = report?.key === reportKey ? report.stats : undefined
   const [error, setError] = useState('')
   useEffect(() => { void api<Person[]>('members').then(setPeople).catch(() => {}) }, [])
@@ -474,6 +479,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       if (view !== 'shift' && counter) params.set('counter', counter)
       if (view === 'defects' || view === 'corrections') params.set('detail', view)
       if (view === 'defects' && defectBatch) params.set('defectBatch', defectBatch.id)
+      if (view === 'defects' && repairZone) params.set('repairZone', repairZone)
       if (actor) params.set('actor', actor)
       if (period === 'day') params.set('from', new Date(Date.now() - 86_400_000).toISOString())
       if (period === 'today' || period === 'week') {
@@ -507,7 +513,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
     void load()
     const timer = window.setInterval(load, 3000)
     return () => { active = false; clearInterval(timer) }
-  }, [actor, counter, defectBatch, from, offset, onForbidden, period, reportKey, revision, to, view])
+  }, [actor, counter, defectBatch, from, offset, onForbidden, period, repairZone, reportKey, revision, to, view])
 
   async function swapDefects(first: DefectReport, second: DefectReport) {
     const expected = ({ code, originalCode, revision }: DefectReport) => ({ code, originalCode, revision })
@@ -561,6 +567,10 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       <label>Счётчик<select aria-label="Счётчик" value={counter} onChange={event => { setCounter(event.target.value); setDefectBatch(undefined); setOffset(0) }}>
         <option value="">Все счётчики</option>{counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
+      {view === 'defects' && repairZones.length > 0 && <label>Очередь ремонта<select aria-label="Очередь ремонта" value={repairZone}
+        onChange={event => { setRepairZone(event.target.value); setOffset(0) }}>
+        <option value="">Весь брак</option>{repairZones.map(zone => <option key={zone.id} value={zone.id}>{zone.code} · ждут ремонта</option>)}
+      </select></label>}
       <label>Сотрудник<select aria-label="Сотрудник" value={actor} onChange={event => { setActor(event.target.value); setOffset(0) }}>
         <option value="">Вся команда</option>{people.map(person => <option key={person.id} value={person.id}>{person.name} · {person.job}</option>)}
       </select></label>
@@ -612,14 +622,16 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       </div>}
     </>}
     {state && view === 'count' && <>
+      {showPieces && <RatioBar good={state.good} defects={state.defects} />}
       {showPieces && <div className="stats-grid">
         {[
           { title: 'Всего штук', value: state.total },
           { title: 'Годные', value: state.good },
           { title: 'Брак', value: state.defects, foot: `${share}% от всех штук` },
           ...(showBatches ? [{ title: 'Закрыто партий', value: state.closed }] : []),
-        ].map(stat => <div className="stat card" key={stat.title}><span>{stat.title}</span><strong>{stat.value.toLocaleString('ru-RU')}</strong>{stat.foot && <small>{stat.foot}</small>}</div>)}
+        ].map(stat => <div className={'stat card' + (stat.foot ? ' stat-defect' : '')} key={stat.title}><span>{stat.title}</span><strong>{stat.value.toLocaleString('ru-RU')}</strong>{stat.foot && <small>{stat.foot}</small>}</div>)}
       </div>}
+      {showSets && <RatioBar good={state.sets.good} defects={state.sets.defects} unit="компл." />}
       {showSets && <div className="stats-grid">
         {[
           { title: 'Всего комплектов', value: state.sets.total },

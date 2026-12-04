@@ -97,6 +97,7 @@ export type DefectTicket = DefectReport & {
 export type ItemHistory = {
   id: string; number: string; serial: string | null; at: string; operator: string; counter: string; counterId: string; batch: number; mode: CounterMode; removed: boolean
   canReport: boolean; canEditSerial: boolean; defects: string[]
+  zoneId?: string | null; repair?: { status: RepairStatus; at: string; by: string } | null
   serialEdits: { previous: string | null; serial: string; editor: string; at: string }[]
   corrections: { at: string; author: string; reason: string; good: number; defects: number }[]
 }

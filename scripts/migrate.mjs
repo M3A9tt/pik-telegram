@@ -41,6 +41,7 @@ try {
   // Идемпотентная схема без номера: см. комментарий в shift-schedule.sql.
   await db.query(await readFile(new URL('../lib/shift-schedule.sql', import.meta.url), 'utf8'))
   await db.query(await readFile(new URL('../lib/zones.sql', import.meta.url), 'utf8'))
+  await db.query(await readFile(new URL('../lib/undo.sql', import.meta.url), 'utf8'))
   await db.query('COMMIT')
   console.log('Database schema ready')
 } catch (error) {

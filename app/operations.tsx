@@ -7,6 +7,9 @@ import { repairActions, repairStatuses, type Counter, type DefectTicket, type It
 import { cleanDefect, defectEntered, DefectPicker } from './defect-entry'
 import { Dialog } from './dialog'
 import { lastSerialDigits, SerialInput } from './serial'
+import { useZones, ZoneCode } from './zones'
+import { ZoneIcon } from './art'
+import type { Zone, ZoneKind } from '../lib/types'
 
 export function ActionJournal({ entries,counters,onCounter,onAcknowledge,onClose }: {
   entries: RejectedAction[]; counters: Counter[]; onCounter:(id:string)=>void
@@ -71,6 +74,7 @@ export function ItemSearch({ onDefect, initialItem }: { onDefect:(code:string)=>
     </form>
     {error && <p role="alert">{error}</p>}
     {searched && !items.length && <p>Совпадений не найдено.</p>}
+    <ItemPath items={items} />
     <div className="list">{items.map(item=><article className="card operation-card" key={item.id}>
       <b>{item.serial} · {item.counter} · пик №{item.number}</b>
       <div>{item.operator} · {new Date(item.at).toLocaleString('ru-RU')}{item.mode === 'batch' && ` · Партия №${item.batch}`}</div>
@@ -100,6 +104,38 @@ export function ItemSearch({ onDefect, initialItem }: { onDefect:(code:string)=>
       setActive(undefined)
       void search(searched)
     }} />}
+  </section>
+}
+
+const stepVerb: Record<ZoneKind, string> = {
+  intake: 'принята', blanks: 'заготовлена', output: 'собрана и проверена', pretest: 'собрана',
+  test: 'проверена', packing: 'упакована', repair: 'отремонтирована', other: 'учтена',
+}
+const clock = (at: string) => new Date(at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+
+/** Путь одного изделия по цеху: все пики одного серийника по времени — где собрано, проверено, упаковано, что с браком. */
+function ItemPath({ items }: { items: ItemHistory[] }) {
+  const zones = useZones()
+  const serials = new Set(items.map(item => item.serial).filter(Boolean))
+  if (serials.size !== 1 || items.length < 1) return null
+  const steps = [...items].filter(item => !item.removed).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  if (!steps.length) return null
+  const zoneOf = (item: ItemHistory): Zone | undefined => zones?.find(zone => zone.id === item.zoneId)
+  return <section className="card item-path" aria-label="Путь изделия">
+    <h3>Путь изделия <span className="mono">{[...serials][0]}</span></h3>
+    <ol>{steps.map(item => {
+      const zone = zoneOf(item)
+      const defect = item.defects.length > 0
+      return <li key={item.id} className={defect ? 'path-defect' : ''}>
+        <span className="path-dot">{zone ? <ZoneIcon kind={zone.kind} size={16} /> : null}</span>
+        <div>
+          <b>{zone && <ZoneCode zone={zone} small />} {defect ? 'брак' : zone ? stepVerb[zone.kind] : 'учтена'} · {item.counter}</b>
+          <small>{clock(item.at)} · {item.operator}</small>
+          {defect && <small className="path-repair">{item.defects.join(', ')}{item.repair && item.repair.status !== 'new'
+            ? ` · ${repairStatuses[item.repair.status]} · ${clock(item.repair.at)} · ${item.repair.by}` : ' · ждёт ремонта'}</small>}
+        </div>
+      </li>
+    })}</ol>
   </section>
 }
 

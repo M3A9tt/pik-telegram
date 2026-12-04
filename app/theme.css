@@ -248,3 +248,86 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .zone-intake li { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-top: 1px solid var(--line-soft); font-size: 14px; }
 .zone-intake li b { font-family: var(--font-mono); }
 .zone-intake p { margin: 6px 0 0; font-size: 13px; }
+
+/* Рисунки: знак, значки позиций, пустые состояния */
+.brand-icon .pik-mark { color: var(--accent); }
+.zone-icon { flex: none; color: var(--ink); }
+.zone-silent .zone-icon { color: var(--defect-strong); }
+.zone-choice .zone-icon { color: inherit; }
+.shift-art { flex: 1 0 100%; height: 56px; margin: 2px 0 6px; }
+/* Пусто: пустая коробка на ленте — силуэт цвета подписи, в обеих темах */
+.empty::before { content: ''; display: block; width: 96px; height: 56px; margin: 0 auto 10px; background: var(--muted); opacity: .55;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 56' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M30 20l18-9 18 9v18l-18 9-18-9z'/%3E%3Cpath d='M30 20l18 9 18-9M48 29v18'/%3E%3Cpath d='M39 15.5l18 9'/%3E%3Cpath d='M6 52h84' stroke-dasharray='1 9'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 56' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M30 20l18-9 18 9v18l-18 9-18-9z'/%3E%3Cpath d='M30 20l18 9 18-9M48 29v18'/%3E%3Cpath d='M39 15.5l18 9'/%3E%3Cpath d='M6 52h84' stroke-dasharray='1 9'/%3E%3C/svg%3E") center / contain no-repeat; }
+.empty { text-align: center; }
+.zone-tile-head { flex-wrap: wrap; row-gap: 4px; }
+.zone-tile-head b { flex: 1 1 80px; overflow-wrap: anywhere; }
+@media (max-width: 599px) { .zone-branch .zone-icon { display: none; } }
+
+/* Путь изделия по цеху */
+.item-path { padding: 12px 14px; margin-bottom: 12px; }
+.item-path h3 { margin: 0 0 8px; font-size: 16px; }
+.item-path .mono { font-family: var(--font-mono); }
+.item-path ol { list-style: none; margin: 0; padding: 0; display: grid; }
+.item-path li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; position: relative; padding-bottom: 12px; }
+.item-path li:not(:last-child)::before { content: ''; position: absolute; left: 13px; top: 28px; bottom: 0; width: 2px; background: var(--line-soft); }
+.item-path .path-dot { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--good-bg); color: var(--good); box-shadow: inset 0 0 0 var(--stroke) var(--line); }
+.item-path .path-defect .path-dot { background: var(--defect-bg); color: var(--defect-strong); }
+.item-path li > div { display: grid; gap: 2px; min-width: 0; padding-top: 3px; }
+.item-path b { font-size: 14px; }
+.item-path small { color: var(--muted); font-size: 12px; }
+.item-path .path-repair { color: var(--repair); font-weight: 700; }
+
+/* Отмена последнего тапа: 5 секунд над плитой */
+.undo-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 14px 0; padding: 6px 6px 6px 14px;
+  border-radius: var(--radius-md); background: var(--ink); color: var(--bg); font-weight: 700; font-size: 14px; animation: undo-in .18s ease-out; }
+.undo-bar button { min-height: 40px; padding: 0 14px; border: 0; border-radius: var(--radius-sm); background: var(--accent); color: var(--on-accent); font-weight: 800; }
+.undo-bar::after { content: ''; }
+@keyframes undo-in { from { transform: translateY(6px); opacity: 0 } }
+@media (prefers-reduced-motion: reduce) { .undo-bar { animation: none; } }
+
+/* Частые дефекты одним нажатием */
+.defect-quick-hint { display: block; margin: 4px 0 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.defect-suggestions.defect-quick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.defect-suggestions.defect-quick button { display: grid; gap: 2px; min-height: 64px; padding: 10px 12px; text-align: left;
+  background: var(--defect-fill); color: var(--ink); border: 2px solid var(--line); border-radius: var(--radius-md); }
+[data-theme="dark"] .defect-suggestions.defect-quick button { color: var(--defect); border: 1px solid color-mix(in srgb, var(--defect) 40%, transparent); }
+.defect-suggestions.defect-quick small { color: inherit; opacity: .75; }
+
+/* Критика: полоса годные/брак, тише фильтры, позиция в строке смены */
+.ratio { display: grid; gap: 5px; margin: 10px 0 2px; }
+.ratio-bar { display: flex; height: 14px; border-radius: 4px; overflow: hidden; background: var(--surface-2); }
+[data-theme="light"] .ratio-bar, :root:not([data-theme]) .ratio-bar { box-shadow: inset 0 0 0 2px var(--ink); }
+.ratio-good { background: repeating-linear-gradient(90deg, var(--ink) 0 3px, color-mix(in srgb, var(--ink) 82%, transparent) 3px 5px); }
+[data-theme="dark"] .ratio-good { background: var(--accent); box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 35%, transparent); }
+.ratio-defect { background: repeating-linear-gradient(-45deg, var(--defect) 0 4px, var(--defect-bg) 4px 8px); border-left: 2px solid var(--ink); }
+[data-theme="dark"] .ratio-defect { background: var(--defect); border-left: 2px solid var(--bg); }
+.ratio-legend { display: flex; justify-content: space-between; font: 700 11px/1.2 var(--font-mono); color: var(--muted); }
+.ratio-legend-defect { color: var(--defect-strong); }
+.stat-defect strong { color: var(--defect-strong); }
+.stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.stats-grid .stat { padding: 12px; }
+.stats-grid .stat strong { font-size: 26px; }
+.stats-grid .stat small { font-size: 11px; }
+[data-theme="light"] .filters, :root:not([data-theme]) .filters { border-width: var(--stroke); }
+.filters select, .filters input { background: var(--surface-2); border-color: transparent; }
+[data-theme="dark"] .zone-code:not(.zone-repair) { background: var(--surface-2); color: var(--accent); box-shadow: inset 0 0 0 1px var(--line); }
+@media (max-width: 599px) { .shift-title .shift-zone { display: none; } }
+.ratio + .stats-grid .stat small { display: none; }
+.ratio + .stats-grid { margin-top: 10px; }
+/* Позиция полным названием во второй строке смены, без обрезки */
+.shift-title .shift-zone { display: none; }
+.shift-panel .shift-note { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+
+/* Обучение */
+.tour { display: grid; gap: 14px; }
+.tour-art { display: grid; place-items: center; width: 84px; height: 84px; margin: 4px auto 0; border-radius: 24px; background: var(--accent); color: var(--on-accent); }
+[data-theme="light"] .tour-art, :root:not([data-theme]) .tour-art { box-shadow: inset 0 0 0 2px var(--ink), var(--lift); }
+.tour p { margin: 0; font-size: 16px; line-height: 1.5; color: var(--ink); }
+.tour p b { font-weight: 800; }
+.tour-dots { display: flex; justify-content: center; gap: 6px; }
+.tour-dots span { width: 8px; height: 8px; border-radius: 4px; background: var(--line-soft); transition: width .2s ease-out; }
+.tour-dots span.done { background: var(--muted); }
+.tour-dots span.current { width: 24px; background: var(--ink); }
+@media (prefers-reduced-motion: reduce) { .tour-dots span { transition: none; } }
+.tour-again { display: inline-flex; align-items: center; gap: 8px; margin: 12px 0; }

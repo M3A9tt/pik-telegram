@@ -28,6 +28,9 @@ export async function searchItems(db: DB, viewer: Member, filters: { serial?: st
       ORDER BY u.recorded_at DESC,u.seq DESC LIMIT 31 OFFSET $5
     )
     SELECT u.id,u.seq::text AS number,u.serial,u.tapped_at AS at,m.name AS operator,c.name AS counter,c.id AS "counterId",b.number AS batch,b.mode,
+      c.zone_id AS "zoneId",
+      (SELECT jsonb_build_object('status',w.status,'at',w.at,'by',wm.name) FROM defect_workflow w JOIN members wm ON wm.id=w.actor
+        WHERE w.defect_number=v.defect_number ORDER BY w.version DESC LIMIT 1) AS repair,
       b.deleted_at IS NOT NULL OR COALESCE(fix.total,0)<0 AS removed,
       (v.id IS NULL AND b.deleted_at IS NULL AND b.good>0 AND NOT COALESCE(fix."removedGood",false) AND
         ($2::boolean OR ($3::boolean AND u.actor=$4))) AS "canReport",

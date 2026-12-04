@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { ArrowLeft, UserRound } from 'lucide-react'
+import { ArrowLeft, GraduationCap, UserRound } from 'lucide-react'
 import { api, message } from '../lib/client'
 import { roles, type ProfileActivity, type ProfileView } from '../lib/types'
 
@@ -15,7 +15,7 @@ function dateTime(at: string) {
   return new Date(at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
 }
 
-export function Profile({ id, own, onBack }: { id: string; own: boolean; onBack: () => void }) {
+export function Profile({ id, own, onBack, onTour }: { id: string; own: boolean; onBack: () => void; onTour?: () => void }) {
   const [offset, setOffset] = useState(0)
   const [data, setData] = useState<ProfileView>()
   const [loading, setLoading] = useState(true)
@@ -50,6 +50,7 @@ export function Profile({ id, own, onBack }: { id: string; own: boolean; onBack:
           <span className="number-tag">{data.person.active ? roles[data.person.role] : 'Доступ закрыт'}</span>
         </div>
       </div>
+      {own && onTour && <button className="secondary tour-again" onClick={onTour}><GraduationCap size={18} /> Пройти обучение заново</button>}
       <div className="stats-grid">{stats?.map(([label, value]) =>
         <div className="stat card" key={label}><span>{label}</span><strong>{value.toLocaleString('ru-RU')}</strong></div>,
       )}</div>

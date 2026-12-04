@@ -13,6 +13,8 @@ import { ActionJournal, PickDefectTap } from './operations'
 import { Dialog } from './dialog'
 import { ShiftPanel } from './shifts'
 import { useZones } from './zones'
+import { PikMark, RatioBar } from './art'
+import { Tour, tourSeen } from './tour'
 import { browserPath } from '../lib/site'
 
 type Tab = 'count' | 'summary' | 'team' | 'profile'
@@ -62,6 +64,8 @@ export default function Home() {
   const [shift, setShift] = useState<ShiftState>()
   const [shiftError, setShiftError] = useState('')
   const [retrying, setRetrying] = useState(false)
+  const [tour, setTour] = useState<'required' | 'again'>()
+  const [undoable, setUndoable] = useState<{ id: string; counter: string; until: number }>()
   const [modal, setModal] = useState<'create' | 'countActions' | { edit: Counter } | { correction: CountEdit; counterId: string; kind: 'edit' | 'add' | 'fill' } | { item: string; batch: string; serial?: string } | { scan: string } | { closing: Batch } | { defectHistory: Counter }>()
   const [clock, setClock] = useState(() => Date.now())
   const zones = useZones()
@@ -393,9 +397,59 @@ export default function Home() {
     const tappedAt = Date.now()
     version.current++
     setClock(tappedAt)
-    persist([...queueRef.current, { id: crypto.randomUUID(), counter: counterId, batchId, batchNumber:view.batch.number, kind, tappedAt, itemId, report, closure, serial, modeVersion: view.batch.modeVersion }])
-    if (kind === 'unit') window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light')
+    const actionId = crypto.randomUUID()
+    persist([...queueRef.current, { id: actionId, counter: counterId, batchId, batchNumber:view.batch.number, kind, tappedAt, itemId, report, closure, serial, modeVersion: view.batch.modeVersion }])
+    if (kind === 'unit') {
+      window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light')
+      setUndoable({ id: actionId, counter: counterId, until: tappedAt + 5000 })
+    } else setUndoable(undefined)
     void drain()
+  }
+
+  // Обучение — каждому при первом входе после обновления (в автотестах только по явной просьбе).
+  useEffect(() => {
+    if (!user) return
+    const automated = navigator.webdriver && !(window as { __pikTour?: boolean }).__pikTour
+    if (!automated && !tourSeen(user.id)) setTour('required')
+  }, [user?.id])
+
+  // «Отменить» живёт 5 секунд после тапа: неотправленный тап просто убирается из очереди, отправленный — отменяется на сервере.
+  useEffect(() => {
+    if (!undoable) return
+    const timer = window.setTimeout(() => setUndoable(undefined), Math.max(0, undoable.until - Date.now()))
+    return () => clearTimeout(timer)
+  }, [undoable])
+
+  async function undoTap() {
+    const target = undoable
+    setUndoable(undefined)
+    if (!target) return
+    version.current++
+    try {
+      // Если запрос в полёте, даём очереди закончить отправку.
+      for (let wait = 0; wait < 40 && worker.current && queueRef.current.some(entry => entry.id === target.id); wait++) {
+        await new Promise(resolve => setTimeout(resolve, 250))
+      }
+
+      const queued = queueRef.current.find(entry => entry.id === target.id)
+      if (account && queued && !worker.current) {
+        worker.current = true
+        try {
+          await writes.current.get(queued.id)?.catch(() => undefined)
+          await completeAction(account, queued)
+          writes.current.delete(queued.id)
+          queueRef.current = queueRef.current.filter(entry => entry.id !== queued.id)
+          setQueue(queueRef.current)
+        } finally {
+          worker.current = false
+        }
+        notify({ text: 'Тап отменён.', tone: 'info' })
+        return
+      }
+      const state = await api<CountState>(`counters/${target.counter}/undo`, 'POST', { itemId: target.id })
+      setStates(current => ({ ...current, [target.counter]: state }))
+      notify({ text: 'Тап отменён.', tone: 'info' })
+    } catch (error) { notify({ text: message(error), tone: 'error' }) }
   }
 
   function requestClose(batch: Batch) {
@@ -455,6 +509,7 @@ export default function Home() {
   const correction = typeof modal === 'object' && 'correction' in modal ? modal : undefined
   const CorrectionEditor = correction?.kind === 'add' ? AddCountEditor : CountEditor
   return <div className="shell">
+    {tour && user && <Tour role={user.role} user={user.id} required={tour === 'required'} onClose={() => setTour(undefined)} />}
     {loadTelegramSdk && <Script src="https://telegram.org/js/telegram-web-app.js" strategy="afterInteractive" onReady={() => {
       const readyData = telegramLaunchData()
       const scheme = window.Telegram?.WebApp?.colorScheme
@@ -465,7 +520,7 @@ export default function Home() {
       else notifyTelegramReady(readyData)
     }} />}
     <header className="header">
-      <div className="brand"><span className="brand-icon"><ScanLine size={21} /></span><span>Пик</span></div>
+      <div className="brand"><span className="brand-icon"><PikMark size={21} /></span><span>Пик</span></div>
       {user && !fatal && <button className="operator operator-profile" aria-label="Открыть мой профиль" onClick={() => openProfile(user.id)}>
         <span aria-hidden>{user.name[0]?.toUpperCase()}</span><span className="profile-label"><b>{user.name}</b><small>{user.job}</small></span>
       </button>}
@@ -533,6 +588,7 @@ export default function Home() {
             <div className="score"><strong key={target === null ? batch.good : total} className="score-value">{(target === null ? batch.good : total).toLocaleString('ru-RU')}</strong>{target !== null && <span>/ {target.toLocaleString('ru-RU')}</span>}</div>
             <div className="score-label">{target !== null ? 'Всего в партии' : sets ? 'Годные комплекты в открытой партии' : 'Годные штуки в открытой партии'}</div>
             {target !== null && <progress value={Math.min(total, target)} max={target} aria-label="Готовность партии" />}
+            {target === null && <RatioBar good={batch.good} defects={batch.defects} unit={sets ? 'компл.' : 'шт'} />}
             {!paused && !full && target !== null && (batch.good > 0 || batch.defects > 0) &&
               <button className="close-partial" disabled={countBlocked || pendingHere} onClick={() => requestClose(batch)}>
                 <Layers3 size={16} /> Закрыть партию досрочно
@@ -569,13 +625,17 @@ export default function Home() {
         {tab === 'summary' && <SummaryPanel key={summaryDuplicate?.defectCode ?? summaryDuplicate?.itemId ?? 'summary'} user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} initialBatch={summaryBatch} initialDuplicate={summaryDuplicate} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
         {tab === 'team' && user.role === 'admin' && <Team user={user} onOpenProfile={openProfile} />}
         {tab === 'profile' && <>
-          <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} />
+          <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} onTour={() => setTour('again')} />
           {insideTelegram && user.role === 'viewer' && <BrowserLink className="link-button" />}
         </>}
       </main>
       <div className="dock">
         {tab === 'count' && batch && !full && !paused && requiresSerial && <div className="scan-reminder">
           <Barcode size={20} /> Для добавления нужны последние 7 цифр
+        </div>}
+        {tab === 'count' && undoable?.counter === counterId && <div className="undo-bar" aria-live="polite">
+          <span>+1 учтено</span>
+          <button aria-label="Отменить последний тап" onClick={() => void undoTap()}>Отменить</button>
         </div>}
         {tab === 'count' && batch && <div className="actions">
           <button className="defect-action" disabled={countBlocked || !batch.lastItem || batch.lastItemDefect || pendingClose}

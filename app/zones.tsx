@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { api, message } from '../lib/client'
+import { ZoneIcon } from './art'
 import { zoneKinds, type Zone, type ZoneKind, type ZoneStats } from '../lib/types'
 
 let cache: Promise<Zone[]> | undefined
@@ -86,7 +87,7 @@ export function ZonesAdmin() {
     <p>В итог цеха «Готово» идут позиции с типом «Выпуск» и «Тест». «Сборка — уходит на тест» в итог не входит, чтобы панели не считались дважды.</p>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="list">{zones.map(zone => <details className="card zone-row" key={zone.id}>
-      <summary><ZoneCode zone={zone} /><span><b>{zone.name}</b><small>{zoneKinds[zone.kind]}{zone.archived ? ' · скрыта' : ''}</small></span></summary>
+      <summary><ZoneIcon kind={zone.kind} size={20} /><ZoneCode zone={zone} /><span><b>{zone.name}</b><small>{zoneKinds[zone.kind]}{zone.archived ? ' · скрыта' : ''}</small></span></summary>
       <form className="form" onSubmit={event => { event.preventDefault(); void save(event.currentTarget, zone) }}>
         {fields(zone)}
         <label className="check"><input type="checkbox" name="archived" defaultChecked={zone.archived} /> Скрыть позицию</label>
@@ -110,7 +111,7 @@ function Tile({ zone, stats, repair, repairStats, final }: { zone: Zone; stats?:
   const minutes = Number.isFinite(quiet) ? Math.round(quiet / 60_000) : undefined
   const value = stats ? stats.good + stats.setsGood : 0
   return <article className={'zone-tile' + (silent ? ' zone-silent' : '') + (!stats?.people ? ' zone-empty' : '')} aria-label={zone.name}>
-    <div className="zone-tile-head"><ZoneCode zone={zone} /><b>{zone.name}</b>{final && <span className="zone-final">выпуск</span>}</div>
+    <div className="zone-tile-head"><ZoneIcon kind={zone.kind} /><ZoneCode zone={zone} /><b>{zone.name}</b>{final && <span className="zone-final">выпуск</span>}</div>
     <div className="zone-tile-body">
       <span className="zone-people" aria-label={`На смене: ${stats?.people ?? 0}`}>
         {stats?.people ? Array.from({ length: Math.min(stats.people, 12) }, (_, index) =>
@@ -165,7 +166,7 @@ export function ZoneMap({ stats, counters, totals }: { stats: ZoneStats[]; count
       const own = new Set(counters.filter(counter => counter.zone_id === zone.id).map(counter => counter.id))
       const items = totals.filter(item => own.has(item.id) && item.good + item.setsGood > 0)
       return <article className="card zone-intake" key={zone.id} aria-label={zone.name}>
-        <div className="zone-tile-head"><ZoneCode zone={zone} /><b>{zone.name} · приёмка</b>
+        <div className="zone-tile-head"><ZoneIcon kind="intake" /><ZoneCode zone={zone} /><b>{zone.name} · приёмка</b>
           <small>{byId.get(zone.id)?.people ? `на месте ${byId.get(zone.id)!.people}` : 'никого'}</small></div>
         {items.length ? <ul>{items.map(item => <li key={item.id}><span>{item.name}</span><b>{(item.good + item.setsGood).toLocaleString('ru-RU')}</b></li>)}</ul>
           : <p>{own.size ? 'За период ничего не принято.' : 'Нет счётчиков приёмки: создайте счётчик на позиции «Шлюз» для каждого вида поставки.'}</p>}

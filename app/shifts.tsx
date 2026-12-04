@@ -6,6 +6,7 @@ import { clockMinutes, duration, moscowAt, moscowDay, moscowMinutes, moscowWeekd
 import { counterModes, type Lunch, type Correction, type CorrectionReport, type CountValues, type Shift, type ShiftKind, type ShiftReport, type ShiftSchedule, type ShiftState } from '../lib/types'
 import { Dialog } from './dialog'
 import { useZones, workZones, ZoneCode } from './zones'
+import { ShiftArt, ZoneIcon } from './art'
 
 const time = (date: string) => new Date(date).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
 const dateTime = (date: string) => new Date(date).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
@@ -65,6 +66,7 @@ export function ShiftPanel({ state, clock, error, pending, onMark, onExtend, onM
   const title = active ? (resting ? 'Обед' : 'Смена идёт') : (last ? 'Смена завершена' : 'Смена не начата')
   const tone = resting ? ' on-break' : active ? ' shift-active' : state ? ' shift-inactive' : ''
   return <section className={'card shift-panel' + tone} aria-label="Моя смена">
+    {state && !active && !last && <ShiftArt />}
     <div className="shift-info">
       <div className="shift-title"><span className="shift-dot" aria-hidden /><b>{state ? title : 'Моя смена'}</b>
         {active && zone && <span className="shift-zone">{zone.name}</span>}</div>
@@ -72,7 +74,7 @@ export function ShiftPanel({ state, clock, error, pending, onMark, onExtend, onM
       {!state && !error && <small className="shift-note">Загружаем смену…</small>}
       {last && !backdate && <small className="shift-note">
         {active && resting ? `С ${time(resting.startedAt)} · ${duration(clock - Date.parse(resting.startedAt))}` :
-          active ? `С ${time(last.startedAt)} · в работе ${duration(times(last, clock).work)}` :
+          active ? `${zone ? zone.name + ' · ' : ''}с ${time(last.startedAt)} · ${duration(times(last, clock).work)}` :
             last.autoClosed ? `${time(last.startedAt)}–${time(last.endedAt!)} · закрыта по расписанию` :
               `Начало ${time(last.startedAt)} · Конец ${time(last.endedAt!)}`}
       </small>}
@@ -105,7 +107,7 @@ export function ShiftPanel({ state, clock, error, pending, onMark, onExtend, onM
       <p>Счётчики позиции будут первыми в списке, а мастер увидит вас на новом месте.</p>
       <div className="zone-choices">{zones.map(item => <button key={item.id} className={item.id === last?.zoneId ? 'zone-choice current' : 'zone-choice'}
         aria-pressed={item.id === last?.zoneId} onClick={() => { setMoving(false); void onMove(item.id) }}>
-        <ZoneCode zone={item} /><span>{item.name}</span></button>)}</div>
+        <ZoneIcon kind={item.kind} size={22} /><ZoneCode zone={item} /><span>{item.name}</span></button>)}</div>
     </Dialog>}
     {ending && plannedEnd !== undefined && <div className="shift-ending" role="status">
       <AlarmClock size={18} aria-hidden />

@@ -186,6 +186,29 @@ export async function ensureSerialAvailable(db: PoolClient, counterId: string, s
   }
 }
 
+/** Отмена своего последнего тапа: в течение двух минут, пока партия открыта и тап ни к чему не привязан (брак, правки). */
+export async function undoTap(db: PoolClient, counterId: string, actor: Member, itemId: string) {
+  await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor.id])
+  await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [counterId])
+  if ((await db.query('SELECT 1 FROM undone_taps WHERE id=$1 AND actor=$2', [itemId, actor.id])).rowCount) return
+  const tap = (await db.query<{ batch_id: string; serial: string | null; tapped_at: Date; recorded_at: Date; last: boolean }>(`
+    SELECT e.batch_id, e.serial, e.tapped_at, e.recorded_at,
+      e.seq = (SELECT max(seq) FROM events WHERE batch_id = e.batch_id) AS last
+    FROM events e JOIN batches b ON b.id = e.batch_id
+    WHERE e.id=$1 AND e.actor=$2 AND e.kind='unit' AND b.counter_id=$3 AND b.closed_at IS NULL AND b.deleted_at IS NULL`,
+    [itemId, actor.id, counterId])).rows[0]
+  if (!tap) throw new HttpError(409, 'Этот тап уже нельзя отменить: партия закрыта или тап не ваш.')
+  if (Date.now() - tap.recorded_at.getTime() > 120_000) throw new HttpError(409, 'Отменить можно только в первые две минуты. Дальше — через правку подсчёта.')
+  if (!tap.last) throw new HttpError(409, 'После этого тапа уже были другие. Исправьте через правку подсчёта.')
+  const linked = await db.query(`SELECT 1 FROM events WHERE item_id=$1 UNION ALL SELECT 1 FROM item_serial_edits WHERE item_id=$1
+    UNION ALL SELECT 1 FROM count_correction_entries WHERE source_id=$1 LIMIT 1`, [itemId])
+  if (linked.rowCount) throw new HttpError(409, 'К тапу уже привязан брак или правка. Исправьте через правку подсчёта.')
+  await db.query('INSERT INTO undone_taps (id, actor, batch_id, serial, tapped_at) VALUES ($1,$2,$3,$4,$5)',
+    [itemId, actor.id, tap.batch_id, tap.serial, tap.tapped_at])
+  await db.query('DELETE FROM events WHERE id=$1', [itemId])
+  await db.query('UPDATE batches SET good = good - 1 WHERE id=$1', [tap.batch_id])
+}
+
 export async function record(db: PoolClient, counterId: string, actor: Member, action: Action) {
   // A tap and a shift transition by the same operator must agree about the break boundary.
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor.id])
@@ -197,6 +220,7 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
   const prior = (await db.query(`SELECT e.actor, e.batch_id, e.kind, e.item_id, e.serial, e.defect_number, b.counter_id, b.close_defect_note,
     (SELECT previous_serial FROM item_serial_edits WHERE item_id=COALESCE(e.item_id,e.id) ORDER BY id LIMIT 1) AS original_serial
     FROM events e JOIN batches b ON b.id = e.batch_id WHERE e.id = $1`, [action.id])).rows[0]
+  if (!prior && (await db.query('SELECT 1 FROM undone_taps WHERE id=$1 AND actor=$2', [action.id, actor.id])).rowCount) return undefined
   if (prior) {
     if (prior.counter_id !== counterId || prior.actor !== actor.id || prior.batch_id !== action.batchId ||
         prior.kind !== action.kind || prior.item_id !== (action.itemId ?? null) ||
