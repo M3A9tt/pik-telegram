@@ -618,7 +618,7 @@ export default function Home() {
             {view.counterTotals && <TotalsRow title="За всё время" onOpen={() => openSerials()} counts={view.counterTotals} sets={sets} byBatch={target !== null} />}
             {sets && <button type="button" className="close-partial" onClick={() => {
               setSummaryDuplicate(undefined); setSummaryBatch(undefined); setSummaryView('pallet-create'); setTab('summary')
-            }}><Package size={17} aria-hidden /> Палет</button>}
+            }}><Package size={17} aria-hidden /> {view.nextPalletNumber ? `Следующий палет №${view.nextPalletNumber}` : 'Палет'}</button>}
           </div>
           <div className={target === null ? "time-grid single" : "time-grid"}>
             <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} breaks={breaks} paused={paused} />

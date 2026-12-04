@@ -2776,6 +2776,10 @@ test('палет собирает только выбранные годные �
   const actor = Date.now()
   await enroll(page.context(), admin.request, actor, 'operator', 'Оператор палета')
   await shiftOn(page.request)
+  // Run the production example without creating 186 synthetic pallets.
+  const numbers = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  try { await numbers.query("SELECT setval('pallets_number_seq', 187, false)") }
+  finally { await numbers.end() }
   const createCounter = async (label: string, mode: 'set' | 'piece') => {
     const response = await page.request.post('/api/counters', { data: { name: label + ' ' + actor, mode, target: null } })
     expect(response.ok(), await response.text()).toBeTruthy()
@@ -2814,21 +2818,31 @@ test('палет собирает только выбранные годные �
 
   await page.goto('/')
   await page.locator('.counter-select select').selectOption(counter.id)
-  await page.getByRole('button', { name: 'Палет', exact: true }).click()
+  await page.getByRole('button', { name: 'Следующий палет №187', exact: true }).click()
   const palletView = page.getByRole('region', { name: 'Палеты' })
+  await expect(palletView.getByRole('heading', { name: 'Собрать палет №187' })).toBeVisible()
   await expect(palletView.getByLabel('Счётчик палетов')).toHaveValue(counter.id)
   await expect(palletView.getByRole('checkbox')).toHaveCount(4)
   await expect(palletView.getByText('BAD-' + actor)).toHaveCount(0)
   await palletView.getByRole('checkbox', { name: 'Все на этой странице' }).check()
   await palletView.getByRole('checkbox', { name: 'PALLET-' + actor }).uncheck()
   await palletView.getByRole('button', { name: 'Собрать палет · 2 компл.' }).click()
+  await expect(palletView.getByRole('heading', { name: 'Палет №187' })).toBeVisible()
   await expect(palletView.getByRole('status')).toContainText('Итоги подсчёта не изменились')
   await expect(palletView.getByRole('listitem')).toHaveCount(2)
   await expect(palletView.getByText('Без серийника')).toHaveCount(2)
   expect((await getState()).counterTotals).toEqual(totals)
   expect((await page.request.post('/api/pallets', { data: { counter: counter.id, items: [first] } })).status()).toBe(409)
 
+  expect((await getState()).nextPalletNumber).toBe('188')
+  // An old preview on a second counter must not save under an unexpected number.
+  const stale = await page.request.post('/api/pallets', {
+    data: { counter: other.id, items: [wrongCounter], expectedNumber: '187' },
+  })
+  expect(stale.status()).toBe(409)
+  expect((await stale.json()).error).toContain('Номер палета изменился')
   await page.getByRole('button', { name: 'Подсчёт', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Следующий палет №188', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Сводка', exact: true }).click()
   await page.getByRole('button', { name: 'Палеты', exact: true }).click()
   const card = palletView.getByRole('button', { name: /Палет №.*Поддоны/ })
@@ -2838,6 +2852,7 @@ test('палет собирает только выбранные годные �
   await page.getByRole('dialog').getByRole('button', { name: 'Расформировать', exact: true }).click()
   await expect(palletView.getByRole('status')).toContainText('Комплекты остались в подсчёте')
   expect((await getState()).counterTotals).toEqual(totals)
+  expect((await getState()).nextPalletNumber).toBe('188')
   const candidates = async () => (await page.request.get('/api/pallets/candidates?counter=' + counter.id)).json()
   expect((await candidates()).entries.map((entry: { id: string }) => entry.id)).toEqual([third, second, first])
   const concurrent = await Promise.all([0, 1].map(() => page.request.post('/api/pallets', {
@@ -2845,6 +2860,8 @@ test('палет собирает только выбранные годные �
   })))
   expect(concurrent.map(response => response.status()).sort()).toEqual([201, 409])
   const saved = await concurrent.find(response => response.ok())!.json()
+  expect(saved.number).toBe('188')
+  expect((await getState()).nextPalletNumber).toBe('189')
 
   const observer = await browser.newContext()
   await enroll(observer, admin.request, actor + 1, 'viewer', 'Смотрит палеты')

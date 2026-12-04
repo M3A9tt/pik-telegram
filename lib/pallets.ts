@@ -1,6 +1,10 @@
 import type { PoolClient } from 'pg'
-import { HttpError } from './db'
+import { HttpError, nextPalletNumberSql } from './db'
 import type { Member, Pallet, PalletMember, PalletSet } from './types'
+
+async function nextPalletNumber(db: DB) {
+  return (await db.query<{ number: string }>(`SELECT ${nextPalletNumberSql} AS number`)).rows[0].number
+}
 
 type DB = Pick<PoolClient, 'query'>
 
@@ -31,7 +35,7 @@ export async function palletCandidates(db: DB, viewer: Member, counter: string, 
     ${candidates} AND ($4::bigint IS NULL OR e.seq<$4)
     ORDER BY e.seq DESC LIMIT 31
   `, [counter, viewer.role==='admin', viewer.id, before ?? null])
-  return { entries: rows.slice(0,30), next: rows.length>30 ? rows[29].recordNumber : null }
+  return { entries: rows.slice(0,30), next: rows.length>30 ? rows[29].recordNumber : null, nextNumber: await nextPalletNumber(db) }
 }
 
 const header = `SELECT p.id,p.number::text,c.name AS counter,m.name AS creator,p.created_at AS at,
@@ -65,7 +69,7 @@ export async function palletContents(db: DB, viewer: Member, pallet: string) {
   return { info, entries }
 }
 
-export async function createPallet(db: PoolClient, editor: Member, counter: string, ids: string[]) {
+export async function createPallet(db: PoolClient, editor: Member, counter: string, ids: string[], expectedNumber?: string) {
   // Serialize with taps, undo, corrections and competing pallet requests on the counter.
   const locked = await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [counter])
   if (!locked.rowCount) throw new HttpError(404, 'Счётчик не найден.')
@@ -74,6 +78,12 @@ export async function createPallet(db: PoolClient, editor: Member, counter: stri
   `, [counter, editor.role==='admin', editor.id, ids])
   if (chosen.rows.length !== ids.length) {
     throw new HttpError(409, 'Один из комплектов уже в палете, снят с учёта или недоступен. Обновите список.')
+  }
+  // Pallet numbers are shared across counters. Never save under a different number
+  // than the operator just saw, even when two counters pack at the same time.
+  await db.query('SELECT pg_advisory_xact_lock(741060120)')
+  if (expectedNumber !== undefined && expectedNumber !== await nextPalletNumber(db)) {
+    throw new HttpError(409, 'Номер палета изменился. Проверьте новый номер перед сборкой.')
   }
   const { rows: [pallet] } = await db.query<{ id: string; number: string }>(
     'INSERT INTO pallets(counter_id,created_by) VALUES($1,$2) RETURNING id,number::text', [counter,editor.id])

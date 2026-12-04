@@ -248,10 +248,10 @@ async function handle(request: NextRequest, context: Context) {
       return json(await palletCandidates(db, user, counter, before))
     }
     if (route === 'pallets' && method === 'POST') {
-      const { counter, items } = z.object({ counter: id, items: z.array(id).min(1).max(500)
+      const { counter, items, expectedNumber } = z.object({ counter: id, expectedNumber: pageNumber.optional(), items: z.array(id).min(1).max(500)
         .refine(items => new Set(items.map(item => item.toLowerCase())).size === items.length) }).parse(await body(request))
       return json(await transaction(async client =>
-        createPallet(client, allow(await member(client, identity.id, true), 'operator'), counter, items)), 201)
+        createPallet(client, allow(await member(client, identity.id, true), 'operator'), counter, items, expectedNumber)), 201)
     }
     if (path[0] === 'pallets' && path.length === 2 && method === 'GET') {
       return json(await palletContents(db, user, id.parse(path[1])))

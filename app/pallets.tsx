@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { ArrowLeft, ChevronRight, Package, Plus, RotateCw } from 'lucide-react'
-import { api, message } from '../lib/client'
+import { api, ApiError, message } from '../lib/client'
 import type { Counter, Pallet, PalletMember, PalletSet } from '../lib/types'
 import { Dialog } from './dialog'
 
@@ -10,6 +10,7 @@ const time = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', 
 const states = { good: 'Годно', defect: 'Брак', removed: 'Снят с учёта' }
 const limit = 500
 type Data<T> = { entries: T[]; next: string | null }
+type SetData = Data<PalletSet> & { nextNumber: string }
 type Contents = { info: Pallet; entries: PalletMember[] }
 
 export function Pallets({ counters, initialCounter, startCreating, canCreate, onBack }: {
@@ -27,7 +28,7 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [revision, setRevision] = useState(0)
-  const [data, setData] = useState<{ key: string; sets?: Data<PalletSet>; pallets?: Data<Pallet>; contents?: Contents; error?: string }>()
+  const [data, setData] = useState<{ key: string; sets?: SetData; pallets?: Data<Pallet>; contents?: Contents; error?: string }>()
   const before = pages.at(-1)
   const key = JSON.stringify([creating, counter, before, activePallet, revision])
   const loaded = data?.key === key ? data : undefined
@@ -37,7 +38,7 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
     const params = new URLSearchParams()
     if (counter) params.set('counter', counter)
     if (before) params.set('before', before)
-    const result = creating ? api<Data<PalletSet>>('pallets/candidates?' + params).then(sets => ({ sets }))
+    const result = creating ? api<SetData>('pallets/candidates?' + params).then(sets => ({ sets }))
       : activePallet ? api<Contents>('pallets/' + activePallet).then(contents => ({ contents }))
         : api<Data<Pallet>>('pallets?' + params).then(pallets => ({ pallets }))
     void result.then(body => { if (current) setData({ key, ...body }) },
@@ -54,14 +55,17 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
     setRevision(value => value + 1)
   }
   async function save() {
-    if (busy || !selection.size || !counter) return
+    if (busy || !selection.size || !counter || !loaded?.sets) return
     setBusy(true); setError(''); setNotice('')
     try {
-      const result = await api<{ id: string; number: string }>('pallets', 'POST', { counter, items: [...selection] })
+      const result = await api<{ id: string; number: string }>('pallets', 'POST', { counter, items: [...selection], expectedNumber: loaded.sets.nextNumber })
       showList()
       setActivePallet(result.id)
       setNotice('Палет №' + result.number + ' создан. Итоги подсчёта не изменились.')
-    } catch (reason) { setError(message(reason)) }
+    } catch (reason) {
+      setError(message(reason))
+      if (reason instanceof ApiError && reason.status === 409) setRevision(value => value + 1)
+    }
     finally { setBusy(false) }
   }
   async function release() {
@@ -78,7 +82,7 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
   const rows = loaded?.sets?.entries ?? []
   const allSelected = rows.length > 0 && rows.every(item => selection.has(item.id))
   const next = loaded?.sets?.next ?? loaded?.pallets?.next
-  const heading = creating ? 'Собрать палет' : loaded?.contents ? 'Палет №' + loaded.contents.info.number : 'Палеты'
+  const heading = creating ? 'Собрать палет' + (loaded?.sets?.nextNumber ? ' №' + loaded.sets.nextNumber : '') : loaded?.contents ? 'Палет №' + loaded.contents.info.number : 'Палеты'
   return <section className="serial-register pallets-view" aria-label="Палеты">
     <header className="serial-register-heading">
       <button type="button" className="serial-back" disabled={busy} onClick={() => {
@@ -157,7 +161,7 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
       <button type="button" className="secondary" aria-label="Обновить свободные комплекты" disabled={busy} onClick={() => {
         setPages([]); setSelection(new Set()); setError(''); setRevision(value => value + 1)
       }}><RotateCw size={18} aria-hidden /></button>
-      <button type="button" className="primary" disabled={!selection.size || busy} onClick={() => void save()}>
+      <button type="button" className="primary" disabled={!selection.size || busy || !loaded?.sets} onClick={() => void save()}>
         {busy ? 'Сохраняем…' : 'Собрать палет' + (selection.size ? ' · ' + selection.size + ' компл.' : '')}
       </button>
     </div>}
