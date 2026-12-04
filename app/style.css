@@ -390,3 +390,6 @@ h1 { font-size: 30px; margin-bottom: 12px; }
 .workshop-metric dd { margin: 0; font-size: clamp(20px, 6vw, 29px); line-height: 1.15; font-weight: 750; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .workshop-headline > p { margin: 10px 0 0; }
 .workshop-subscription { margin-top: 20px; }
+
+.quick-count { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; grid-column: 1 / -1; order: 3; }
+.quick-count > button { min-height: 44px; font-size: 15px; font-weight: 750; }

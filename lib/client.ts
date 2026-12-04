@@ -46,9 +46,9 @@ export class ApiError extends Error {
   constructor(public status: number, message: string, public telegramAppUrl?: string, public duplicate?: DuplicateItem) { super(message) }
 }
 
-export async function api<T>(path: string, method = 'GET', data?: unknown, timeout = 12000): Promise<T> {
+export async function api<T>(path: string, method = 'GET', data?: unknown, timeout = 12000, keepalive = false): Promise<T> {
   const result = await fetch('/api/' + path, {
-    method, cache: 'no-store', signal: AbortSignal.timeout(timeout),
+    method, cache: 'no-store', keepalive, signal: AbortSignal.timeout(timeout),
     ...(data !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
   })
   const payload = await result.json()
@@ -56,7 +56,7 @@ export async function api<T>(path: string, method = 'GET', data?: unknown, timeo
   return payload
 }
 
-type CounterEntry = Action & { counter: string; batchNumber?: number }
+type CounterEntry = Action & { counter: string; batchNumber?: number; extraUnitIds?: string[] }
 export type Queued = CounterEntry | ShiftAction
 
 export function onBreak(state: ShiftState | undefined) {
@@ -87,11 +87,12 @@ export function projected(base: CountState, queue: Queued[], counter: string) {
   for (const event of queue) {
     if (!('counter' in event) || event.counter !== counter || event.batchId !== state.batch.id || (event.modeVersion ?? 0) !== state.batch.modeVersion) continue
     if (event.kind === 'unit') {
-      state.batch.good++
-      state.batch.lastItem = event.id
+      const units = 1 + (event.extraUnitIds?.length ?? 0)
+      state.batch.good += units
+      state.batch.lastItem = event.extraUnitIds?.at(-1) ?? event.id
       state.batch.lastItemDefect = false
       state.batch.lastItemSerial = event.serial ?? null
-      state.unit = [new Date(event.tappedAt).toISOString(), ...state.unit].slice(0, 2)
+      state.unit = [...Array(Math.min(units, 2)).fill(new Date(event.tappedAt).toISOString()), ...state.unit].slice(0, 2)
     }
     if (event.kind === 'defect' && state.batch.good > 0) {
       state.batch.good--

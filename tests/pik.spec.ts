@@ -2908,3 +2908,95 @@ test('палет собирает только выбранные годные �
   await observer.close()
   await admin.close()
 })
+
+test('быстрый подсчёт записывает отдельные экземпляры, переживает выход и не переполняет партию', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Быстрый подсчёт')
+  await shiftOn(page.request)
+  const create = async (label: string, scanReminder = false) => {
+    const res = await page.request.post('/api/counters', { data: { name: label + ' ' + actor, target: 12, scanReminder } })
+    expect(res.ok(), await res.text()).toBeTruthy()
+    return await res.json() as Counter
+  }
+  const counter = await create('Быстрые партии')
+  const serial = await create('Серийный подсчёт', true)
+  const path = '/api/counters/' + counter.id
+  const get = async () => await (await page.request.get(path)).json() as CountState
+  const { batch } = await get()
+  const group = page.getByRole('group', { name: 'Быстрый подсчёт' })
+  const five = group.getByRole('button', { name: '+5', exact: true })
+  const ten = group.getByRole('button', { name: '+10', exact: true })
+  await page.goto('/')
+  const select = page.locator('.counter-select select')
+  await select.selectOption(serial.id)
+  await expect(page.getByRole('button', { name: /1 штука/ })).toContainText('7 цифр')
+  await expect(group).toHaveCount(0)
+  await select.selectOption(counter.id)
+  await expect(ten).toBeEnabled()
+
+  // Force the request to stay in flight until the mini-app page has been left.
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  const blocker = await db.connect()
+  let sent
+  try {
+    await blocker.query('BEGIN')
+    await blocker.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [counter.id])
+    const request = page.waitForRequest(r => r.url().endsWith(path + '/quick-add') && r.method() === 'POST')
+    await ten.click()
+    sent = (await request).postDataJSON()
+    expect(sent.ids).toHaveLength(10)
+    await page.goto('/connection')
+  } finally {
+    await blocker.query('ROLLBACK')
+    blocker.release()
+    await db.end()
+  }
+  await expect.poll(async () => (await get()).batch.good).toBe(10)
+  const verify = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  try {
+    const records = await verify.query("SELECT id FROM events WHERE batch_id=$1 AND kind='unit' ORDER BY seq", [batch.id])
+    expect(records.rows.map(row => row.id)).toEqual(sent.ids)
+  } finally { await verify.end() }
+  const replay = await page.request.post(path + '/quick-add', { data: sent })
+  expect(replay.ok(), await replay.text()).toBeTruthy()
+  expect(((await replay.json()) as CountState).batch.good).toBe(10)
+
+  await page.goto('/')
+  await expect(five).toBeDisabled()
+  await expect(ten).toBeDisabled()
+  const overflow = await page.request.post(path + '/quick-add', { data: {
+    ids: Array.from({ length: 5 }, () => randomUUID()),
+    batchId: batch.id, modeVersion: batch.modeVersion, tappedAt: Date.now(),
+  } })
+  expect(overflow.status()).toBe(409)
+  expect((await get()).batch.good).toBe(10)
+
+  const undo = await page.request.post(path + '/quick-undo', { data: { ids: sent.ids } })
+  expect(undo.ok(), await undo.text()).toBeTruthy()
+  expect(((await undo.json()) as CountState).batch.good).toBe(0)
+  const retryAfterUndo = await page.request.post(path + '/quick-add', { data: sent })
+  expect(retryAfterUndo.ok(), await retryAfterUndo.text()).toBeTruthy()
+  expect(((await retryAfterUndo.json()) as CountState).batch.good).toBe(0)
+
+  await page.reload()
+  await expect(five).toBeEnabled()
+  const context = page.context()
+  await context.setOffline(true)
+  try {
+    await five.click()
+    await expect(page.locator('.score strong')).toHaveText('5')
+    await expect(page.locator('.pending')).toBeVisible()
+  } finally {
+    // Closing a WebView is not the same as merely restoring its connection.
+    await page.close()
+    await context.setOffline(false)
+  }
+  const reopened = await context.newPage()
+  await reopened.goto('/')
+  await expect(reopened.locator('.score strong')).toHaveText('5')
+  await expect.poll(async () => (await (await reopened.request.get(path)).json() as CountState).batch.good).toBe(5)
+  await expect(reopened.locator('.pending')).toHaveCount(0)
+  await admin.close()
+})

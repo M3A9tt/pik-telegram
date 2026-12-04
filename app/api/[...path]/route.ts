@@ -399,6 +399,29 @@ async function handle(request: NextRequest, context: Context) {
       return json(await countState(db, id.parse(path[1]), user))
     }
 
+    if (path[0] === 'counters' && path.length === 3 && (path[2] === 'quick-add' || path[2] === 'quick-undo') && method === 'POST') {
+      const counter = id.parse(path[1])
+      const ids = z.array(id)
+        .refine(items => (items.length === 5 || items.length === 10) &&
+          new Set(items.map(item => item.toLowerCase())).size === items.length)
+      if (path[2] === 'quick-add') {
+        const input = z.object({ ids, batchId: id, tappedAt: tapTime, modeVersion }).parse(await body(request))
+        await transaction(async client => {
+          const operator = allow(await member(client, identity.id, true), 'operator')
+          for (const id of input.ids) await record(client, counter, operator, {
+            id, batchId: input.batchId, kind: 'unit', tappedAt: input.tappedAt, modeVersion: input.modeVersion,
+          })
+        })
+      } else {
+        const input = z.object({ ids }).parse(await body(request))
+        await transaction(async client => {
+          const operator = allow(await member(client, identity.id, true), 'operator')
+          for (const id of input.ids.toReversed()) await undoTap(client, counter, operator, id)
+        })
+      }
+      return json(await countState(db, counter, user))
+    }
+
     if (path[0] === 'counters' && path.length === 3 && path[2] === 'actions' && method === 'POST') {
       const counter = id.parse(path[1])
       const input = action.parse(await body(request))

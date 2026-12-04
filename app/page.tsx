@@ -66,7 +66,7 @@ export default function Home() {
   const [shiftError, setShiftError] = useState('')
   const [retrying, setRetrying] = useState(false)
   const [tour, setTour] = useState<'required' | 'again'>()
-  const [undoable, setUndoable] = useState<{ id: string; counter: string; until: number }>()
+  const [undoable, setUndoable] = useState<{ id: string; counter: string; until: number; extraUnitIds?: string[] }>()
   const [modal, setModal] = useState<'create' | 'countActions' | { edit: Counter } | { correction: CountEdit; counterId: string; kind: 'edit' | 'add' | 'fill' } | { item: string; batch: string; serial?: string } | { scan: string } | { closing: Batch } | { defectHistory: Counter }>()
   const [clock, setClock] = useState(() => Date.now())
   const zones = useZones()
@@ -193,12 +193,17 @@ export default function Home() {
   const persist = useCallback((pending: Queued[]) => {
     if (!account) return
     const entry = pending[pending.length-1]
-    const saving = saveAction(account,entry)
+    // Keep an immediate backup until the asynchronous IndexedDB transaction commits.
+    const backup = storeKey ? storeKey + entry.id : undefined
+    try { if (backup) localStorage.setItem(backup, JSON.stringify(entry)) } catch {}
+    const saving = saveAction(account, entry).then(() => {
+      try { if (backup) localStorage.removeItem(backup) } catch {}
+    })
     writes.current.set(entry.id,saving)
     void saving.catch(() => notify({ text:'Не удалось сохранить действие на устройстве.',tone:'error' }))
     queueRef.current = pending
     setQueue(pending)
-  }, [account])
+  }, [account, storeKey])
 
   const drain = useCallback(async () => {
     if (!account || !queueReady || user?.role === 'viewer' || worker.current || !queueRef.current.length) return
@@ -218,12 +223,17 @@ export default function Home() {
         revision.current++
         try {
           if ('counter' in entry) {
-            const { counter: target, batchNumber: _batchNumber, ...action } = entry
-            const state = await api<CountState & { defectCode?: string }>(`counters/${target}/actions`, 'POST', action)
+            const { counter: target, batchNumber: _batchNumber, extraUnitIds, ...action } = entry
+            const endpoint = extraUnitIds ? 'quick-add' : 'actions'
+            const payload = extraUnitIds ? {
+              ids: [action.id, ...extraUnitIds], batchId: action.batchId, tappedAt: action.tappedAt,
+              modeVersion: action.modeVersion,
+            } : action
+            const state = await api<CountState & { defectCode?: string }>(`counters/${target}/${endpoint}`, 'POST', payload, 12000, true)
             if (state.defectCode) setRecentDefect({ counter: target, code: state.defectCode })
             setStates(current => ({ ...current, [target]: state }))
           } else {
-            setShift(await api<ShiftState>('shift/actions', 'POST', entry))
+            setShift(await api<ShiftState>('shift/actions', 'POST', entry, 12000, true))
             setShiftError('')
           }
         } catch (error) {
@@ -260,6 +270,7 @@ export default function Home() {
           const rejectedEntry = { entry,reason,acknowledged:false }
           setRejected(current=>[rejectedEntry,...current.filter(value=>value.entry.id!==entry.id)])
         }
+        try { if (storeKey) localStorage.removeItem(storeKey + entry.id) } catch {}
         writes.current.delete(entry.id)
         queueRef.current = queueRef.current.slice(1)
         setQueue(queueRef.current)
@@ -272,13 +283,20 @@ export default function Home() {
         text: failures.length === 1 ? failures[0] : `Не сохранено действий: ${failures.length}. ${failures[0]}`, tone: 'error',
       })
     }
-  }, [account, queueReady, refresh, user?.role])
+  }, [account, queueReady, refresh, storeKey, user?.role])
 
   useEffect(() => {
     void drain()
     const timer = window.setInterval(drain, 3000)
     window.addEventListener('online', drain)
-    return () => { clearInterval(timer); window.removeEventListener('online', drain) }
+    window.addEventListener('pagehide', drain)
+    document.addEventListener('visibilitychange', drain)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('online', drain)
+      window.removeEventListener('pagehide', drain)
+      document.removeEventListener('visibilitychange', drain)
+    }
   }, [drain])
 
   function openSerials(shiftId?: string) {
@@ -387,30 +405,31 @@ export default function Home() {
     try { if (storeKey) localStorage.setItem(storeKey + 'selected', id) } catch {}
   }
 
-  function add(kind: Kind, batchId: string, itemId?: string, report?: DefectDetails, closure?: BatchClosure, serial?: string) {
+  function add(kind: Kind, batchId: string, itemId?: string, report?: DefectDetails, closure?: BatchClosure, serial?: string, amount: 1 | 5 | 10 = 1) {
     if (!queueReady || !counterId || !states[counterId] || !shift || !user || onBreak(projectShift(shift, queueRef.current, user)) ||
       projectShift(shift, queueRef.current, user).last?.endedAt !== null) return
     const view = projected(states[counterId], queueRef.current, counterId)
     const pendingClose = queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId && entry.kind === 'close')
     if (pendingClose || view.batch.id !== batchId) return
-    if (kind === 'unit' && view.batch.target !== null && view.batch.good + view.batch.defects >= view.batch.target) return
+    if (kind === 'unit' && view.batch.target !== null && view.batch.good + view.batch.defects + amount > view.batch.target) return
     if (kind === 'defect' && (view.batch.lastItem !== itemId || view.batch.lastItemDefect)) {
       notify({ text: 'Последняя штука изменилась. Откройте подтверждение снова.', tone: 'error' })
       return
     }
     if (kind === 'close' && queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId)) return
     if (kind === 'unit' && view.batch.mode !== 'set' && view.scanReminder && !serial) {
-      setModal({ scan: batchId })
+      if (amount === 1) setModal({ scan: batchId })
       return
     }
     const tappedAt = Date.now()
     version.current++
     setClock(tappedAt)
     const actionId = crypto.randomUUID()
-    persist([...queueRef.current, { id: actionId, counter: counterId, batchId, batchNumber:view.batch.number, kind, tappedAt, itemId, report, closure, serial, modeVersion: view.batch.modeVersion }])
+    const extraUnitIds = amount > 1 ? Array.from({ length: amount - 1 }, () => crypto.randomUUID()) : undefined
+    persist([...queueRef.current, { id: actionId, counter: counterId, batchId, batchNumber:view.batch.number, kind, tappedAt, itemId, report, closure, serial, modeVersion: view.batch.modeVersion, extraUnitIds }])
     if (kind === 'unit') {
       window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light')
-      setUndoable({ id: actionId, counter: counterId, until: tappedAt + 5000 })
+      setUndoable({ id: actionId, counter: counterId, until: tappedAt + 5000, extraUnitIds })
     } else setUndoable(undefined)
     void drain()
   }
@@ -446,6 +465,7 @@ export default function Home() {
         try {
           await writes.current.get(queued.id)?.catch(() => undefined)
           await completeAction(account, queued)
+          try { if (storeKey) localStorage.removeItem(storeKey + queued.id) } catch {}
           writes.current.delete(queued.id)
           queueRef.current = queueRef.current.filter(entry => entry.id !== queued.id)
           setQueue(queueRef.current)
@@ -455,7 +475,9 @@ export default function Home() {
         notify({ text: 'Тап отменён.', tone: 'info' })
         return
       }
-      const state = await api<CountState>(`counters/${target.counter}/undo`, 'POST', { itemId: target.id })
+      const endpoint = target.extraUnitIds ? 'quick-undo' : 'undo'
+      const payload = target.extraUnitIds ? { ids: [target.id, ...target.extraUnitIds] } : { itemId: target.id }
+      const state = await api<CountState>(`counters/${target.counter}/${endpoint}`, 'POST', payload)
       setStates(current => ({ ...current, [target.counter]: state }))
       notify({ text: 'Тап отменён.', tone: 'info' })
     } catch (error) { notify({ text: message(error), tone: 'error' }) }
@@ -649,8 +671,8 @@ export default function Home() {
         {tab === 'count' && batch && !full && !paused && requiresSerial && <div className="scan-reminder">
           <Barcode size={20} /> Для добавления нужны последние 7 цифр
         </div>}
-        {tab === 'count' && undoable?.counter === counterId && <div className="undo-bar" aria-live="polite">
-          <span>+1 учтено</span>
+        {tab === 'count' && undoable && undoable.counter === counterId && <div className="undo-bar" aria-live="polite">
+          <span>+{1 + (undoable.extraUnitIds?.length ?? 0)} учтено</span>
           <button aria-label="Отменить последний тап" onClick={() => void undoTap()}>Отменить</button>
         </div>}
         {tab === 'count' && batch && <div className="actions">
@@ -666,6 +688,11 @@ export default function Home() {
               <span className="tap-main"><Plus size={26} />{sets ? '1 комплект' : '1 штука'}</span>
               {requiresSerial && <small className="tap-hint">сканировать или ввести 7 цифр</small>}
             </button>}
+          {!requiresSerial && !full && shiftOpen && !paused && <div className="quick-count" role="group" aria-label="Быстрый подсчёт">
+            {([5, 10] as const).map(amount => <button key={amount} className="secondary"
+              disabled={countBlocked || pendingClose || (target !== null && total + amount > target)}
+              onClick={() => add('unit', batch.id, undefined, undefined, undefined, undefined, amount)}>+{amount}</button>)}
+          </div>}
         </div>}
         <nav aria-label="Разделы">
           {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => { setSummaryDuplicate(undefined); setTab('count') }}><ScanLine size={21} />Подсчёт</button>}
