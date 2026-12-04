@@ -24,7 +24,7 @@ export type LastAddition = Pick<Member, 'name' | 'job'> & { at: string }
 export type CounterTotals = { closed: number; pieces: CountTotals; sets: CountTotals }
 export type ShiftCounts = CounterTotals & { shiftId: string }
 export type CountState = {
-  batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; counterTotals: CounterTotals; shiftTotals?: ShiftCounts; nextPalletNumber?: string
+  batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; counterTotals: CounterTotals; shiftTotals?: ShiftCounts; nextPalletNumber?: string; pendingPalletSets?: number
 }
 export type HistoryItem = {
   id: string; counterId: string; number: number; label: string; target: number; counterName: string

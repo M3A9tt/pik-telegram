@@ -2811,6 +2811,7 @@ test('палет собирает только выбранные годные �
   } })
   expect(mark.ok(), await mark.text()).toBeTruthy()
   const totals = (await getState()).counterTotals
+  expect((await getState()).pendingPalletSets).toBe(3)
   for (const items of [[first, first], [bad], [wrongCounter], [randomUUID()]]) {
     const result = await page.request.post('/api/pallets', { data: { counter: counter.id, items } })
     expect(result.status()).toBe(items.length > 1 ? 400 : 409)
@@ -2818,6 +2819,7 @@ test('палет собирает только выбранные годные �
 
   await page.goto('/')
   await page.locator('.counter-select select').selectOption(counter.id)
+  await expect(page.getByText('Сейчас в палете: 3 компл.')).toBeVisible()
   await page.getByRole('button', { name: 'Следующий палет №187', exact: true }).click()
   const palletView = page.getByRole('region', { name: 'Палеты' })
   await expect(palletView.getByRole('heading', { name: 'Собрать палет №187' })).toBeVisible()
@@ -2843,6 +2845,7 @@ test('палет собирает только выбранные годные �
   expect((await stale.json()).error).toContain('Номер палета изменился')
   await page.getByRole('button', { name: 'Подсчёт', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Следующий палет №188', exact: true })).toBeVisible()
+  await expect(page.getByText('Сейчас в палете: 1 компл.')).toBeVisible()
   await page.getByRole('button', { name: 'Сводка', exact: true }).click()
   await page.getByRole('button', { name: 'Палеты', exact: true }).click()
   const card = palletView.getByRole('button', { name: /Палет №.*Поддоны/ })
@@ -2853,6 +2856,7 @@ test('палет собирает только выбранные годные �
   await expect(palletView.getByRole('status')).toContainText('Комплекты остались в подсчёте')
   expect((await getState()).counterTotals).toEqual(totals)
   expect((await getState()).nextPalletNumber).toBe('188')
+  expect((await getState()).pendingPalletSets).toBe(3)
   const candidates = async () => (await page.request.get('/api/pallets/candidates?counter=' + counter.id)).json()
   expect((await candidates()).entries.map((entry: { id: string }) => entry.id)).toEqual([third, second, first])
   const concurrent = await Promise.all([0, 1].map(() => page.request.post('/api/pallets', {
@@ -2862,6 +2866,7 @@ test('палет собирает только выбранные годные �
   const saved = await concurrent.find(response => response.ok())!.json()
   expect(saved.number).toBe('188')
   expect((await getState()).nextPalletNumber).toBe('189')
+  expect((await getState()).pendingPalletSets).toBe(1)
 
   const observer = await browser.newContext()
   await enroll(observer, admin.request, actor + 1, 'viewer', 'Смотрит палеты')

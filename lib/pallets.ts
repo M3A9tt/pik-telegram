@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg'
 import { HttpError, nextPalletNumberSql } from './db'
+import { good, palletCandidateSql, statusJoins } from './pallet-queries'
 import type { Member, Pallet, PalletMember, PalletSet } from './types'
 
 async function nextPalletNumber(db: DB) {
@@ -8,26 +9,7 @@ async function nextPalletNumber(db: DB) {
 
 type DB = Pick<PoolClient, 'query'>
 
-const statusJoins = `
-  LEFT JOIN events d ON d.item_id=e.id AND d.kind='defect'
-  LEFT JOIN LATERAL (
-    SELECT status FROM defect_workflow WHERE defect_number=d.defect_number AND unit=0 ORDER BY version DESC LIMIT 1
-  ) w ON true
-  CROSS JOIN LATERAL (
-    SELECT COALESCE(sum(good_delta+defects_delta),0) AS total,COALESCE(sum(defects_delta),0) AS defects
-    FROM count_correction_entries WHERE source_id=e.id
-  ) fix
-`
-const good = "(fix.defects + (d.id IS NOT NULL)::int <= 0 OR w.status='good')"
-
-const candidates = `
-  FROM events e JOIN batches b ON b.id=e.batch_id
-  JOIN members m ON m.id=e.actor
-  ${statusJoins}
-  WHERE b.counter_id=$1 AND b.mode='set' AND b.deleted_at IS NULL AND e.kind='unit'
-    AND ($2::boolean OR e.actor=$3) AND fix.total>=0 AND ${good}
-    AND NOT EXISTS (SELECT FROM pallet_items pi WHERE pi.item_id=e.id AND pi.released_at IS NULL)
-`
+const candidates = palletCandidateSql('$1', '$2', '$3')
 
 export async function palletCandidates(db: DB, viewer: Member, counter: string, before?: string) {
   const { rows } = await db.query<PalletSet>(`

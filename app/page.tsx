@@ -616,9 +616,13 @@ export default function Home() {
             {view.shiftTotals && (!shift || view.shiftTotals.shiftId === currentShiftId) &&
               <TotalsRow title="За смену" onOpen={() => openSerials(view.shiftTotals?.shiftId)} counts={view.shiftTotals} sets={sets} byBatch={target !== null} />}
             {view.counterTotals && <TotalsRow title="За всё время" onOpen={() => openSerials()} counts={view.counterTotals} sets={sets} byBatch={target !== null} />}
-            {sets && <button type="button" className="close-partial" onClick={() => {
+            {sets && <div className="pallet-on-counter"><button type="button" className="close-partial" onClick={() => {
               setSummaryDuplicate(undefined); setSummaryBatch(undefined); setSummaryView('pallet-create'); setTab('summary')
-            }}><Package size={17} aria-hidden /> {view.nextPalletNumber ? `Следующий палет №${view.nextPalletNumber}` : 'Палет'}</button>}
+            }}><Package size={17} aria-hidden /> {view.nextPalletNumber ? `Следующий палет №${view.nextPalletNumber}` : 'Палет'}</button>
+              {view.pendingPalletSets !== undefined && <p className="pallet-on-counter-count">
+                Сейчас в палете: <b>{view.pendingPalletSets.toLocaleString('ru-RU')} компл.</b>
+              </p>}
+            </div>}
           </div>
           <div className={target === null ? "time-grid single" : "time-grid"}>
             <Timer title="Тапы" icon={<Activity size={16} />} stamps={view.unit} clock={clock} breaks={breaks} paused={paused} />
