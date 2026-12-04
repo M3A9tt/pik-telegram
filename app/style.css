@@ -372,3 +372,21 @@ h1 { font-size: 30px; margin-bottom: 12px; }
 .scanner-round[aria-pressed=true] { background: var(--accent); color: var(--ink); }
 .scanner-manual { display: inline-flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 18px; border: 0; border-radius: 26px; background: #fff; color: var(--ink); font-weight: 750; }
 @media (prefers-reduced-motion: reduce) { .scanner-frame i { animation: none; } }
+
+
+/* The existing workshop report has a dedicated entry outside the scrollable filters. */
+.workshop-entry { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; text-align: left; color: var(--ink); padding: 12px; margin-bottom: 12px; }
+.workshop-entry-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--surface-2, var(--light)); }
+.workshop-entry b, .workshop-entry small { display: block; }
+.workshop-entry b { font-size: 17px; }
+.workshop-entry small, .workshop-entry-arrow { color: var(--muted); }
+.workshop-back { margin-bottom: 10px; }
+.workshop-headline h2, .workshop-subscription h2 { margin: 0 0 10px; }
+.workshop-metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 8px; }
+.workshop-metric { min-width: 0; border-radius: 12px; padding: 10px 12px; background: var(--surface-2, var(--light)); }
+.workshop-metric h3 { margin: 0; font-size: 13px; }
+.workshop-metric dl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 0; }
+.workshop-metric dt { color: var(--muted); font-size: 12px; }
+.workshop-metric dd { margin: 0; font-size: clamp(20px, 6vw, 29px); line-height: 1.15; font-weight: 750; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.workshop-headline > p { margin: 10px 0 0; }
+.workshop-subscription { margin-top: 20px; }

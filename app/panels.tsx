@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowDown, ArrowUp, Clipboard, Pencil, Plus, UserRound } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronRight, Clipboard, Factory, Pencil, Plus, UserRound } from 'lucide-react'
 import { ApiError, api, message } from '../lib/client'
 import { repairStatuses, counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type DefectTicket, type DuplicateItem, type Counter, type JoinRequest, type Member, type Role, type ShiftSchedule, type ShiftState, type Summary } from '../lib/types'
 
@@ -448,16 +448,20 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [revision, setRevision] = useState(0)
   type SummaryView = 'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'serials' | 'workshop' | 'pallets' | 'pallet-create'
   // Сводку открывают ради одного и того же вида: мастер — «Цех», оператор — свои партии. Запоминаем выбор на устройстве.
+  const canSeeWorkshop = user.role === 'viewer' || user.role === 'admin'
   const viewKey = 'pik-summary-view:' + user.id
   const [view, setView] = useState<SummaryView>(() => {
     if (initialView !== 'count' || initialBatch || initialDuplicate) return initialView
     try {
       const saved = localStorage.getItem(viewKey) as SummaryView | null
-      if (saved && ['count', 'shift', 'batch-total', 'defects', 'corrections', 'workshop'].includes(saved) && (saved !== 'workshop' || user.role !== 'operator')) return saved
+      if (saved && ['count', 'shift', 'batch-total', 'defects', 'corrections', 'workshop'].includes(saved) && (saved !== 'workshop' || canSeeWorkshop)) return saved
     } catch {}
     return initialView
   })
-  useEffect(() => { try { localStorage.setItem(viewKey, view) } catch {} }, [view, viewKey])
+  useEffect(() => {
+    if (!canSeeWorkshop && view === 'workshop') { setView('count'); return }
+    try { localStorage.setItem(viewKey, view) } catch {}
+  }, [canSeeWorkshop, view, viewKey])
   const [counter, setCounter] = useState(initialCounter ?? '')
   const [actor, setActor] = useState('')
   const [repairZone, setRepairZone] = useState('')
@@ -562,10 +566,16 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
     onChanged={() => { setReport(undefined); setRevision(value => value + 1); onChanged() }}
     onBack={() => { setView('count'); setOffset(0) }} />
 
+  if (view === 'workshop' && canSeeWorkshop) return <Workshop counters={counters} onBack={() => setView('count')} />
+
   return <section>
     <h1>Сводка</h1>
+    {canSeeWorkshop && <button className="card workshop-entry" aria-label="Цех" onClick={() => setView('workshop')}>
+      <span className="workshop-entry-icon"><Factory size={21} /></span>
+      <span><b>Цех</b><small>Выпуск, брак, позиции и смены</small></span>
+      <ChevronRight className="workshop-entry-arrow" size={18} />
+    </button>}
     <div className="summary-switch" role="group" aria-label="Вид сводки">
-      {user.role !== 'operator' && <button className="secondary" aria-pressed={view === 'workshop'} onClick={() => setView('workshop')}>Цех</button>}
       <button className="secondary" aria-pressed={view === 'count'} onClick={() => { setView('count'); setOffset(0) }}>Подсчёт и партии</button>
       <button className="secondary" aria-pressed={view === 'batch-total'} onClick={() => { setView('batch-total'); setOffset(0) }}>Итоги партий</button>
       <button className="secondary" aria-pressed={view === 'defects'} onClick={() => { setView('defects'); setOffset(0) }}>Отчёт о браке</button>
@@ -575,8 +585,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       <button className="secondary" aria-pressed={false} onClick={() => setView('pallets')}>Палеты</button>
       <button className="secondary" aria-pressed={view === 'items'} onClick={() => setView('items')}>Поиск изделия</button>
     </div>
-    {view === 'workshop' && <Workshop counters={counters} />}
-    {view !== 'items' && view !== 'workshop' && <div className="filters card">
+    {view !== 'items' && <div className="filters card">
       <label>Счётчик<select aria-label="Счётчик" value={counter} onChange={event => { setCounter(event.target.value); setDefectBatch(undefined); setOffset(0) }}>
         <option value="">Все счётчики</option>{counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
@@ -599,8 +608,8 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       <button type="button" className="link-button" onClick={() => { setDefectBatch(undefined); setOffset(0) }}>Показать весь брак</button>
     </div>}
     {view === 'defects' && !defectOrderMode && <DefectLookup updated={updatedDefect} onEdit={setDefectCode} />}
-    {view !== 'items' && view !== 'workshop' && error && <p role="alert" className="form-error">{error}</p>}
-    {view !== 'items' && view !== 'workshop' && !state && !error && <p>Загружаем сводку…</p>}
+    {view !== 'items' && error && <p role="alert" className="form-error">{error}</p>}
+    {view !== 'items' && !state && !error && <p>Загружаем сводку…</p>}
     {state?.correctionReport && view === 'corrections' && <CountHistory report={state.correctionReport} offset={offset} setOffset={setOffset} />}
     {state && view === 'shift' && <ShiftHistory report={state.shifts} counter={counter} offset={offset} setOffset={setOffset} />}
     {state && view === 'batch-total' && <>
