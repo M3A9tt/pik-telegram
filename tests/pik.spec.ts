@@ -2590,5 +2590,47 @@ test('общая сводка показывает каждый серийник
   await register.getByRole('button', { name: 'Найти', exact: true }).click()
   await expect(register.getByRole('listitem')).toHaveCount(1)
   await expect(register.getByText(numbers[0], { exact: true })).toBeVisible()
+  // Feed a real Code 128 image through a simulated camera, not a stubbed decoder.
+  const { readFile } = await import('node:fs/promises')
+  const { prepareZXingModule, writeBarcode } = await import('zxing-wasm/writer')
+  await prepareZXingModule({ overrides: { wasmBinary: await readFile(new URL(import.meta.resolve('zxing-wasm/writer/zxing_writer.wasm'))) }, fireImmediately: true })
+  const serial = numbers[0].slice(-7)
+  const barcode = await writeBarcode('SN-TEST' + serial, { format: 'Code128', scale: 3 })
+  expect(barcode.error).toBe('')
+  const image = 'data:image/png;base64,' + Buffer.from(await barcode.image!.arrayBuffer()).toString('base64')
+  await page.evaluate(source => {
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { configurable: true, value: async () => {
+      const fixture = new Image()
+      fixture.src = source
+      await fixture.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = 480
+      canvas.height = 960
+      const context = canvas.getContext('2d')!
+      const draw = () => {
+        context.fillStyle = '#fff'
+        context.fillRect(0, 0, canvas.width, canvas.height)
+        context.imageSmoothingEnabled = false
+        context.drawImage(fixture, 75, 414, 330, 100)
+      }
+      const media = canvas.captureStream(24)
+      const track = media.getVideoTracks()[0]
+      const timer = setInterval(() => {
+        if (track.readyState === 'ended') clearInterval(timer)
+        else draw()
+      }, 42)
+      draw()
+      return media
+    } })
+  }, image)
+  const before = await (await page.request.get('/api/counters/' + counter.id)).json() as CountState
+  await register.getByRole('button', { name: 'Сканировать штрихкод' }).click()
+  await expect(page.getByRole('dialog', { name: 'Сканирование штрихкода' })).toBeVisible()
+  await expect(register.getByLabel('Серийный номер')).toHaveValue(serial, { timeout: 12_000 })
+  await expect(register.getByRole('listitem')).toHaveCount(1)
+  await expect(register.getByText(numbers[0], { exact: true })).toBeVisible()
+  const after = await (await page.request.get('/api/counters/' + counter.id)).json() as CountState
+  expect(after.counterTotals).toEqual(before.counterTotals)
+  expect(after.batch.good).toBe(before.batch.good)
   await admin.close()
 })

@@ -1,8 +1,10 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { ArrowLeft, ChevronDown, RotateCw, Search } from 'lucide-react'
+import { ArrowLeft, ChevronDown, RotateCw, ScanBarcode, Search } from 'lucide-react'
 import { api, message } from '../lib/client'
+import { BarcodeScanner } from './scanner'
+import { lastSerialDigits } from './serial'
 import { repairStatuses, type Counter, type SerialRegisterEntry } from '../lib/types'
 
 type Result = { entries: SerialRegisterEntry[]; more: boolean }
@@ -17,6 +19,7 @@ export function SerialRegister({ counters, initialCounter, initialShift, latestS
   const [shift, setShift] = useState(initialShift ?? '')
   const [query, setQuery] = useState('')
   const [serial, setSerial] = useState('')
+  const [scanning, setScanning] = useState(false)
   const [offset, setOffset] = useState(0)
   const [revision, setRevision] = useState(0)
   const [response, setResponse] = useState<{ key: string; result?: Result; error?: string }>()
@@ -70,17 +73,32 @@ export function SerialRegister({ counters, initialCounter, initialShift, latestS
         </select>
       </div>
       <div className="serial-search">
-        <input aria-label="Серийный номер" type="search" enterKeyHint="search" value={query}
+        <input id="serial-register-input" aria-label="Серийный номер" type="search" enterKeyHint="search" value={query}
           onChange={event => {
             const value = event.target.value
             setQuery(value)
             if (!value) { setSerial(''); setOffset(0) }
-          }} maxLength={120} placeholder="Номер или последние 4/7 цифр" />
+          }} maxLength={120} placeholder="Серийный номер" />
+        <button type="button" className="serial-search-scan" aria-label="Сканировать штрихкод" onClick={() => setScanning(true)}>
+          <ScanBarcode size={20} aria-hidden />
+        </button>
         <button type="submit" aria-label={query.trim() ? 'Найти' : 'Обновить список'}>
           {query.trim() ? <Search size={19} aria-hidden /> : <RotateCw size={18} aria-hidden />}
         </button>
       </div>
     </form>
+    {scanning && <BarcodeScanner onClose={() => setScanning(false)} onManual={() => {
+      setScanning(false)
+      requestAnimationFrame(() => document.getElementById('serial-register-input')?.focus())
+    }} onDetected={value => {
+      const digits = lastSerialDigits(value)
+      setScanning(false)
+      if (!digits) return
+      setQuery(digits)
+      setSerial(digits)
+      setOffset(0)
+      setRevision(current => current + 1)
+    }} />}
     {error ? <p className="form-error" role="alert">{error}</p> : !result ? <p>Загружаем серийники…</p>
       : result.entries.length === 0 ? <p className="empty card">Серийников по этим фильтрам нет.</p> :
         <ul className="serial-register-list">

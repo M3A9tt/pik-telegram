@@ -341,9 +341,10 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .serial-register-controls { display: grid; gap: 8px; margin-bottom: 12px; }
 .serial-register-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .serial-register-filters select { min-width: 0; min-height: 44px; padding-inline: 10px; text-overflow: ellipsis; font-size: 14px; }
-.serial-search { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: stretch; gap: 6px; }
+.serial-search { display: grid; grid-template-columns: minmax(0, 1fr) 44px 44px; align-items: stretch; gap: 6px; }
 .serial-search input { min-width: 0; min-height: 44px; padding-inline: 10px; font-size: 16px; }
 .serial-search button { display: grid; place-items: center; width: 44px; min-height: 44px; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-2); color: var(--ink); }
+.serial-search button.serial-search-scan { color: var(--repair); }
 .serial-register-list { list-style: none; padding: 0; margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
 .serial-register-entry + .serial-register-entry { border-top: 1px solid var(--line-soft); }
 .serial-register-entry summary { cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto 16px; gap: 8px; align-items: center; min-height: 54px; padding: 7px 10px; list-style: none; }
