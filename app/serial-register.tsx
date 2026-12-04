@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, ChevronDown, RotateCw, ScanBarcode, Search } from 'lucide-react'
 import { api, message } from '../lib/client'
+import { Dialog } from './dialog'
 import { BarcodeScanner } from './scanner'
 import { lastSerialDigits } from './serial'
 import { repairStatuses, type Counter, type SerialRegisterEntry } from '../lib/types'
@@ -12,14 +13,16 @@ const labels = { ...repairStatuses, good: 'Годно', new: 'Брак', defect:
 const compactTime = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' })
 const timeFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Moscow' })
 
-export function SerialRegister({ counters, initialCounter, initialShift, latestShift, onBack }: {
-  counters: Counter[]; initialCounter?: string; initialShift?: string; latestShift?: string; onBack: () => void
+export function SerialRegister({ counters, initialCounter, initialShift, latestShift, onBack, onChanged }: {
+  counters: Counter[]; initialCounter?: string; initialShift?: string; latestShift?: string; onBack: () => void; onChanged: () => void
 }) {
   const [counter, setCounter] = useState(initialCounter ?? '')
   const [shift, setShift] = useState(initialShift ?? '')
   const [query, setQuery] = useState('')
   const [serial, setSerial] = useState('')
   const [scanning, setScanning] = useState(false)
+  const [selected, setSelected] = useState<{ entry: SerialRegisterEntry; action: 'edit' | 'remove' }>()
+  const [notice, setNotice] = useState('')
   const [offset, setOffset] = useState(0)
   const [revision, setRevision] = useState(0)
   const [response, setResponse] = useState<{ key: string; result?: Result; error?: string }>()
@@ -99,6 +102,7 @@ export function SerialRegister({ counters, initialCounter, initialShift, latestS
       setOffset(0)
       setRevision(current => current + 1)
     }} />}
+    {notice && <p className="serial-notice" role="status">{notice}</p>}
     {error ? <p className="form-error" role="alert">{error}</p> : !result ? <p>Загружаем серийники…</p>
       : result.entries.length === 0 ? <p className="empty card">Серийников по этим фильтрам нет.</p> :
         <ul className="serial-register-list">
@@ -116,13 +120,65 @@ export function SerialRegister({ counters, initialCounter, initialShift, latestS
                 <p>{entry.counter} · {entry.operator}</p>
                 <p>{timeFormat.format(new Date(entry.at))} МСК{entry.mode === 'batch'
                   ? ` · Партия №${entry.batch} (${entry.batchOpen ? 'открыта' : 'закрыта'})` : ''}</p>
+                {entry.canManage && <div className="serial-entry-actions">
+                  <button type="button" className="secondary" onClick={() => setSelected({ entry, action: 'edit' })}>Редактировать</button>
+                  <button type="button" className="danger-link" onClick={() => setSelected({ entry, action: 'remove' })}>Удалить</button>
+                </div>}
               </div>
             </details>
           </li>)}
         </ul>}
+    {selected && <RegisterEdit entry={selected.entry} action={selected.action} onClose={() => setSelected(undefined)}
+      onSaved={newSerial => {
+        setSelected(undefined)
+        setNotice(newSerial ? 'Серийный номер сохранён.' : 'Запись снята с учёта. Итоги обновлены.')
+        if (newSerial && serial) { setSerial(newSerial); setQuery(newSerial) }
+        setOffset(0)
+        setRevision(value => value + 1)
+        onChanged()
+      }} />}
     {result && (offset > 0 || result.more) && <div className="pagination">
       <button type="button" className="secondary" disabled={!offset} onClick={() => setOffset(value => value - 30)}>Назад</button>
       <button type="button" className="secondary" disabled={!result.more} onClick={() => setOffset(value => value + 30)}>Дальше</button>
     </div>}
   </section>
+}
+
+function RegisterEdit({ entry, action, onClose, onSaved }: {
+  entry: SerialRegisterEntry; action: 'edit' | 'remove'; onClose: () => void; onSaved: (serial?: string) => void
+}) {
+  const remove = action === 'remove'
+  const [value, setValue] = useState(remove ? '' : entry.serial)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  return <Dialog title={remove ? 'Снять изделие с учёта?' : 'Редактировать серийный номер'} onClose={() => { if (!busy) onClose() }} locked={busy}>
+    <p className="edit-hint mono">{entry.serial}</p>
+    {remove && <p className="edit-hint">Из подсчёта вычтется одна единица ({entry.status === 'good' ? 'годное' : 'брак'}). Причина останется в истории правок.</p>}
+    <form className="form" onSubmit={async event => {
+      event.preventDefault()
+      if (busy) return
+      setBusy(true)
+      setError('')
+      try {
+        const response = await api<{ serial?: string }>('serial-register/' + encodeURIComponent(entry.id), 'PATCH',
+          remove ? { action, expected: entry.serial, status: entry.status, reason: value.trim() } :
+            { action, expected: entry.serial, serial: value.trim() })
+        onSaved(response.serial)
+      } catch (problem) {
+        setError(message(problem))
+      } finally {
+        setBusy(false)
+      }
+    }}>
+      <label>{remove ? 'Причина удаления' : 'Новый серийный номер'}
+        <input value={value} onChange={event => setValue(event.target.value)} required minLength={remove ? 3 : 1}
+          maxLength={remove ? 150 : 120} disabled={busy} autoComplete="off" />
+      </label>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <button className={remove ? 'destructive' : 'primary'} disabled={busy || value.trim().length < (remove ? 3 : 1)}>
+        {busy ? 'Сохраняем…' : remove ? 'Удалить одну запись' : 'Сохранить номер'}
+      </button>
+      <button type="button" className="secondary" disabled={busy} onClick={onClose}>Отмена</button>
+    </form>
+  </Dialog>
 }

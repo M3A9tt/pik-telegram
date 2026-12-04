@@ -176,6 +176,8 @@ export async function ensureSerialAvailable(db: PoolClient, counterId: string, s
       AND ($4::bigint IS NULL OR (p.defect_number,p.unit)<>($4,$5))
       AND NOT EXISTS (SELECT FROM defect_accounting_exclusions x
         WHERE x.defect_number=p.defect_number AND NOT x.repaired AND x.units @> p.unit::bigint)
+      AND NOT EXISTS (SELECT FROM defect_workflow w JOIN count_correction_entries x ON x.source_id=w.id
+        WHERE w.defect_number=p.defect_number AND w.unit=p.unit AND w.status='good' AND x.good_delta<0)
     ) matches ORDER BY (defect IS NOT NULL) DESC,defect,unit,item LIMIT 1
   `, [counterId, serial, except ?? null, defect?.number ?? null, defect?.unit ?? null])
   if (existing) {

@@ -555,6 +555,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   if (view === 'serials') return <SerialRegister counters={counters}
     initialCounter={initialView === 'serials' ? initialCounter : undefined}
     initialShift={initialView === 'serials' ? initialSerialShift : undefined} latestShift={latestShift}
+    onChanged={() => { setReport(undefined); setRevision(value => value + 1); onChanged() }}
     onBack={() => { setView('count'); setOffset(0) }} />
 
   return <section>

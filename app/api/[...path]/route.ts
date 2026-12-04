@@ -8,7 +8,7 @@ import { correctCount, countHistory } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, transaction, undoTap } from '../../../lib/db'
 import { defectSuggestions } from '../../../lib/defect-suggestions'
 import { editItemSerial } from '../../../lib/item-serials'
-import { serialRegister } from '../../../lib/serial-register'
+import { changeRegister, serialRegister } from '../../../lib/serial-register'
 import { editDefect, findDefect, swapDefectNumbers } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
 import { reportLateDefect, searchItems, transitionRepair } from '../../../lib/repair'
@@ -20,7 +20,7 @@ import { workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
 import { listZones, moveShift, saveZone } from '../../../lib/zones'
 import { extendShift, recordShift, setSchedule, settleShifts, shiftReport, shiftState } from '../../../lib/shifts'
-import { shiftKinds, zoneKinds, type Member, type Role } from '../../../lib/types'
+import { repairStatuses, shiftKinds, zoneKinds, type Member, type Role } from '../../../lib/types'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -40,6 +40,7 @@ const tapTime = z.number().int().min(todayCutoff).max(8_640_000_000_000_000)
 const defectType = z.string().trim().min(1).max(300)
 const defectReport = z.object({ subject: text, detail: z.string().trim().min(1).max(300) })
 const defectGroups = z.array(defectReport.extend({ quantity: quantity.min(1) })).max(30).optional()
+const repairStatusesKeys = Object.keys(repairStatuses) as Array<keyof typeof repairStatuses>
 const serialValue = z.string().trim().min(1).max(120).regex(/^[^\u0000-\u001f\u007f]+$/u)
 const action = z.object({
   id, batchId: id, kind: z.enum(['unit', 'defect', 'close']),
@@ -238,7 +239,22 @@ async function handle(request: NextRequest, context: Context) {
         counter: id.optional(), shift: id.optional(), serial: serialValue.optional(),
         offset: z.coerce.number().int().min(0).max(100_000).default(0),
       }).parse(Object.fromEntries(request.nextUrl.searchParams))
-      return json(await serialRegister(db, identity.id, input))
+      return json(await serialRegister(db, user, input))
+    }
+
+    if (path[0] === 'serial-register' && path.length === 2 && method === 'PATCH') {
+      const [kind, key, unit, extra] = path[1].split(':')
+      const position = kind === 'tap' && unit === undefined ? { item: id.parse(key) } :
+        kind === 'defect' && key && /^\d{1,19}$/.test(key) && BigInt(key) <= 9223372036854775807n &&
+        unit && /^\d{1,10}$/.test(unit) && extra === undefined ? { number: key, unit: quantity.parse(Number(unit)) } : null
+      if (!position) throw new HttpError(400, 'Неизвестный тип записи.')
+      const input = z.discriminatedUnion('action', [
+        z.object({ action: z.literal('edit'), expected: serialValue, serial: serialValue }),
+        z.object({ action: z.literal('remove'), expected: serialValue, status: z.union([z.literal('defect'), z.enum(repairStatusesKeys)]),
+          reason: z.string().trim().min(3).max(150) }),
+      ]).parse(await body(request))
+      return json(await transaction(async client =>
+        changeRegister(client, allow(await member(client, identity.id, true), 'operator'), position, input)))
     }
 
     if (route === 'items' && method === 'GET') {

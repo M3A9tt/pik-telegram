@@ -360,3 +360,6 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .serial-register-entry details[open] .serial-chevron { transform: rotate(180deg); }
 .serial-row-details { padding: 0 10px 9px; font-size: 12px; }
 .serial-row-details p { margin: 2px 0 0; color: var(--muted); }
+.serial-entry-actions { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 8px; }
+.serial-entry-actions button { min-height: 44px; }
+.serial-notice { color: var(--good); font-size: 13px; }

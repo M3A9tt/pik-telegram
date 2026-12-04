@@ -2091,7 +2091,30 @@ test('ремонт одной единицы группового брака н�
     expect.objectContaining({ serial:'ГРУППА-1234560',status:'good' }),
     expect.objectContaining({ serial:'ГРУППА-1234561',status:'defect' }),
   ]))
-  expect((await register.json()).entries).toHaveLength(2)
+  const { entries } = await (await page.request.get(registerUrl)).json()
+  expect(entries).toHaveLength(2)
+  const active = entries.find((entry: { status: string }) => entry.status === 'defect')
+  const fixed = entries.find((entry: { status: string }) => entry.status === 'good')
+  const activePath = '/api/serial-register/' + encodeURIComponent(active.id)
+  const newSerial = 'ГРУППА-1234567'
+  const edit = await page.request.patch(activePath, { data: { action: 'edit', expected: active.serial, serial: newSerial } })
+  expect(edit.ok(), await edit.text()).toBeTruthy()
+  expect(await (await page.request.get('/api/defects/'+encodeURIComponent(second.code))).json()).toMatchObject({ serial: newSerial })
+  const removeActive = await page.request.patch(activePath, { data: { action: 'remove', expected: newSerial, status: active.status, reason: 'Дубль в группе' } })
+  expect(removeActive.ok(), await removeActive.text()).toBeTruthy()
+  expect(await (await page.request.get('/api/defects/'+encodeURIComponent(second.code))).json()).toMatchObject({ removed: true })
+  expect((await (await page.request.get(path)).json())).toMatchObject({ good: 1, defects: 0 })
+  const removeFixed = await page.request.patch('/api/serial-register/' + encodeURIComponent(fixed.id), {
+    data: { action: 'remove', expected: fixed.serial, status: fixed.status, reason: 'Дубль после ремонта' },
+  })
+  expect(removeFixed.ok(), await removeFixed.text()).toBeTruthy()
+  expect(await (await page.request.get('/api/defects/'+encodeURIComponent(first.code))).json()).toMatchObject({ removed: true })
+  expect((await (await page.request.get(registerUrl)).json()).entries).toHaveLength(0)
+  expect((await (await page.request.get(path)).json())).toMatchObject({ good: 0, defects: 0, total: 0 })
+  const reused = await page.request.post('/api/counters/' + counter.id + '/actions', { data: {
+    id: randomUUID(), batchId: batch.id, kind: 'unit', tappedAt: Date.now(), serial: fixed.serial,
+  } })
+  expect(reused.ok(), await reused.text()).toBeTruthy()
 })
 
 test('подсказки и смешанный брак сохраняются одной правкой с отдельными номерами', async ({ page, browser }) => {
@@ -2595,7 +2618,7 @@ test('общая сводка показывает каждый серийник
   const { prepareZXingModule, writeBarcode } = await import('zxing-wasm/writer')
   await prepareZXingModule({ overrides: { wasmBinary: await readFile(new URL(import.meta.resolve('zxing-wasm/writer/zxing_writer.wasm'))) }, fireImmediately: true })
   const serial = numbers[0].slice(-7)
-  const barcode = await writeBarcode('SN-TEST' + serial, { format: 'Code128', scale: 3 })
+  const barcode = await writeBarcode('SN-TEST' + serial, { format: 'Code128', scale: 2 })
   expect(barcode.error).toBe('')
   const image = 'data:image/png;base64,' + Buffer.from(await barcode.image!.arrayBuffer()).toString('base64')
   await page.evaluate(source => {
@@ -2611,7 +2634,7 @@ test('общая сводка показывает каждый серийник
         context.fillStyle = '#fff'
         context.fillRect(0, 0, canvas.width, canvas.height)
         context.imageSmoothingEnabled = false
-        context.drawImage(fixture, 75, 414, 330, 100)
+        context.drawImage(fixture, (canvas.width - fixture.width) / 2, (canvas.height - fixture.height) / 2)
       }
       const media = canvas.captureStream(24)
       const track = media.getVideoTracks()[0]
@@ -2624,6 +2647,7 @@ test('общая сводка показывает каждый серийник
     } })
   }, image)
   const before = await (await page.request.get('/api/counters/' + counter.id)).json() as CountState
+  await page.bringToFront()
   await register.getByRole('button', { name: 'Сканировать штрихкод' }).click()
   await expect(page.getByRole('dialog', { name: 'Сканирование штрихкода' })).toBeVisible()
   await expect(register.getByLabel('Серийный номер')).toHaveValue(serial, { timeout: 12_000 })
@@ -2632,5 +2656,46 @@ test('общая сводка показывает каждый серийник
   const after = await (await page.request.get('/api/counters/' + counter.id)).json() as CountState
   expect(after.counterTotals).toEqual(before.counterTotals)
   expect(after.batch.good).toBe(before.batch.good)
+  const row = register.getByRole('listitem').filter({ hasText: numbers[0] })
+  await row.getByText(numbers[0], { exact: true }).click()
+  await row.getByRole('button', { name: 'Редактировать' }).click()
+  const editDialog = page.getByRole('dialog', { name: 'Редактировать серийный номер' })
+  await editDialog.getByLabel('Новый серийный номер').fill(numbers[1])
+  await editDialog.getByRole('button', { name: 'Сохранить номер' }).click()
+  await expect(editDialog.getByRole('alert')).toContainText('уже учтён')
+  const newSerial = 'REVISED-' + actor
+  await editDialog.getByLabel('Новый серийный номер').fill(newSerial)
+  await editDialog.getByRole('button', { name: 'Сохранить номер' }).click()
+  await expect(register.getByRole('status')).toContainText('номер сохранён')
+  const renamed = register.getByRole('listitem').filter({ hasText: newSerial })
+  await renamed.getByText(newSerial, { exact: true }).click()
+  await renamed.getByRole('button', { name: 'Удалить', exact: true }).click()
+  const removeDialog = page.getByRole('dialog', { name: 'Снять изделие с учёта?' })
+  await expect(removeDialog.getByRole('button', { name: 'Удалить одну запись' })).toBeDisabled()
+  await removeDialog.getByRole('button', { name: 'Отмена' }).click()
+  await expect(renamed).toBeVisible()
+  const registerPath = '/api/serial-register?counter=' + counter.id
+  const { entries } = await (await page.request.get(registerPath)).json()
+  const [record] = entries.filter((entry: { serial: string }) => entry.serial === newSerial)
+  const other = await browser.newContext()
+  await enroll(other, admin.request, Date.now(), 'operator', 'Другой оператор')
+  const { entries: othersEntries } = await (await other.request.get(registerPath)).json()
+  expect(othersEntries.every((entry: { canManage: boolean }) => !entry.canManage)).toBeTruthy()
+  const path = '/api/serial-register/' + encodeURIComponent(record.id)
+  const remove = { action: 'remove', expected: newSerial, status: 'good', reason: 'Лишняя запись' }
+  expect((await other.request.patch(path, { data: remove })).status()).toBe(403)
+  await other.close()
+  expect((await page.request.patch(path, { data: { ...remove, expected: numbers[0] } })).status()).toBe(409)
+  await renamed.getByRole('button', { name: 'Удалить', exact: true }).click()
+  await removeDialog.getByLabel('Причина удаления').fill(remove.reason)
+  await removeDialog.getByRole('button', { name: 'Удалить одну запись' }).click()
+  await expect(register.getByRole('status')).toContainText('снята с учёта')
+  await expect(register.getByText('Серийников по этим фильтрам нет.')).toBeVisible()
+  expect((await page.request.patch(path, { data: remove })).status()).toBe(404)
+  const updated: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
+  expect(updated.counterTotals.pieces).toMatchObject({ good: 1, defects: 1, total: 2 })
+  expect(updated.shiftTotals?.pieces).toMatchObject({ good: 1, defects: 1, total: 2 })
+  const { correctionReport }: Summary = await (await page.request.get('/api/summary?detail=corrections&counter=' + counter.id)).json()
+  expect(correctionReport?.history[0]?.reason).toContain(remove.reason)
   await admin.close()
 })
