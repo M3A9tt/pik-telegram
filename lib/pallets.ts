@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg'
 import { HttpError, nextPalletNumberSql } from './db'
 import { good, palletCandidateSql, statusJoins } from './pallet-queries'
 import type { Member, Pallet, PalletMember, PalletSet } from './types'
+import { manager } from './types'
 
 async function nextPalletNumber(db: DB) {
   return (await db.query<{ number: string }>(`SELECT ${nextPalletNumberSql} AS number`)).rows[0].number
@@ -13,11 +14,20 @@ const candidates = palletCandidateSql('$1', '$2', '$3')
 
 export async function palletCandidates(db: DB, viewer: Member, counter: string, before?: string) {
   const { rows } = await db.query<PalletSet>(`
-    SELECT e.id, e.seq::text AS "recordNumber", e.serial, m.name AS operator, e.tapped_at AS at
+    SELECT e.id, e.seq::text AS "recordNumber", e.serial, m.name AS operator, e.tapped_at AS at, b.number AS batch, b.mode
     ${candidates} AND ($4::bigint IS NULL OR e.seq<$4)
     ORDER BY e.seq DESC LIMIT 31
-  `, [counter, viewer.role==='admin', viewer.id, before ?? null])
-  return { entries: rows.slice(0,30), next: rows.length>30 ? rows[29].recordNumber : null, nextNumber: await nextPalletNumber(db) }
+  `, [counter, manager(viewer.role), viewer.id, before ?? null])
+  const { rows: [{ total }] } = await db.query<{ total: number }>(`SELECT count(*)::int AS total ${candidates}`, [counter, manager(viewer.role), viewer.id])
+  return { entries: rows.slice(0,30), next: rows.length>30 ? rows[29].recordNumber : null, nextNumber: await nextPalletNumber(db), total }
+}
+
+/** Все свободные годные записи счётчика (или одной партии) одним действием — до 500, старые первыми. */
+export async function palletCandidateIds(db: DB, viewer: Member, counter: string, batch?: number) {
+  const { rows } = await db.query<{ id: string }>(`
+    SELECT e.id ${candidates} AND ($4::int IS NULL OR b.number=$4) ORDER BY e.seq LIMIT 500
+  `, [counter, manager(viewer.role), viewer.id, batch ?? null])
+  return { ids: rows.map(row => row.id) }
 }
 
 const header = `SELECT p.id,p.number::text,c.name AS counter,m.name AS creator,p.created_at AS at,
@@ -31,13 +41,13 @@ export async function listPallets(db: DB, viewer: Member, counter?: string, befo
     WHERE ($1::uuid IS NULL OR p.counter_id=$1) AND p.released_at IS NULL
       AND ($5::bigint IS NULL OR p.number<$5)
     ORDER BY p.number DESC LIMIT 21
-  `, [counter ?? null, viewer.role==='admin', viewer.role==='operator', viewer.id, before ?? null])
+  `, [counter ?? null, manager(viewer.role), viewer.role==='operator', viewer.id, before ?? null])
   return { entries: rows.slice(0,20), next: rows.length>20 ? rows[19].number : null }
 }
 
 export async function palletContents(db: DB, viewer: Member, pallet: string) {
   const { rows: [info] } = await db.query<Pallet>(`${header} WHERE p.id=$1 AND p.released_at IS NULL`,
-    [pallet, viewer.role==='admin', viewer.role==='operator', viewer.id])
+    [pallet, manager(viewer.role), viewer.role==='operator', viewer.id])
   if (!info) throw new HttpError(404, 'Палет не найден или уже расформирован.')
   const { rows: entries } = await db.query<PalletMember>(`
     SELECT pi.item_id AS id,pi.record_number::text AS "recordNumber",
@@ -57,7 +67,7 @@ export async function createPallet(db: PoolClient, editor: Member, counter: stri
   if (!locked.rowCount) throw new HttpError(404, 'Счётчик не найден.')
   const chosen = await db.query<{ id: string; seq: string; serial: string | null }>(`
     SELECT e.id,e.seq,e.serial ${candidates} AND e.id=ANY($4::uuid[])
-  `, [counter, editor.role==='admin', editor.id, ids])
+  `, [counter, manager(editor.role), editor.id, ids])
   if (chosen.rows.length !== ids.length) {
     throw new HttpError(409, 'Один из комплектов уже в палете, снят с учёта или недоступен. Обновите список.')
   }
@@ -78,7 +88,7 @@ export async function releasePallet(db: PoolClient, editor: Member, pallet: stri
   const { rows: [info] } = await db.query<{ counter_id: string; created_by: string }>(
     'SELECT counter_id,created_by FROM pallets WHERE id=$1 AND released_at IS NULL', [pallet])
   if (!info) throw new HttpError(404, 'Палет не найден или уже расформирован.')
-  if (editor.role!=='admin' && editor.id!==info.created_by) throw new HttpError(403, 'Расформировать палет может его автор или администратор.')
+  if (!manager(editor.role) && editor.id!==info.created_by) throw new HttpError(403, 'Расформировать палет может его автор или администратор.')
   await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [info.counter_id])
   const result = await db.query(
     'UPDATE pallets SET released_at=transaction_timestamp(),released_by=$2 WHERE id=$1 AND released_at IS NULL', [pallet, editor.id])

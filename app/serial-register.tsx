@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { ArrowLeft, ChevronDown, RotateCw, ScanBarcode, Search } from 'lucide-react'
 import { api, message } from '../lib/client'
 import { Dialog } from './dialog'
+import { NoteDialog } from './notes'
 import { BarcodeScanner } from './scanner'
 import { lastSerialDigits } from './serial'
 import { repairStatuses, type Counter, type SerialRegisterEntry } from '../lib/types'
@@ -22,6 +23,7 @@ export function SerialRegister({ counters, initialCounter, initialShift, latestS
   const [serial, setSerial] = useState('')
   const [scanning, setScanning] = useState(false)
   const [selected, setSelected] = useState<{ entry: SerialRegisterEntry; action: 'edit' | 'remove' }>()
+  const [noting, setNoting] = useState<SerialRegisterEntry>()
   const [notice, setNotice] = useState('')
   const [offset, setOffset] = useState(0)
   const [revision, setRevision] = useState(0)
@@ -111,7 +113,7 @@ export function SerialRegister({ counters, initialCounter, initialShift, latestS
               <summary>
                 <span className="serial-row-primary">
                   <b className={entry.serial ? "mono" : undefined}>{entry.serial ?? setLabel(entry)}</b>
-                  <small>{compactTime.format(new Date(entry.at))}{!counter && ` · ${entry.counter}`}{entry.mode === 'set' && (entry.serial ? ' · Комплект' : ' · Без серийника')}</small>
+                  <small>{compactTime.format(new Date(entry.at))}{!counter && ` · ${entry.counter}`}{entry.mode === 'set' && (entry.serial ? ' · Комплект' : ' · Без серийника')} · {entry.operator}</small>
                 </span>
                 <span className="serial-status" data-status={entry.status}>{labels[entry.status]}</span>
                 <ChevronDown size={16} className="serial-chevron" aria-hidden />
@@ -120,7 +122,9 @@ export function SerialRegister({ counters, initialCounter, initialShift, latestS
                 <p>{entry.counter} · {entry.operator}</p>
                 <p>{timeFormat.format(new Date(entry.at))} МСК{entry.mode === 'batch'
                   ? ` · Партия №${entry.batch} (${entry.batchOpen ? 'открыта' : 'закрыта'})` : ''}</p>
+                {entry.notes?.map((note, index) => <p className="item-note" key={index}>Замечание: {note.text} <small>· {note.author}, {compactTime.format(new Date(note.at))}</small></p>)}
                 {entry.canManage && <div className="serial-entry-actions">
+                  {entry.id.startsWith('tap:') && entry.status === 'good' && <button type="button" className="secondary" onClick={() => setNoting(entry)}>Замечание</button>}
                   <button type="button" className="secondary" onClick={() => setSelected({ entry, action: 'edit' })}>{entry.serial ? 'Редактировать' : 'Добавить номер'}</button>
                   <button type="button" className="danger-link" onClick={() => setSelected({ entry, action: 'remove' })}>{entry.mode === 'set' ? 'Удалить комплект' : 'Удалить'}</button>
                 </div>}
@@ -128,6 +132,9 @@ export function SerialRegister({ counters, initialCounter, initialShift, latestS
             </details>
           </li>)}
         </ul>}
+    {noting && <NoteDialog item={noting.id.slice(4)} onClose={() => setNoting(undefined)} onSaved={() => {
+      setNoting(undefined); setNotice('Замечание сохранено. Изделие осталось годным.'); setRevision(value => value + 1)
+    }} />}
     {selected && <RegisterEdit entry={selected.entry} action={selected.action} onClose={() => setSelected(undefined)}
       onSaved={newSerial => {
         setSelected(undefined)
@@ -145,7 +152,7 @@ export function SerialRegister({ counters, initialCounter, initialShift, latestS
 }
 
 function setLabel(entry: SerialRegisterEntry) {
-  return `Комплект · запись №${entry.recordNumber}`
+  return `${entry.mode === 'set' ? 'Комплект' : 'Штука'} · запись №${entry.recordNumber}`
 }
 
 function RegisterEdit({ entry, action, onClose, onSaved }: {

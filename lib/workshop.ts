@@ -1,5 +1,5 @@
 import type { Pool } from 'pg'
-import { countContributionsSql } from './count-contributions'
+import { contributionsSql } from './count-contributions'
 import type { WorkshopReport } from './types'
 
 export async function workshopReport(db: Pool, input: { from: string; to: string; counter?: string }) {
@@ -8,17 +8,25 @@ export async function workshopReport(db: Pool, input: { from: string; to: string
       SELECT id,counter_id,mode,closed_at FROM batches
       WHERE deleted_at IS NULL AND ($3::uuid IS NULL OR counter_id=$3)
     ), contributions AS (
-      ${countContributionsSql}
+      ${contributionsSql('$1::timestamptz')}
     ), rolled AS (
       SELECT counter_id,actor,
         coalesce(sum(good) FILTER (WHERE mode <> 'set'),0) AS good,
         coalesce(sum(defects) FILTER (WHERE mode <> 'set'),0) AS defects,
         coalesce(sum(good) FILTER (WHERE mode = 'set'),0) AS "setsGood",
         coalesce(sum(defects) FILTER (WHERE mode = 'set'),0) AS "setsDefects",
-        coalesce(sum(closed),0) AS closed
+        coalesce(sum(closed),0) AS closed,
+        coalesce(sum(good + defects) FILTER (WHERE manual),0) AS manual,
+        coalesce(sum(good + defects) FILTER (WHERE NOT manual),0) AS tapped
       FROM contributions
       WHERE source_at >= $1 AND source_at < $2
       GROUP BY GROUPING SETS ((), (counter_id), (actor))
+    ), by_hour AS (
+      SELECT h AS hour, coalesce(sum(x.good + x.defects) FILTER (WHERE NOT x.manual),0) AS tapped,
+        coalesce(sum(x.good + x.defects) FILTER (WHERE x.manual),0) AS manual
+      FROM generate_series(0,23) h LEFT JOIN contributions x
+        ON x.source_at >= $1 AND x.source_at < $2 AND extract(hour FROM x.source_at AT TIME ZONE 'Europe/Moscow')=h
+      GROUP BY h
     ), active AS (
       SELECT s.actor AS id,s.name,s.job,s.started_at AS "startedAt",rest.started_at AS "onBreakSince",s.zone_id AS "zoneId"
       FROM shifts s JOIN members m ON m.id=s.actor AND m.active
@@ -65,13 +73,22 @@ export async function workshopReport(db: Pool, input: { from: string; to: string
     )
     SELECT jsonb_build_object(
       'zones',coalesce((SELECT jsonb_agg(to_jsonb(z)-'position' ORDER BY z.position,z.id) FROM zone_stats z),'[]'::jsonb),
-      'totals',(SELECT to_jsonb(r)-'counter_id'-'actor' FROM rolled r WHERE r.counter_id IS NULL AND r.actor IS NULL),
+      -- Общий выпуск — только конечные изделия; по одному выбранному счётчику — он сам.
+      'totals',CASE WHEN $3::uuid IS NOT NULL THEN (SELECT to_jsonb(r)-'counter_id'-'actor' FROM rolled r WHERE r.counter_id IS NULL AND r.actor IS NULL)
+        ELSE (SELECT jsonb_build_object('good',coalesce(sum(r.good),0),'defects',coalesce(sum(r.defects),0),
+          'setsGood',coalesce(sum(r."setsGood"),0),'setsDefects',coalesce(sum(r."setsDefects"),0),'closed',coalesce(sum(r.closed),0))
+          FROM rolled r JOIN counters c ON c.id=r.counter_id AND c.final_product) END,
+      'finalNames',(SELECT coalesce(jsonb_agg(name ORDER BY name),'[]'::jsonb) FROM counters WHERE final_product),
       'counters',coalesce((SELECT jsonb_agg(to_jsonb(r)-'counter_id'-'actor' ||
-        jsonb_build_object('id',c.id,'name',c.name) ORDER BY c.name,c.id)
+        jsonb_build_object('id',c.id,'name',c.name,'final',c.final_product) ORDER BY c.final_product DESC,c.name,c.id)
         FROM rolled r JOIN counters c ON c.id=r.counter_id),'[]'::jsonb),
       'people',coalesce((SELECT jsonb_agg(to_jsonb(r)-'counter_id'-'actor' ||
         jsonb_build_object('id',m.id,'name',m.name,'job',m.job) ORDER BY m.name,m.id)
         FROM rolled r JOIN members m ON m.id=r.actor),'[]'::jsonb),
+      -- По часам МСК: нажатия и внесённое вручную — видно, считают по ходу дня или переносят пачкой под конец.
+      'hourly',(SELECT jsonb_agg(tapped ORDER BY hour) FROM by_hour),
+      'hourlyManual',(SELECT jsonb_agg(manual ORDER BY hour) FROM by_hour),
+      'manual',(SELECT jsonb_build_object('manual',r.manual,'tapped',r.tapped) FROM rolled r WHERE r.counter_id IS NULL AND r.actor IS NULL),
       'active',coalesce((SELECT jsonb_agg(a ORDER BY a."startedAt",a.id) FROM active a),'[]'::jsonb)
     ) AS report
   `, [input.from, input.to, input.counter ?? null])

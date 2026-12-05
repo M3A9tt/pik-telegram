@@ -4,6 +4,7 @@ import type { Pool, PoolClient } from 'pg'
 import { HttpError } from './db'
 import { correctionRows, insertCorrectionRows, resolveDefectGroups } from './correction-rows'
 import type { CorrectionReport, CounterMode, CountValues, DefectDetails, DefectGroup, Member, SharedCorrection } from './types'
+import { manager } from './types'
 
 export async function correctCount(db: PoolClient, editor: Member, batchId: string, edit: {
   expected: CountValues & { closed: boolean; mode?: CounterMode; modeVersion?: number }
@@ -67,7 +68,7 @@ export async function correctCount(db: PoolClient, editor: Member, batchId: stri
   const scanChanged = edit.scanReminder !== undefined && edit.scanReminder !== counter.scan_reminder
   if (edit.scanReminder !== undefined) {
     if (current.closedAt || (edit.action !== 'edit' && edit.action !== 'mode') ||
-        (editor.role !== 'admin' && counter.owner_id !== actor)) {
+        (!manager(editor.role) && counter.owner_id !== actor)) {
       throw new HttpError(403, 'Требование ввода номера может менять владелец счётчика или администратор.')
     }
     if (counter.scan_reminder !== edit.expectedScanReminder) {

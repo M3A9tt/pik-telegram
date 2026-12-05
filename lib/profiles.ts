@@ -2,9 +2,10 @@ import { database, HttpError, member } from './db'
 import { shiftState } from './shifts'
 import { summary } from './summary'
 import type { Member, ProfileActivity, ProfileView } from './types'
+import { manager } from './types'
 
 export async function profile(viewer: Member, id: string, offset: number): Promise<ProfileView> {
-  const admin = viewer.role === 'admin'
+  const admin = manager(viewer.role)
   if (!admin && viewer.id !== id) throw new HttpError(404, 'Профиль не найден.')
   const db = database()
   const target = viewer.id === id ? viewer : await member(db, id)

@@ -11,10 +11,14 @@ declare global {
       ready: () => void
       expand: () => void
       openLink?: (url: string, options?: { try_instant_view?: boolean }) => void
-      HapticFeedback?: { impactOccurred: (style: 'soft' | 'light') => void; notificationOccurred?: (type: 'success' | 'error' | 'warning') => void }
+      enableClosingConfirmation?: () => void
+      disableClosingConfirmation?: () => void
+      HapticFeedback?: { impactOccurred: (style: 'soft' | 'light' | 'medium') => void; notificationOccurred?: (type: 'success' | 'error' | 'warning') => void }
     } }
   }
 }
+
+import { trackRequest } from './telemetry'
 
 export function telegramLaunchData() {
   const webApp = window.Telegram?.WebApp
@@ -47,10 +51,19 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, method = 'GET', data?: unknown, timeout = 12000, keepalive = false): Promise<T> {
-  const result = await fetch('/api/' + path, {
-    method, cache: 'no-store', keepalive, signal: AbortSignal.timeout(timeout),
-    ...(data !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
-  })
+  const began = performance.now()
+  let result: Response
+  try {
+    result = await fetch('/api/' + path, {
+      method, cache: 'no-store', keepalive, signal: AbortSignal.timeout(timeout),
+      // Изменения всегда уходят как JSON, даже без данных: сервер принимает только такие (защита от подделки запросов).
+      ...((data !== undefined || method !== 'GET') && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data ?? {}) }),
+    })
+  } catch (error) {
+    trackRequest(path, method, 0, performance.now() - began)
+    throw error
+  }
+  trackRequest(path, method, result.status, performance.now() - began)
   const payload = await result.json()
   if (!result.ok) throw new ApiError(result.status, payload.error || 'Не удалось сохранить действие.', payload.telegramAppUrl, payload.duplicate)
   return payload

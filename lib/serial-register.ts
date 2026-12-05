@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg'
 import type { Member, SerialRegisterEntry } from './types'
+import { manager } from './types'
 import { randomUUID } from 'node:crypto'
 import { defectCode, HttpError } from './db'
 import { editItemSerial } from './item-serials'
@@ -25,7 +26,7 @@ const entries = (item: string, defect: string, unit: string) => `
       LEFT JOIN LATERAL (
         SELECT id,status FROM defect_workflow WHERE defect_number=d.defect_number AND unit=0 ORDER BY version DESC LIMIT 1
       ) w ON true
-      WHERE (${item}::uuid IS NULL OR u.id=${item}) AND ${defect}::bigint IS NULL AND u.kind='unit' AND (u.serial IS NOT NULL OR b.mode='set') AND b.deleted_at IS NULL AND fix.total>=0
+      WHERE (${item}::uuid IS NULL OR u.id=${item}) AND ${defect}::bigint IS NULL AND u.kind='unit' AND b.deleted_at IS NULL AND fix.total>=0
         AND ($1::uuid IS NULL OR b.counter_id=$1)
       UNION ALL
       SELECT 'defect:' || p.defect_number || ':' || p.unit,p.serial,e.source_at,c.recorded_at,b.counter_id,b.number,
@@ -58,14 +59,16 @@ export async function serialRegister(db: DB, viewer: Member, filters: {
       FROM shifts WHERE id=$2 AND actor=$3
     ), entries AS (${entries('$6', '$7', '$8')})
     SELECT e.id,e.serial,e."recordNumber",e.at,e.batch,e."batchOpen",e.mode,e.status,
-      c.name AS counter,m.name AS operator,($9::boolean OR ($10::boolean AND e.actor=$3)) AS "canManage"
+      c.name AS counter,m.name AS operator,($9::boolean OR ($10::boolean AND e.actor=$3)) AS "canManage",
+      (SELECT coalesce(jsonb_agg(jsonb_build_object('text',n.text,'author',nm.name,'at',n.created_at) ORDER BY n.created_at),'[]'::jsonb)
+        FROM item_notes n JOIN members nm ON nm.id=n.actor WHERE e.id LIKE 'tap:%' AND n.item_id::text=substr(e.id,5)) AS notes
     FROM entries e JOIN counters c ON e.counter_id=c.id JOIN members m ON m.id=e.actor
     WHERE ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM shift_window s
       WHERE e.source_at>=s.started_at AND e.source_at<s.end_at))
       AND ($4::text IS NULL OR upper(e.serial)=upper($4)
         OR ($4 ~ '^[0-9]{4}([0-9]{3})?$' AND right(e.serial,length($4))=$4))
     ORDER BY e.source_at DESC,e.id DESC LIMIT 31 OFFSET $5
-  `, [filters.counter ?? null, filters.shift ?? null, viewer.id, filters.serial ?? null, filters.offset, null, null, null, viewer.role==='admin', viewer.role==='operator'])
+  `, [filters.counter ?? null, filters.shift ?? null, viewer.id, filters.serial ?? null, filters.offset, null, null, null, manager(viewer.role), viewer.role==='operator'])
   return { entries: rows.slice(0,30), more: rows.length>30 }
 }
 
@@ -85,7 +88,7 @@ async function currentEntry(db: DB, position: Position) {
 }
 
 function canManage(viewer: Member, entry: Entry) {
-  if (viewer.role !== 'admin' && (viewer.role !== 'operator' || viewer.id !== entry.actor)) {
+  if (!manager(viewer.role) && (viewer.role !== 'operator' || viewer.id !== entry.actor)) {
     throw new HttpError(403, 'Запись может изменить её автор или администратор.')
   }
 }

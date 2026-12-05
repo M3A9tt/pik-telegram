@@ -4,6 +4,7 @@ import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, BarChart3, Barcode, ChevronDown, ChevronRight, CircleAlert, Clock3, ExternalLink, Layers3, MoreHorizontal, Package, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
+import { manager } from '../lib/types'
 import type { Batch, BatchClosure, CountEdit, CountState, Counter, CounterTotals, DefectDetails, DuplicateItem, JoinForm, Kind, Lunch, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
 import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
 import { SerialCountEditor } from './serial'
@@ -11,6 +12,9 @@ import { Profile } from './profile'
 import { acknowledgeAction, completeAction, loadActions, saveAction, type RejectedAction } from '../lib/action-store'
 import { ActionJournal, PickDefectTap } from './operations'
 import { Dialog } from './dialog'
+import { NoteDialog } from './notes'
+import { RollCallPrompt } from './roll-call'
+import { startTelemetry, track } from '../lib/telemetry'
 import { ShiftPanel } from './shifts'
 import { useZones } from './zones'
 import { PikMark, RatioBar } from './art'
@@ -47,6 +51,7 @@ export default function Home() {
   const [telegramAppUrl, setTelegramAppUrl] = useState<string>()
   const [notice, notify] = useState<Notice>()
   const [tab, setTab] = useState<Tab>('count')
+  useEffect(() => { track('view', { tab }) }, [tab])
   const [summaryView, setSummaryView] = useState<'count' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallet-create'>('count')
   const [summarySerialShift, setSummarySerialShift] = useState<string>()
   const [summaryDuplicate, setSummaryDuplicate] = useState<DuplicateItem>()
@@ -66,6 +71,10 @@ export default function Home() {
   const [shiftError, setShiftError] = useState('')
   const [retrying, setRetrying] = useState(false)
   const [tour, setTour] = useState<'required' | 'again'>()
+  const [amountFor, setAmountFor] = useState<string>()
+  const [noteFor, setNoteFor] = useState<string>()
+  const pressTimer = useRef<number>(undefined)
+  const longPressed = useRef(false)
   const [undoable, setUndoable] = useState<{ id: string; counter: string; until: number; extraUnitIds?: string[] }>()
   const [modal, setModal] = useState<'create' | 'countActions' | { edit: Counter } | { correction: CountEdit; counterId: string; kind: 'edit' | 'add' | 'fill' } | { item: string; batch: string; serial?: string } | { scan: string } | { closing: Batch } | { defectHistory: Counter }>()
   const [clock, setClock] = useState(() => Date.now())
@@ -77,10 +86,11 @@ export default function Home() {
   const version = useRef(0)
   const shiftVersion = useRef(0)
   const user = boot?.user
+  useEffect(() => { if (user?.active) startTelemetry({ role: user.role }) }, [user?.active, user?.role])
   const counters = boot?.user ? boot.counters : []
   const selected = counters.find(item => item.id === counter) ?? counters[0]
   const counterId = selected?.id
-  const mayConfigure = user?.role === 'admin' || selected?.owner_id === user?.id
+  const mayConfigure = manager(user?.role) || selected?.owner_id === user?.id
   const account = user?.id
   const storeKey = account && 'pik-taps:v1:' + account + ':'
 
@@ -210,28 +220,48 @@ export default function Home() {
     worker.current = true
     const failures: string[] = []
     let duplicate: DuplicateItem | undefined
+    // Подряд идущие «+1» по одной партии уходят одним запросом. Если сервер такой пакет не принял — шлём по одному.
+    let single = false
+    const plainUnit = (item: Queued) => 'counter' in item && item.kind === 'unit' && !item.itemId && !item.report && !item.closure && !item.serial
+    const stored = async (item: Queued) => {
+      try { await writes.current.get(item.id); return true } catch {
+        const saving = saveAction(account,item)
+        writes.current.set(item.id,saving)
+        try { await saving; return true } catch { return false }
+      }
+    }
     try {
       while (queueRef.current.length) {
         const [entry] = queueRef.current
-        try { await writes.current.get(entry.id) } catch {
-          const saving = saveAction(account,entry)
-          writes.current.set(entry.id,saving)
-          try { await saving } catch { break }
+        if (!await stored(entry)) break
+        const group: Queued[] = [entry]
+        if (!single && plainUnit(entry) && 'counter' in entry) {
+          let ids = 1 + (entry.extraUnitIds?.length ?? 0)
+          for (const next of queueRef.current.slice(1)) {
+            if (!plainUnit(next) || !('counter' in next) || next.counter !== entry.counter || next.batchId !== entry.batchId ||
+              next.modeVersion !== entry.modeVersion) break
+            const size = 1 + (next.extraUnitIds?.length ?? 0)
+            if (ids + size > 200 || !await stored(next)) break
+            group.push(next); ids += size
+          }
         }
+        const sentAt = performance.now()
         let rejection: string | undefined
         const revision = 'counter' in entry ? version : shiftVersion
         revision.current++
         try {
           if ('counter' in entry) {
             const { counter: target, batchNumber: _batchNumber, extraUnitIds, ...action } = entry
-            const endpoint = extraUnitIds ? 'quick-add' : 'actions'
-            const payload = extraUnitIds ? {
-              ids: [action.id, ...extraUnitIds], batchId: action.batchId, tappedAt: action.tappedAt,
-              modeVersion: action.modeVersion,
+            const ids = group.flatMap(item => 'counter' in item ? [item.id, ...(item.extraUnitIds ?? [])] : [])
+            const endpoint = ids.length > 1 ? 'quick-add' : 'actions'
+            const payload = ids.length > 1 ? {
+              ids, batchId: action.batchId, tappedAt: action.tappedAt, modeVersion: action.modeVersion,
             } : action
             const state = await api<CountState & { defectCode?: string }>(`counters/${target}/${endpoint}`, 'POST', payload, 12000, true)
             if (state.defectCode) setRecentDefect({ counter: target, code: state.defectCode })
             setStates(current => ({ ...current, [target]: state }))
+            track('sync', { kind: entry.kind, units: ids.length, requests: 1, ms: Math.round(performance.now() - sentAt),
+              waitedMs: Math.max(0, Date.now() - entry.tappedAt) })
           } else {
             setShift(await api<ShiftState>('shift/actions', 'POST', entry, 12000, true))
             setShiftError('')
@@ -244,7 +274,9 @@ export default function Home() {
             }
             break
           }
+          if (group.length > 1) { single = true; continue }
           rejection = message(error)
+          track('rejected', { kind: entry.kind, status: error.status, reason: rejection.slice(0, 80) })
           duplicate = error.duplicate ?? duplicate
           if ('counter' in entry) {
             const { counter: target } = entry
@@ -260,21 +292,26 @@ export default function Home() {
             else if (member.role === 'viewer') setTab('summary')
           }
         }
-        try { await completeAction(account,entry,rejection) } catch {
+        let journaled = 0
+        try { for (const item of group) { await completeAction(account,item,rejection); journaled++ } } catch {
           notify({ text:'Не удалось обновить журнал на устройстве. Действие осталось в очереди.',tone:'error' })
-          break
         }
+        if (!journaled) break
+        group.splice(journaled)
         if (rejection) {
           const reason = rejection
           failures.push(reason)
           const rejectedEntry = { entry,reason,acknowledged:false }
           setRejected(current=>[rejectedEntry,...current.filter(value=>value.entry.id!==entry.id)])
         }
-        try { if (storeKey) localStorage.removeItem(storeKey + entry.id) } catch {}
-        writes.current.delete(entry.id)
-        queueRef.current = queueRef.current.slice(1)
+        for (const item of group) {
+          try { if (storeKey) localStorage.removeItem(storeKey + item.id) } catch {}
+          writes.current.delete(item.id)
+        }
+        queueRef.current = queueRef.current.slice(group.length)
         setQueue(queueRef.current)
         setRetrying(false)
+        single = false
       }
     } finally {
       worker.current = false
@@ -405,9 +442,27 @@ export default function Home() {
     try { if (storeKey) localStorage.setItem(storeKey + 'selected', id) } catch {}
   }
 
-  function add(kind: Kind, batchId: string, itemId?: string, report?: DefectDetails, closure?: BatchClosure, serial?: string, amount: 1 | 5 | 10 = 1) {
-    if (!queueReady || !counterId || !states[counterId] || !shift || !user || onBreak(projectShift(shift, queueRef.current, user)) ||
-      projectShift(shift, queueRef.current, user).last?.endedAt !== null) return
+  // Серия нажатий: сколько подряд и за сколько — видно, где люди тапают десятками вместо «До нормы» или числа.
+  const series = useRef<{ kind: string; count: number; first: number; last: number }>(undefined)
+  function noteTap(kind: string, amount: number) {
+    const now = Date.now(), run = series.current
+    if (run && run.kind === kind && now - run.last < 4000) { run.count += amount; run.last = now; return }
+    if (run && run.count > 1) track('tap_series', { kind: run.kind, count: run.count, seconds: Math.round((run.last - run.first) / 100) / 10 })
+    series.current = { kind, count: amount, first: now, last: now }
+  }
+  function add(kind: Kind, batchId: string, itemId?: string, report?: DefectDetails, closure?: BatchClosure, serial?: string, amount = 1) {
+    if (!queueReady || !counterId || !states[counterId] || !shift || !user || onBreak(projectShift(shift, queueRef.current, user))) return
+    // Смена не начата — первое «+1» начинает её само: позиция берётся из изделия, иначе вчерашняя.
+    const current = projectShift(shift, queueRef.current, user)
+    if (current.last?.endedAt !== null) {
+      if (kind !== 'unit') return
+      const zone = [counters.find(item => item.id === counterId)?.zone_id, current.last?.zoneId]
+        .find(candidate => candidate && zones?.some(item => item.id === candidate && !item.archived)) ?? undefined
+      persist([...queueRef.current, { id: crypto.randomUUID(), kind: 'start', expected: current.version, tappedAt: Date.now() - 1, ...(zone && { zoneId: zone }) }])
+      shiftVersion.current++
+      track('auto_start', { zone: Boolean(zone) })
+      notify({ text: 'Смена началась с первого нажатия.', tone: 'info' })
+    }
     const view = projected(states[counterId], queueRef.current, counterId)
     const pendingClose = queueRef.current.some(entry => 'counter' in entry && entry.batchId === batchId && entry.kind === 'close')
     if (pendingClose || view.batch.id !== batchId) return
@@ -427,12 +482,20 @@ export default function Home() {
     const actionId = crypto.randomUUID()
     const extraUnitIds = amount > 1 ? Array.from({ length: amount - 1 }, () => crypto.randomUUID()) : undefined
     persist([...queueRef.current, { id: actionId, counter: counterId, batchId, batchNumber:view.batch.number, kind, tappedAt, itemId, report, closure, serial, modeVersion: view.batch.modeVersion, extraUnitIds }])
+    noteTap(kind, amount)
     if (kind === 'unit') {
       window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light')
       setUndoable({ id: actionId, counter: counterId, until: tappedAt + 5000, extraUnitIds })
     } else setUndoable(undefined)
     void drain()
   }
+
+  // Пока есть неотправленные действия, Telegram переспросит перед закрытием приложения — действие не потеряется.
+  useEffect(() => {
+    const webApp = window.Telegram?.WebApp
+    if (queue.length) webApp?.enableClosingConfirmation?.()
+    else webApp?.disableClosingConfirmation?.()
+  }, [queue.length])
 
   // Обучение — каждому при первом входе после обновления (в автотестах только по явной просьбе).
   useEffect(() => {
@@ -511,10 +574,12 @@ export default function Home() {
   const shiftOpen = shiftView?.last?.endedAt === null
   const myZone = shiftView?.last?.endedAt === null ? zones?.find(item => item.id === shiftView.last!.zoneId) : undefined
   const zoneCodes = new Map((zones ?? []).map(item => [item.id, item.code]))
-  const countBlocked = !queueReady || !shiftView || paused || !shiftOpen
+  // «+1» доступен и без начатой смены — он её начнёт. Брак и закрытие партии — только в идущей смене.
+  const countBlocked = !queueReady || !shiftView || paused
+  const actionBlocked = countBlocked || !shiftOpen
   const requiresSerial = !sets && Boolean(view?.scanReminder)
   const canAdjust = user && user.role !== 'viewer'
-  const canEdit = Boolean(user && (user.role === 'admin' ||
+  const canEdit = Boolean(user && (manager(user.role) ||
     (user.count_edit_until && Date.parse(user.count_edit_until) > clock)))
 
   function openProfile(id: string) {
@@ -598,8 +663,10 @@ export default function Home() {
           </button>}
         {tab === 'count' && <section>
           <h1 className="sr-only">Подсчёт</h1>
+          {user.role !== 'viewer' && <RollCallPrompt call={shift?.rollCall} />}
           <ShiftPanel state={shiftView} clock={clock}
-            error={shiftError} pending={shiftPending} onMark={markShift} onExtend={extendShift} onMove={moveShift} />
+            error={shiftError} pending={shiftPending} onMark={markShift} onExtend={extendShift} onMove={moveShift}
+            suggestedZone={selected?.zone_id} />
           {selected ? <div className="counter-select">
             <label><span className="sr-only">Счётчик</span><Layers3 size={19} /><select value={selected.id} onChange={event => selectCounter(event.target.value)}>
               {myZone && counters.some(item => item.zone_id === myZone.id)
@@ -621,7 +688,7 @@ export default function Home() {
             {target !== null && <progress value={Math.min(total, target)} max={target} aria-label="Готовность партии" />}
             {target === null && <RatioBar good={batch.good} defects={batch.defects} unit={sets ? 'компл.' : 'шт'} />}
             {!paused && !full && target !== null && (batch.good > 0 || batch.defects > 0) &&
-              <button className="close-partial" disabled={countBlocked || pendingHere} onClick={() => requestClose(batch)}>
+              <button className="close-partial" disabled={actionBlocked || pendingHere} onClick={() => requestClose(batch)}>
                 <Layers3 size={16} /> Закрыть партию досрочно
               </button>}
             <div className="count-details"><span>{target === null ? 'Всего' : 'Годные'} <b>{target === null ? total : batch.good}</b></span><span>Брак <b className="warning">{batch.defects}</b></span></div>
@@ -661,7 +728,7 @@ export default function Home() {
           </>}
         </section>}
         {tab === 'summary' && <SummaryPanel key={summaryDuplicate?.defectCode ?? summaryDuplicate?.itemId ?? 'summary'} user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} initialSerialShift={summarySerialShift} latestShift={currentShiftId} initialBatch={summaryBatch} initialDuplicate={summaryDuplicate} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
-        {tab === 'team' && user.role === 'admin' && <Team user={user} onOpenProfile={openProfile} />}
+        {tab === 'team' && manager(user.role) && <Team user={user} onOpenProfile={openProfile} />}
         {tab === 'profile' && <>
           <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} onTour={() => setTour('again')} />
           {insideTelegram && user.role === 'viewer' && <BrowserLink className="link-button" />}
@@ -673,22 +740,46 @@ export default function Home() {
         </div>}
         {tab === 'count' && undoable && undoable.counter === counterId && <div className="undo-bar" aria-live="polite">
           <span>+{1 + (undoable.extraUnitIds?.length ?? 0)} учтено</span>
+          <button className="undo-note" aria-label="Замечание к последнему изделию" onClick={() => { setNoteFor(undoable.id); setUndoable(undefined) }}>Замечание</button>
           <button aria-label="Отменить последний тап" onClick={() => void undoTap()}>Отменить</button>
         </div>}
         {tab === 'count' && batch && <div className="actions">
-          <button className="defect-action" disabled={countBlocked || !batch.lastItem || batch.lastItemDefect || pendingClose}
+          <button className="defect-action" disabled={actionBlocked || !batch.lastItem || batch.lastItemDefect || pendingClose}
             onClick={() => batch.lastItem && setModal({ item: batch.lastItem, batch: batch.id, serial: batch.lastItemSerial ?? undefined })}><CircleAlert size={19} /> Брак</button>
           {paused
             ? <button className="primary tap" disabled>Обед · подсчёт на паузе</button>
-            : shiftView && !shiftOpen
-            ? <button className="primary tap" disabled>Начните смену, чтобы считать</button>
             : full
-            ? <button className="primary tap" disabled={countBlocked || pendingHere} onClick={() => requestClose(batch)}><Layers3 size={24} />{pendingHere ? 'Сохраняем…' : 'Закрыть партию'}</button>
-            : <button className={'primary tap' + (requiresSerial ? ' tap-serial' : '')} disabled={countBlocked || pendingClose} onClick={() => add('unit', batch.id)}>
+            ? <button className="primary tap" disabled={actionBlocked || pendingHere} onClick={() => requestClose(batch)}><Layers3 size={24} />{pendingHere ? 'Сохраняем…' : 'Закрыть партию'}</button>
+            : <button className={'primary tap' + (requiresSerial ? ' tap-serial' : '')} disabled={countBlocked || pendingClose}
+              // Короткое нажатие — +1; долгое (полсекунды) — ввод точного количества.
+              onPointerDown={() => {
+                longPressed.current = false
+                if (requiresSerial) return
+                clearTimeout(pressTimer.current)
+                pressTimer.current = window.setTimeout(() => {
+                  longPressed.current = true
+                  window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('medium')
+                  setAmountFor(batch.id)
+                  track('long_press')
+                }, 550)
+              }}
+              onPointerUp={() => clearTimeout(pressTimer.current)} onPointerLeave={() => clearTimeout(pressTimer.current)}
+              onContextMenu={event => event.preventDefault()}
+              onClick={() => { if (longPressed.current) { longPressed.current = false; return } add('unit', batch.id) }}>
               <span className="tap-main"><Plus size={26} />{sets ? '1 комплект' : '1 штука'}</span>
-              {requiresSerial && <small className="tap-hint">сканировать или ввести 7 цифр</small>}
+              {requiresSerial ? <small className="tap-hint">сканировать или ввести 7 цифр</small> : <small className="tap-hint">удерживайте — ввести количество</small>}
             </button>}
+          {noteFor && <NoteDialog item={noteFor} onClose={() => setNoteFor(undefined)}
+            before={async () => { for (let wait = 0; wait < 40 && queueRef.current.some(entry => entry.id === noteFor); wait++) await new Promise(resolve => setTimeout(resolve, 250)) }}
+            onSaved={() => { setNoteFor(undefined); notify({ text: 'Замечание сохранено. Изделие осталось годным.', tone: 'info' }) }} />}
+          {amountFor === batch.id && <AmountDialog unit={sets ? 'комплектов' : 'штук'} max={target !== null ? target - total : 200}
+            onClose={() => setAmountFor(undefined)}
+            onSave={amount => { setAmountFor(undefined); add('unit', batch.id, undefined, undefined, undefined, undefined, amount) }} />}
           {!requiresSerial && !full && shiftOpen && !paused && <div className="quick-count" role="group" aria-label="Быстрый подсчёт">
+            {/* Партия по норме — одной кнопкой: добить до нормы, дальше «Закрыть партию». Вместо 12 тапов и правки задним числом. */}
+            {target !== null && target - total > 1 && <button className="secondary quick-fill"
+              disabled={countBlocked || pendingClose || target - total > 200}
+              onClick={() => { track('quick_fill', { units: target - total }); add('unit', batch.id, undefined, undefined, undefined, undefined, target - total) }}>До нормы · +{target - total}</button>}
             {([5, 10] as const).map(amount => <button key={amount} className="secondary"
               disabled={countBlocked || pendingClose || (target !== null && total + amount > target)}
               onClick={() => add('unit', batch.id, undefined, undefined, undefined, undefined, amount)}>+{amount}</button>)}
@@ -697,7 +788,7 @@ export default function Home() {
         <nav aria-label="Разделы">
           {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => { setSummaryDuplicate(undefined); setTab('count') }}><ScanLine size={21} />Подсчёт</button>}
           <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { if (tab !== 'summary') { setSummaryDuplicate(undefined); setSummaryBatch(undefined); setSummaryView('count') } setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><BarChart3 size={21} />Сводка</button>
-          {user.role === 'admin' && <button aria-current={tab === 'team' ? 'page' : undefined} onClick={() => setTab('team')}><UsersRound size={21} />Команда</button>}
+          {manager(user.role) && <button aria-current={tab === 'team' ? 'page' : undefined} onClick={() => setTab('team')}><UsersRound size={21} />Команда</button>}
           <button aria-current={tab === 'profile' && profileId === user.id ? 'page' : undefined} onClick={() => openProfile(user.id)}><UserRound size={21} />Профиль</button>
         </nav>
       </div>
@@ -817,4 +908,22 @@ function Timer({ title, icon, stamps, clock, breaks, paused }: {
     <small className="timer-caption">с последнего</small>
     <small>Между: {duration(workingElapsed(Date.parse(stamps[1]), last, breaks), true)}</small>
   </div>
+}
+
+/** Долгое нажатие на «+1»: точное количество за один раз (до 200 или до конца партии). */
+function AmountDialog({ unit, max, onClose, onSave }: { unit: string; max: number; onClose: () => void; onSave: (amount: number) => void }) {
+  const limit = Math.max(1, Math.min(200, max))
+  const [value, setValue] = useState('')
+  const amount = Number(value)
+  const valid = Number.isInteger(amount) && amount >= 1 && amount <= limit
+  return <Dialog title={`Сколько ${unit}?`} onClose={onClose}>
+    <form className="form" onSubmit={event => { event.preventDefault(); if (valid) onSave(amount) }}>
+      <label>Количество<input type="number" inputMode="numeric" min={1} max={limit} autoFocus value={value}
+        onChange={event => setValue(event.target.value)} placeholder={`от 1 до ${limit}`} /></label>
+      <div className="amount-chips">{[2, 3, 5, 10, 20].filter(item => item <= limit).map(item =>
+        <button type="button" key={item} className="secondary" onClick={() => onSave(item)}>+{item}</button>)}</div>
+      {value && !valid && <p className="form-error" role="alert">{`Введите число от 1 до ${limit}.`}</p>}
+      <button className="primary" disabled={!valid}>Добавить {valid ? amount : ''}</button>
+    </form>
+  </Dialog>
 }

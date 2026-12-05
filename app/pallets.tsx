@@ -10,13 +10,14 @@ const time = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', 
 const states = { good: 'Годно', defect: 'Брак', removed: 'Снят с учёта' }
 const limit = 500
 type Data<T> = { entries: T[]; next: string | null }
-type SetData = Data<PalletSet> & { nextNumber: string }
+type SetData = Data<PalletSet> & { nextNumber: string; total?: number }
 type Contents = { info: Pallet; entries: PalletMember[] }
 
 export function Pallets({ counters, initialCounter, startCreating, canCreate, onBack }: {
   counters: Counter[]; initialCounter?: string; startCreating: boolean; canCreate: boolean; onBack: () => void
 }) {
-  const available = counters.filter(counter => counter.mode==='set')
+  // В палет идут комплекты, отдельные изделия и штуки из партий — с любого счётчика.
+  const available = counters
   const [creating, setCreating] = useState(startCreating && canCreate)
   const [counter, setCounter] = useState(startCreating
     ? available.find(item => item.id===initialCounter)?.id ?? available[0]?.id ?? '' : '')
@@ -80,6 +81,19 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
     finally { setBusy(false) }
   }
   const rows = loaded?.sets?.entries ?? []
+  const unit = counters.find(item => item.id === counter)?.mode === 'set' ? 'компл.' : 'шт'
+  const free = loaded?.sets?.total ?? rows.length
+  async function selectAll(batch?: number) {
+    if (busy || !counter) return
+    setError('')
+    try {
+      const params = new URLSearchParams({ counter })
+      if (batch) params.set('batch', String(batch))
+      const { ids } = await api<{ ids: string[] }>('pallets/candidates/ids?' + params)
+      setSelection(previous => new Set([...previous, ...ids].slice(0, limit)))
+    } catch (reason) { setError(message(reason)) }
+  }
+  const batches = [...new Set(rows.filter(row => row.mode === 'batch' && row.batch).map(row => row.batch!))]
   const allSelected = rows.length > 0 && rows.every(item => selection.has(item.id))
   const next = loaded?.sets?.next ?? loaded?.pallets?.next
   const heading = creating ? 'Собрать палет' + (loaded?.sets?.nextNumber ? ' №' + loaded.sets.nextNumber : '') : loaded?.contents ? 'Палет №' + loaded.contents.info.number : 'Палеты'
@@ -108,7 +122,12 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
     {loaded?.error && <p className="form-error" role="alert">{loaded.error}</p>}
     {!loaded && !(creating && !counter) && <p>Загружаем…</p>}
     {creating && <>
-      <p className="edit-hint">Выбери уже отмеченные годные комплекты. Серийные номера не обязательны.</p>
+      <p className="edit-hint">Выберите годные {unit === 'компл.' ? 'комплекты' : 'изделия'} — все сразу, целой партией или по одному. Серийные номера не обязательны.</p>
+      {free > 0 && <div className="pallet-bulk" role="group" aria-label="Выбрать сразу">
+        <button type="button" className="secondary" disabled={busy} onClick={() => void selectAll()}>Все свободные · {Math.min(free, limit)} {unit}</button>
+        {batches.map(batch => <button type="button" className="secondary" key={batch} disabled={busy} onClick={() => void selectAll(batch)}>Вся партия №{batch}</button>)}
+        {selection.size > 0 && <button type="button" className="link-button" disabled={busy} onClick={() => setSelection(new Set())}>Снять выбор</button>}
+      </div>}
       {loaded?.sets && !rows.length && <p className="empty card">Нет свободных комплектов. Отметьте их на экране подсчёта.</p>}
       {rows.length > 0 && <ul className="serial-register-list">
         <li className="pallet-row">
@@ -125,8 +144,8 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
             setSelection(previous => { const next = new Set(previous); if (checked) next.add(item.id); else next.delete(item.id); return next })
           }} />
           <span className="serial-row-primary">
-            <b>{item.serial ?? 'Комплект · запись №' + item.recordNumber}</b>
-            <small>{time.format(new Date(item.at))} · {item.operator}{!item.serial && ' · Без серийника'}</small>
+            <b>{item.serial ?? (item.mode === 'set' || !item.mode ? 'Комплект' : 'Штука') + ' · запись №' + item.recordNumber}</b>
+            <small>{time.format(new Date(item.at))} · {item.operator}{item.mode === 'batch' && item.batch ? ` · партия №${item.batch}` : ''}{!item.serial && ' · Без серийника'}</small>
           </span></label>
         </li>)}
       </ul>}
@@ -162,7 +181,7 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
         setPages([]); setSelection(new Set()); setError(''); setRevision(value => value + 1)
       }}><RotateCw size={18} aria-hidden /></button>
       <button type="button" className="primary" disabled={!selection.size || busy || !loaded?.sets} onClick={() => void save()}>
-        {busy ? 'Сохраняем…' : 'Собрать палет' + (selection.size ? ' · ' + selection.size + ' компл.' : '')}
+        {busy ? 'Сохраняем…' : 'Собрать палет' + (selection.size ? ' · ' + selection.size + ' ' + unit : '')}
       </button>
     </div>}
     {releasing && <Dialog title="Расформировать палет?" locked={busy} onClose={() => { if (!busy) setReleasing(false) }}>

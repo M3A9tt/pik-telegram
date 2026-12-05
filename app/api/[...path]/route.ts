@@ -1,14 +1,14 @@
 import type { PoolClient } from 'pg'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { session, setSession, telegramIdentity } from '../../../lib/auth'
 import { createCounters, fillBatches, once } from '../../../lib/bulk'
 import { correctCount, countHistory } from '../../../lib/corrections'
-import { countEditPermission, countState, database, HttpError, member, record, transaction, undoTap } from '../../../lib/db'
+import { countEditPermission, countState, database, HttpError, member, record, recordUnits, transaction, undoTap } from '../../../lib/db'
 import { defectSuggestions } from '../../../lib/defect-suggestions'
 import { editItemSerial } from '../../../lib/item-serials'
-import { createPallet, listPallets, palletCandidates, palletContents, releasePallet } from '../../../lib/pallets'
+import { createPallet, listPallets, palletCandidateIds, palletCandidates, palletContents, releasePallet } from '../../../lib/pallets'
 import { changeRegister, serialRegister } from '../../../lib/serial-register'
 import { editDefect, findDefect, swapDefectNumbers } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
@@ -16,12 +16,15 @@ import { reportLateDefect, searchItems, transitionRepair } from '../../../lib/re
 import { ensureRepairSchema } from '../../../lib/repair-readiness'
 import { exportShift, shiftFiles } from '../../../lib/shift-export'
 import { profile } from '../../../lib/profiles'
-import { deliverWorkshopReport, remindShiftEnds, validWorkshopScheduler } from '../../../lib/workshop-delivery'
+import { deliverWorkshopReport, remindShiftEnds, telegramSend, validWorkshopScheduler } from '../../../lib/workshop-delivery'
 import { workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
 import { listZones, moveShift, saveZone } from '../../../lib/zones'
+import { alertDefects } from '../../../lib/defect-alerts'
+import { attendance, attendanceText, markAttendance } from '../../../lib/attendance'
+import { announceRollCall, currentRollCall, markRollCall, myRollCall, recentRollCall, reportRollCalls, rollCallStarted, startRollCall } from '../../../lib/roll-call'
 import { extendShift, recordShift, setSchedule, settleShifts, shiftReport, shiftState } from '../../../lib/shifts'
-import { repairStatuses, shiftKinds, zoneKinds, type Member, type Role } from '../../../lib/types'
+import { manager, repairStatuses, shiftKinds, zoneKinds, type Member, type Role } from '../../../lib/types'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -35,7 +38,7 @@ const mode = z.enum(['piece', 'set', 'batch'])
 const modeVersion = z.number().int().min(0).max(2_147_483_647)
 const quantity = z.number().int().min(0).max(2_147_483_647)
 const countValues = z.object({ label, target: target.nullable(), good: quantity, defects: quantity })
-const role = z.enum(['admin', 'operator', 'viewer'])
+const role = z.enum(['admin', 'master', 'operator', 'viewer'])
 const todayCutoff = Date.UTC(2020, 0, 1)
 const zoneId = z.string().min(1).max(40)
 const tapTime = z.number().int().min(todayCutoff).max(8_640_000_000_000_000)
@@ -52,14 +55,34 @@ const action = z.object({
     .refine(value => value.defects > 0 || !value.defectType).optional(),
 }).refine(value => (value.kind === 'defect') === Boolean(value.itemId) && (value.kind === 'defect' || !value.report) && (value.kind === 'close' || !value.closure) && (value.kind !== 'close' || !value.serial))
 
+/**
+ * Закрытие смен по расписанию, обед и итог переклички — «ленивые»: их двигает опрос клиентов.
+ * Опрос идёт раз в 3 секунды с каждого телефона, а проверять достаточно раз в 15 секунд на экземпляр сервера.
+ */
+let settledAt = 0
+let settling: Promise<void> | undefined
+function settle(db: ReturnType<typeof database>) {
+  if (Date.now() - settledAt < Number(process.env.PIK_SETTLE_EVERY_MS ?? 15_000)) return settling ?? Promise.resolve()
+  settledAt = Date.now()
+  // Каждая часть отдельно и без падения запроса: сбой Telegram или одной смены не должен ломать опрос у человека.
+  const run = (label: string, work: () => Promise<unknown>) => work().catch(error => console.error('Pik settle', label, error))
+  return settling = (async () => {
+    await run('shifts', () => settleShifts(db))
+    await run('roll-call', () => reportRollCalls(db))
+    await run('defects', () => alertDefects(db))
+  })().finally(() => { settling = undefined })
+}
+
 async function knownZone(db: PoolClient, zone: string) {
   if (!(await db.query('SELECT 1 FROM zones WHERE id=$1 AND NOT archived', [zone])).rowCount) throw new HttpError(400, 'Такой позиции нет.')
 }
 
-function allow(user: Member | undefined, required?: Role) {
+/** required 'admin' — администратор или мастер; 'access' — только администратор (люди, роли, приглашения, заявки). */
+function allow(user: Member | undefined, required?: Role | 'access') {
   if (!user?.active) throw new HttpError(403, 'Доступ к команде закрыт.')
-  if (required && user.role !== 'admin' && user.role !== required) throw new HttpError(403, 'Недостаточно прав.')
-  return user
+  if (!required || user.role === 'admin' || user.role === required) return user
+  if (user.role === 'master' && required !== 'access') return user
+  throw new HttpError(403, required === 'access' ? 'Доступом к команде управляет администратор.' : 'Недостаточно прав.')
 }
 
 function telegramBotUsername() {
@@ -126,8 +149,31 @@ async function handle(request: NextRequest, context: Context) {
       if (route === 'bootstrap' && method === 'GET') return telegramSignInRequired()
       throw new HttpError(401, 'Откройте приложение из меню бота в Telegram.')
     }
+    // Любое изменение — только с JSON: браузер не отправит его с чужого сайта без предварительной проверки (CORS),
+    // а cookie во встроенном Telegram выставлена с SameSite=None. Раньше это держалось на body() в каждом маршруте,
+    // и действия без тела (перекличка, «Я на месте») проверку обходили.
+    if (method !== 'GET' && !request.headers.get('content-type')?.startsWith('application/json')) {
+      throw new HttpError(415, 'Ожидаются данные JSON.')
+    }
     const db = database()
     const user = await member(db, identity.id)
+
+    if (route === 'telemetry' && method === 'POST') {
+      if (!user?.active) return json({ saved: 0 })
+      const input = z.object({
+        session: z.string().uuid(),
+        events: z.array(z.object({
+          name: z.string().min(1).max(60), at: z.number().int(),
+          props: z.record(z.string(), z.unknown()).refine(value => JSON.stringify(value).length <= 2000),
+        })).max(50),
+      }).parse(await body(request))
+      const now = Date.now()
+      const events = input.events.filter(event => Math.abs(event.at - now) < 2 * 86_400_000)
+      if (events.length) await db.query(`INSERT INTO ui_events(member_id, session, name, props, at)
+        SELECT (SELECT id FROM members WHERE id=$1), $2, e.name, e.props, to_timestamp(e.at / 1000.0)
+        FROM jsonb_to_recordset($3::jsonb) AS e(name text, props jsonb, at bigint)`, [identity.id, input.session, JSON.stringify(events)])
+      return json({ saved: events.length })
+    }
 
     if (route === 'bootstrap' && method === 'GET') {
       if (user?.active) {
@@ -148,20 +194,22 @@ async function handle(request: NextRequest, context: Context) {
       await ensureRepairSchema()
     }
     if (route === 'join-requests' && method === 'GET') {
-      allow(user, 'admin')
-      return json((await db.query(`SELECT id,name,job,telegram_name,submitted_at FROM join_requests
-        WHERE status='pending' ORDER BY submitted_at,id LIMIT 100`)).rows)
+      allow(user, 'access')
+      // sameAs — уже есть сотрудник с таким именем: скорее всего, второй аккаунт того же человека.
+      return json((await db.query(`SELECT r.id,r.name,r.job,r.telegram_name,r.submitted_at,
+          (SELECT m.name || ' · ' || m.job FROM members m WHERE m.active AND lower(m.name)=lower(r.name) LIMIT 1) AS "sameAs"
+        FROM join_requests r WHERE r.status='pending' ORDER BY r.submitted_at,r.id LIMIT 100`)).rows)
     }
 
     if (path[0] === 'join-requests' && path.length === 2 && method === 'PATCH') {
-      allow(user, 'admin')
+      allow(user, 'access')
       const applicant = z.string().regex(/^\d{1,20}$/).parse(path[1])
       const decision = z.discriminatedUnion('decision', [
         z.object({ decision: z.literal('approve'), name: text, job: text, role }),
         z.object({ decision: z.literal('reject') }),
       ]).parse(await body(request))
       return json(await transaction(async client => {
-        const editor = allow(await member(client, identity.id, true), 'admin')
+        const editor = allow(await member(client, identity.id, true), 'access')
         return decideRequest(client, editor, applicant, decision)
       }))
     }
@@ -174,15 +222,17 @@ async function handle(request: NextRequest, context: Context) {
     }
 
     if (route === 'members' && method === 'GET') {
-      const statement = user.role === 'admin' ? `SELECT *, ${countEditPermission} FROM members ORDER BY name, id` :
+      const statement = manager(user.role) ? `SELECT *, ${countEditPermission} FROM members ORDER BY name, id` :
         'SELECT id, name, job FROM members ORDER BY name, id'
       return json((await db.query(statement)).rows)
     }
 
     if (route === 'shift' && method === 'GET') {
       allow(user, 'operator')
-      await settleShifts(db)
-      return json(await shiftState(db, identity.id))
+      await settle(db)
+      const [state, rollCall] = await Promise.all([shiftState(db, identity.id),
+        recentRollCall(db).then(active => active ? myRollCall(db, identity.id) : null)])
+      return json({ ...state, rollCall })
     }
 
     if (route === 'zones' && method === 'GET') {
@@ -232,7 +282,11 @@ async function handle(request: NextRequest, context: Context) {
         lunch: z.object({ from: tapTime, to: tapTime }).nullable().optional() }).parse(await body(request))
       return json(await transaction(async client => {
         const operator = allow(await member(client, identity.id, true), 'operator')
-        return recordShift(client, operator, input)
+        const state = await recordShift(client, operator, input)
+        // Начал смену во время переклички — значит, на месте.
+        if (input.kind === 'start') await client.query(`INSERT INTO roll_call_marks (roll_call_id, member_id)
+          SELECT id, $1 FROM roll_calls WHERE deadline > now() AND started_by <> $1 ON CONFLICT DO NOTHING`, [operator.id])
+        return state
       }))
     }
 
@@ -240,6 +294,26 @@ async function handle(request: NextRequest, context: Context) {
       const { counter, before } = z.object({ counter: id.optional(), before: pageNumber.optional() })
         .parse(Object.fromEntries(request.nextUrl.searchParams))
       return json(await listPallets(db, user, counter, before))
+    }
+    if (path[0] === 'items' && path.length === 3 && path[2] === 'notes' && method === 'POST') {
+      const item = id.parse(path[1])
+      const { text } = z.object({ text: z.string().trim().min(1).max(300) }).parse(await body(request))
+      return json(await transaction(async client => {
+        const author = allow(await member(client, identity.id, true), 'operator')
+        const owner = (await client.query<{ actor: string }>("SELECT actor FROM events WHERE id=$1 AND kind='unit'", [item])).rows[0]
+        if (!owner) throw new HttpError(404, 'Изделие не найдено.')
+        if (!manager(author.role) && owner.actor !== author.id) throw new HttpError(403, 'Замечание к чужому изделию добавляют мастер или администратор.')
+        await client.query('INSERT INTO item_notes (item_id, actor, text) VALUES ($1,$2,$3)', [item, author.id, text])
+        return (await client.query(`SELECT n.text, m.name AS author, n.created_at AS at FROM item_notes n JOIN members m ON m.id=n.actor
+          WHERE n.item_id=$1 ORDER BY n.created_at`, [item])).rows
+      }), 201)
+    }
+
+    if (route === 'pallets/candidates/ids' && method === 'GET') {
+      allow(user, 'operator')
+      const { counter, batch } = z.object({ counter: id, batch: z.coerce.number().int().positive().optional() })
+        .parse(Object.fromEntries(request.nextUrl.searchParams))
+      return json(await palletCandidateIds(db, user, counter, batch))
     }
     if (route === 'pallets/candidates' && method === 'GET') {
       allow(user, 'operator')
@@ -348,6 +422,44 @@ async function handle(request: NextRequest, context: Context) {
       }
     }
 
+    if (route === 'roll-call' && method === 'GET') {
+      allow(user)
+      await reportRollCalls(db)
+      return json(manager(user.role) ? await currentRollCall(db) : await myRollCall(db, identity.id))
+    }
+
+    if (route === 'roll-call' && method === 'POST') {
+      const call = await transaction(async client => startRollCall(client, allow(await member(client, identity.id, true), 'admin')))
+      rollCallStarted()
+      const sent = await announceRollCall(db, call.id)
+      return json({ ...(await currentRollCall(db)), sent }, 201)
+    }
+
+    if (route === 'roll-call/mark' && method === 'POST') {
+      await transaction(async client => markRollCall(client, allow(await member(client, identity.id, true), 'operator')))
+      return json({ ok: true })
+    }
+
+    if (route === 'attendance' && method === 'GET') {
+      allow(user, 'admin')
+      const day = z.iso.date().optional().parse(request.nextUrl.searchParams.get('day') ?? undefined)
+      return json(await attendance(db, day))
+    }
+
+    if (route === 'attendance' && method === 'PATCH') {
+      const input = z.object({ day: z.iso.date(), memberId: z.string().min(1).max(40), present: z.boolean().nullable() }).parse(await body(request))
+      await transaction(async client => markAttendance(client, allow(await member(client, identity.id, true), 'admin'), input.day, input.memberId, input.present))
+      return json(await attendance(db, input.day))
+    }
+
+    if (route === 'attendance/report' && method === 'POST') {
+      allow(user, 'admin')
+      const { day } = z.object({ day: z.iso.date() }).parse(await body(request))
+      const text = attendanceText(day, await attendance(db, day))
+      const sent = process.env.TELEGRAM_BOT_TOKEN ? await telegramSend(identity.id, text).catch(() => 'uncertain' as const) : 'uncertain'
+      return json({ text, sent: sent === 'sent' })
+    }
+
     if (route === 'workshop/subscription' && (method === 'GET' || method === 'POST')) {
       if (user.role === 'operator') throw new HttpError(403, 'Рассылку могут подключить мастера и администраторы.')
       if (method === 'POST') {
@@ -380,10 +492,10 @@ async function handle(request: NextRequest, context: Context) {
         offset: z.coerce.number().int().min(0).max(100000).default(0),
         detail: z.enum(['defects', 'corrections']).optional(), repairZone: zoneId.optional(),
       }).parse(Object.fromEntries(request.nextUrl.searchParams))
-      await settleShifts(db)
+      await settle(db)
       const [counts, shifts, correctionReport] = await Promise.all([
         summary(input, user),
-        shiftReport(db, input, user.role === 'admin' ? '*' : user.role === 'operator' ? user.id : null),
+        shiftReport(db, input, manager(user.role) ? '*' : user.role === 'operator' ? user.id : null),
         input.detail === 'corrections' ? countHistory(db, input) : undefined,
       ])
       return json({ ...counts, shifts, correctionReport })
@@ -402,15 +514,12 @@ async function handle(request: NextRequest, context: Context) {
     if (path[0] === 'counters' && path.length === 3 && (path[2] === 'quick-add' || path[2] === 'quick-undo') && method === 'POST') {
       const counter = id.parse(path[1])
       const ids = z.array(id)
-        .refine(items => (items.length === 5 || items.length === 10) &&
+        .refine(items => items.length >= 2 && items.length <= 200 &&
           new Set(items.map(item => item.toLowerCase())).size === items.length)
       if (path[2] === 'quick-add') {
         const input = z.object({ ids, batchId: id, tappedAt: tapTime, modeVersion }).parse(await body(request))
         await transaction(async client => {
-          const operator = allow(await member(client, identity.id, true), 'operator')
-          for (const id of input.ids) await record(client, counter, operator, {
-            id, batchId: input.batchId, kind: 'unit', tappedAt: input.tappedAt, modeVersion: input.modeVersion,
-          })
+          await recordUnits(client, counter, allow(await member(client, identity.id, true), 'operator'), input)
         })
       } else {
         const input = z.object({ ids }).parse(await body(request))
@@ -467,15 +576,16 @@ async function handle(request: NextRequest, context: Context) {
 
     if (route === 'counters' && method === 'POST') {
       allow(user, 'operator')
-      const input = z.object({ name: text, target: target.nullable(), mode: mode.optional(), scanReminder: z.boolean().optional(), zoneId: zoneId.nullable().optional() }).parse(await body(request))
+      const input = z.object({ name: text, target: target.nullable(), mode: mode.optional(), scanReminder: z.boolean().optional(), zoneId: zoneId.nullable().optional(), finalProduct: z.boolean().optional() }).parse(await body(request))
       const chosen = input.mode ?? (input.target === null ? 'piece' : 'batch')
       if ((chosen === 'batch') !== (input.target !== null)) throw new HttpError(400, 'Проверьте тип и норму подсчёта.')
       return json(await transaction(async client => {
         const creator = allow(await member(client, identity.id, true), 'operator')
         if (input.zoneId) await knownZone(client, input.zoneId)
         const [created] = await createCounters(client, creator, [input.name], chosen, input.target, input.scanReminder)
-        if (!input.zoneId) return created
-        return (await client.query('UPDATE counters SET zone_id=$2 WHERE id=$1 RETURNING *', [created.id, input.zoneId])).rows[0]
+        if (!input.zoneId && input.finalProduct === undefined) return created
+        return (await client.query('UPDATE counters SET zone_id=COALESCE($2,zone_id), final_product=COALESCE($3,final_product) WHERE id=$1 RETURNING *',
+          [created.id, input.zoneId ?? null, input.finalProduct ?? null])).rows[0]
       }), 201)
     }
 
@@ -510,12 +620,12 @@ async function handle(request: NextRequest, context: Context) {
     if (path[0] === 'counters' && path.length === 2 && method === 'PATCH') {
       allow(user, 'operator')
       const counter = id.parse(path[1])
-      const input = z.strictObject({ name: text, target: target.nullable(), scanReminder: z.boolean().optional(), zoneId: zoneId.nullable().optional() }).parse(await body(request))
+      const input = z.strictObject({ name: text, target: target.nullable(), scanReminder: z.boolean().optional(), zoneId: zoneId.nullable().optional(), finalProduct: z.boolean().optional() }).parse(await body(request))
       return json(await transaction(async client => {
         const editor = allow(await member(client, identity.id, true), 'operator')
         const current = (await client.query(
           'SELECT target FROM counters WHERE id=$1 AND ($2::boolean OR owner_id=$3) FOR UPDATE',
-          [counter, editor.role === 'admin', editor.id],
+          [counter, manager(editor.role), editor.id],
         )).rows[0]
         if (!current) throw new HttpError(404, 'Счётчик не найден.')
         if ((input.target === null) !== (current.target === null)) {
@@ -523,13 +633,13 @@ async function handle(request: NextRequest, context: Context) {
         }
         if (input.zoneId) await knownZone(client, input.zoneId)
         return (await client.query(`UPDATE counters SET name=$2,target=$3,scan_reminder=COALESCE($4,scan_reminder),
-          zone_id=CASE WHEN $5::boolean THEN $6 ELSE zone_id END WHERE id=$1 RETURNING *`,
-          [counter, input.name, input.target, input.scanReminder, input.zoneId !== undefined, input.zoneId ?? null])).rows[0]
+          zone_id=CASE WHEN $5::boolean THEN $6 ELSE zone_id END, final_product=COALESCE($7,final_product) WHERE id=$1 RETURNING *`,
+          [counter, input.name, input.target, input.scanReminder, input.zoneId !== undefined, input.zoneId ?? null, input.finalProduct ?? null])).rows[0]
       }))
     }
 
     if (route === 'invites' && method === 'POST') {
-      allow(user, 'admin')
+      allow(user, 'access')
       const input = z.object({
         kind: z.enum(['single', 'mass']).default('single'), role: role.optional(),
       }).refine(value => value.kind === 'mass' || Boolean(value.role)).parse(await body(request))
@@ -538,7 +648,7 @@ async function handle(request: NextRequest, context: Context) {
       if (!bot) throw new HttpError(503, 'Администратор ещё не настроил имя бота.')
       const invite = randomBytes(24).toString('base64url')
       return json(await transaction(async client => {
-        allow(await member(client, identity.id, true), 'admin')
+        allow(await member(client, identity.id, true), 'access')
         if (inviteRole === 'admin' && identity.id !== process.env.PIK_ADMIN_TELEGRAM_ID) {
           throw new HttpError(403, 'Приглашать администраторов может только владелец.')
         }
@@ -549,13 +659,13 @@ async function handle(request: NextRequest, context: Context) {
     }
 
     if (path[0] === 'members' && path.length === 2 && method === 'PATCH') {
-      allow(user, 'admin')
+      allow(user, 'access')
       const targetId = z.string().regex(/^\d{1,20}$/).parse(path[1])
       const input = z.object({ name: text, job: text, role, active: z.boolean(), canEditCounts: z.boolean().optional() }).parse(await body(request))
       return json(await transaction(async client => {
         // Lock administrative changes in a consistent order before accessing member rows.
         await client.query('SELECT pg_advisory_xact_lock(741060113)')
-        allow(await member(client, identity.id, true), 'admin')
+        allow(await member(client, identity.id, true), 'access')
         const current = await member(client, targetId)
         if (!current) throw new HttpError(404, 'Сотрудник не найден.')
         const owner = identity.id === process.env.PIK_ADMIN_TELEGRAM_ID

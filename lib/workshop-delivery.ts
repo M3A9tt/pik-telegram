@@ -89,7 +89,7 @@ export async function deliverWorkshopReport(db: Pool, now = new Date(), send = t
   if (!window) return { sent: 0, retry: 0, blocked: 0, uncertain: 0 }
   const { rows: recipients } = await db.query<{ id: string }>(`
     SELECT s.member_id AS id FROM workshop_subscribers s JOIN members m ON m.id=s.member_id
-    WHERE m.active AND m.role IN ('admin','viewer') AND NOT EXISTS (
+    WHERE m.active AND m.role IN ('admin','master','viewer') AND NOT EXISTS (
       SELECT FROM workshop_deliveries d WHERE d.member_id=s.member_id AND d.day=$1 AND d.hour=$2 AND d.state<>'retry'
     ) ORDER BY s.member_id
   `, [window.day, window.hour])
@@ -100,7 +100,8 @@ export async function deliverWorkshopReport(db: Pool, now = new Date(), send = t
     workshopReport(db, report),
     window.previous ? workshopReport(db, { ...report, from: window.from }) : undefined,
   ])
-  const text = workshopMessage(window, interval ?? daily, daily)
+  const text = workshopMessage(window, interval ?? daily, daily) +
+    (window.hour === hours[0] ? '\n\n' + await yesterday(db, window.day) : '')
   for (let offset = 0; offset < recipients.length; offset += 10) {
     await Promise.all(recipients.slice(offset, offset + 10).map(async ({ id }) => {
       const key = [window.day, window.hour, id]
@@ -108,7 +109,7 @@ export async function deliverWorkshopReport(db: Pool, now = new Date(), send = t
         INSERT INTO workshop_deliveries(day,hour,member_id,state)
         SELECT $1,$2,$3,'sending' WHERE EXISTS (
           SELECT FROM workshop_subscribers s JOIN members m ON m.id=s.member_id
-          WHERE s.member_id=$3 AND m.active AND m.role IN ('admin','viewer')
+          WHERE s.member_id=$3 AND m.active AND m.role IN ('admin','master','viewer')
         )
         ON CONFLICT (day,hour,member_id) DO UPDATE SET state='sending',updated_at=now()
         WHERE workshop_deliveries.state='retry' RETURNING member_id
@@ -121,6 +122,27 @@ export async function deliverWorkshopReport(db: Pool, now = new Date(), send = t
     }))
   }
   return stats
+}
+
+/** Первая сводка дня дополняется итогом прошлого рабочего дня: выпуск, брак, доля внесённого вручную, хвосты. */
+export async function yesterday(db: Pool, day: string) {
+  const date = new Date(day + 'T12:00:00Z')
+  do date.setUTCDate(date.getUTCDate() - 1); while (date.getUTCDay() === 0 || date.getUTCDay() === 6)
+  const previous = date.toISOString().slice(0, 10)
+  const from = new Date(previous + 'T00:00:00+03:00').toISOString(), to = new Date(Date.parse(from) + 86_400_000).toISOString()
+  const [report, { rows: [tails] }] = await Promise.all([workshopReport(db, { from, to }), db.query<{ auto: number; repair: number }>(`
+    SELECT (SELECT count(*)::int FROM shifts WHERE closed_by_schedule AND started_at >= $1 AND started_at < $2) AS auto,
+      (SELECT count(*)::int FROM (SELECT DISTINCT ON (defect_number, unit) status FROM defect_workflow
+        ORDER BY defect_number, unit, version DESC) w WHERE w.status='repair') AS repair`, [from, to])])
+  const all = (report.manual?.manual ?? 0) + (report.manual?.tapped ?? 0)
+  const made = report.totals.good + report.totals.defects
+  return [`Вчера, ${previous.split('-').reverse().slice(0, 2).join('.')}`,
+    `Выпуск: годные ${units(report.totals.good)} · брак ${units(report.totals.defects)}` +
+      (made ? ` (${Math.round(report.totals.defects / made * 100)}%)` : ''),
+    ...(all ? [`Внесено вручную: ${Math.round((report.manual?.manual ?? 0) / all * 100)}% от подсчёта`] : []),
+    ...(tails.auto ? [`Смен не закрыли сами: ${tails.auto} (закрылись по расписанию)`] : []),
+    ...(tails.repair ? [`Ждут ремонта сейчас: ${tails.repair}`] : []),
+  ].join('\n')
 }
 
 /** За 20 минут до конца смены по расписанию — одно напоминание в бот тем, у кого смена ещё открыта. */
@@ -142,12 +164,13 @@ export async function remindShiftEnds(db: Pool, send = telegramSend) {
   return sent
 }
 
-async function telegramSend(chat: string, text: string): Promise<'sent' | 'retry' | 'blocked' | 'uncertain'> {
+export async function telegramSend(chat: string, text: string, button?: { text: string; url: string }): Promise<'sent' | 'retry' | 'blocked' | 'uncertain'> {
   const token = process.env.TELEGRAM_BOT_TOKEN
   if (!token) throw new Error('TELEGRAM_BOT_TOKEN is missing')
   const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(6000),
-    body: JSON.stringify({ chat_id: chat, text, link_preview_options: { is_disabled: true } }),
+    body: JSON.stringify({ chat_id: chat, text, link_preview_options: { is_disabled: true },
+      ...(button && { reply_markup: { inline_keyboard: [[button]] } }) }),
   })
   const result = await response.json()
   if (result.ok === true) return 'sent'

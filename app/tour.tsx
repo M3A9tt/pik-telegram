@@ -42,7 +42,7 @@ const admin: Step[] = [
 
 /** required — первый раз после обновления: пропустить нельзя, нужно дойти до конца. Из профиля — можно закрыть. */
 export function Tour({ role, user, required, onClose }: { role: Role; user: string; required: boolean; onClose: () => void }) {
-  const steps = role === 'viewer' ? master : role === 'admin' ? admin : operator
+  const steps = role === 'viewer' ? master : role === 'admin' || role === 'master' ? admin : operator
   const [index, setIndex] = useState(0)
   const step = steps[index]
   const last = index === steps.length - 1

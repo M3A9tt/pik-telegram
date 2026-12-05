@@ -2,7 +2,7 @@ import type { PoolClient } from 'pg'
 import { defectCode, HttpError, member } from './db'
 import { editItemSerial } from './item-serials'
 import { findDefect, findReport, resolveTicket } from './defects'
-import { repairActions, type DefectDetails, type ItemHistory, type Member, type RepairStep } from './types'
+import { repairActions, type DefectDetails, type ItemHistory, type Member, type RepairStep, manager } from './types'
 
 type DB = Pick<PoolClient, 'query'>
 type Unit = {
@@ -57,7 +57,7 @@ export async function searchItems(db: DB, viewer: Member, filters: { serial?: st
       WHERE e.source_id=u.id
     ) fix ON true
     ORDER BY u.recorded_at DESC,u.seq DESC
-  `, [filters.serial ?? null,viewer.role==='admin',viewer.role==='operator',viewer.id,filters.offset,filters.counter ?? null,filters.item ?? null])
+  `, [filters.serial ?? null,manager(viewer.role),viewer.role==='operator',viewer.id,filters.offset,filters.counter ?? null,filters.item ?? null])
   return { items: rows.slice(0,30), more: rows.length>30 }
 }
 
@@ -67,7 +67,7 @@ export async function reportLateDefect(db: PoolClient, author: Member, itemId: s
     WHERE e.id=$1 AND e.kind='unit'
   `, [itemId])
   if (!item) throw new HttpError(404, 'Изделие не найдено.')
-  if (author.role !== 'admin' && (author.role !== 'operator' || author.id !== item.actor)) {
+  if (!manager(author.role) && (author.role !== 'operator' || author.id !== item.actor)) {
     throw new HttpError(403, 'Брак может оформить исходный оператор или администратор.')
   }
   await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [item.counter_id])
@@ -129,7 +129,7 @@ export async function transitionRepair(db: PoolClient, author: Member, code: str
     throw new HttpError(409,'Такой переход сейчас недоступен.')
   }
   if (request.assignee && assignee !== report.assigneeId && assignee !== author.id) {
-    if (author.role !== 'admin' && report.reporterId !== author.id) {
+    if (!manager(author.role) && report.reporterId !== author.id) {
       throw new HttpError(403,'Назначать другого сотрудника может автор записи или администратор.')
     }
     const responsible = await member(db,assignee)

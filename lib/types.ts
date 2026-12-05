@@ -1,9 +1,11 @@
-export const roles = { admin: 'Администратор', operator: 'Оператор', viewer: 'Наблюдатель' } as const
+export const roles = { admin: 'Администратор', master: 'Мастер', operator: 'Оператор', viewer: 'Наблюдатель' } as const
 export type Role = keyof typeof roles
+/** Администратор или мастер: все рабочие права. Управление доступом — только у администратора. */
+export const manager = (role?: Role | null) => role === 'admin' || role === 'master'
 export type Member = { id: string; name: string; job: string; role: Role; active: boolean; count_edit_until: string | null; can_edit_counts: boolean; is_owner?: boolean }
 export const counterModes = { piece: 'Штуки', set: 'Комплекты', batch: 'Партии' } as const
 export type CounterMode = keyof typeof counterModes
-export type Counter = { id: string; name: string; target: number | null; mode: CounterMode; owner_id: string | null; scan_reminder: boolean; zone_id?: string | null }
+export type Counter = { id: string; name: string; target: number | null; mode: CounterMode; owner_id: string | null; scan_reminder: boolean; zone_id?: string | null; final_product?: boolean }
 export const zoneKinds = {
   intake: 'Приёмка — принято', blanks: 'Заготовки — заготовлено', output: 'Выпуск — готовые, тестирует сам',
   pretest: 'Сборка — уходит на тест', test: 'Тест — проверено, выпуск', packing: 'Упаковка — упаковано',
@@ -48,7 +50,8 @@ export type Shift = {
   plannedEnd?: string | null; autoClosed?: boolean; zoneId?: string | null; lunchConfirmed?: boolean
 }
 export type ShiftSchedule = { starts: string; ends: string; lunchStarts?: string; lunchEnds?: string }
-export type ShiftState = { version: string | null; last: Shift | null; schedule?: ShiftSchedule }
+export type ShiftState = { version: string | null; last: Shift | null; schedule?: ShiftSchedule
+  rollCall?: { id: string; startedBy: string; deadline: string; invited: boolean; markedAt: string | null } | null }
 export type ShiftReport = { workMs: number; breakMs: number; history: (Shift & { corrections: Correction[] })[]; more: boolean }
 
 export type CountValues = Pick<Batch, 'label' | 'target' | 'good' | 'defects'>
@@ -103,7 +106,7 @@ export type ItemHistory = {
 }
 
 export type JoinForm = { user: null; canJoin?: boolean; approvalRequired?: boolean; requestStatus?: 'pending' | 'rejected' }
-export type JoinRequest = { id: string; name: string; job: string; telegram_name: string; submitted_at: string }
+export type JoinRequest = { id: string; name: string; job: string; telegram_name: string; submitted_at: string; sameAs?: string | null }
 
 export type ProfileActivity = {
   id: string; kind: Kind | ShiftKind | Correction['action']; at: string
@@ -120,8 +123,14 @@ export type ProfileView = {
 export type WorkshopTotals = { good: number; defects: number; setsGood: number; setsDefects: number; closed: number }
 export type WorkshopReport = {
   totals: WorkshopTotals
-  counters: (WorkshopTotals & { id: string; name: string })[]
-  people: (WorkshopTotals & { id: string; name: string; job: string })[]
+  /** Счётчики конечных изделий: только они входят в totals. */
+  finalNames?: string[]
+  counters: (WorkshopTotals & { id: string; name: string; final?: boolean })[]
+  people: (WorkshopTotals & { id: string; name: string; job: string; manual?: number; tapped?: number })[]
+  /** Нажатия и внесённое вручную по часам МСК (24 значения). */
+  hourly?: number[]; hourlyManual?: number[]
+  /** Сколько за период нажато и сколько внесено готовым подсчётом. */
+  manual?: { manual: number; tapped: number } | null
   active: { id: string; name: string; job: string; startedAt: string; onBreakSince: string | null; zoneId: string | null }[]
   zones?: ZoneStats[]
 }
@@ -132,13 +141,15 @@ export type ZoneStats = WorkshopTotals & {
 export type SerialRegisterEntry = {
   id: string; serial: string | null; recordNumber: string | null; at: string; counter: string; operator: string
   batch: number; batchOpen: boolean; mode: CounterMode; canManage: boolean; status: RepairStatus | 'defect'
+  notes?: ItemNote[]
 }
+export type ItemNote = { text: string; author: string; at: string }
 
 export type Pallet = {
   id: string; number: string; counter: string; creator: string; at: string; quantity: number; canRelease: boolean
 }
 export type PalletSet = {
-  id: string; recordNumber: string; serial: string | null; operator: string; at: string
+  id: string; recordNumber: string; serial: string | null; operator: string; at: string; batch?: number; mode?: CounterMode
 }
 export type PalletMember = {
   id: string; recordNumber: string; serial: string | null; status: 'good' | 'defect' | 'removed'

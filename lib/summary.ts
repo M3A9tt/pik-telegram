@@ -1,4 +1,4 @@
-import { countContributionsSql } from './count-contributions'
+import { contributionsSql } from './count-contributions'
 import { database } from './db'
 import { defectSummary } from './defects'
 import type { Member, Summary } from './types'
@@ -12,7 +12,7 @@ export async function summary(filters: {
       SELECT b.*, c.name FROM batches b JOIN counters c ON c.id = b.counter_id
       WHERE b.deleted_at IS NULL AND ($1::uuid IS NULL OR c.id = $1)
     ), contributions AS (
-      ${countContributionsSql}
+      ${contributionsSql(from ? '$3::timestamptz' : undefined)}
     ), totals AS (
       SELECT COALESCE(sum(good) FILTER (WHERE mode <> 'set'), 0) AS good,
         COALESCE(sum(defects) FILTER (WHERE mode <> 'set'), 0) AS defects,

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowDown, ArrowUp, ChevronRight, Clipboard, Factory, Pencil, Plus, UserRound } from 'lucide-react'
 import { ApiError, api, message } from '../lib/client'
-import { repairStatuses, counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type DefectTicket, type DuplicateItem, type Counter, type JoinRequest, type Member, type Role, type ShiftSchedule, type ShiftState, type Summary } from '../lib/types'
+import { manager, repairStatuses, counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type DefectTicket, type DuplicateItem, type Counter, type JoinRequest, type Member, type Role, type ShiftSchedule, type ShiftState, type Summary } from '../lib/types'
 
 import { cleanDefect, CorrectionReason, defectEntered, DefectGroupsFields, DefectPicker, useDefectGroups } from './defect-entry'
 import { Dialog } from './dialog'
@@ -171,7 +171,8 @@ export function CounterEditor({ edit, onClose, onSaved }: {
       const values = new FormData(event.currentTarget)
       void form.run(event, async () => {
         const input = { name: values.get('name'), target: byBatch ? Number(values.get('target')) : null,
-          scanReminder: mode === 'set' ? undefined : values.has('scanReminder'), ...(values.has('zoneId') && { zoneId: String(values.get('zoneId')) || null }) }
+          scanReminder: mode === 'set' ? undefined : values.has('scanReminder'), ...(values.has('zoneId') && { zoneId: String(values.get('zoneId')) || null }),
+          ...(!bulk && { finalProduct: values.has('finalProduct') }) }
         if (bulk) {
           const names = String(values.get('names')).split(/\r?\n/).map(name => name.trim()).filter(Boolean)
           if (names.length < 2 || names.length > 25) throw new ApiError(400, 'Укажите от 2 до 25 названий, каждое с новой строки.')
@@ -197,6 +198,8 @@ export function CounterEditor({ edit, onClose, onSaved }: {
         {zones.map(zone => <option key={zone.id} value={zone.id}>{zone.code} · {zone.name}</option>)}
       </select></label>}
       {byBatch && <label>{edit ? 'Норма для следующих партий' : 'Всего штук в партии'}<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit?.target ?? 100} required /></label>}
+      {!bulk && <label className="check"><input type="checkbox" name="finalProduct" defaultChecked={edit?.final_product} />
+        Конечное изделие — входит в общий выпуск цеха</label>}
       {mode === 'set' ? <p className="edit-hint">Серийный номер комплекта можно добавить, но он не обязателен.</p> :
         <label className="check"><input type="checkbox" name="scanReminder" defaultChecked={edit?.scan_reminder} />
           Требовать последние 7 цифр для каждого изделия</label>}
@@ -448,7 +451,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [revision, setRevision] = useState(0)
   type SummaryView = 'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'serials' | 'workshop' | 'pallets' | 'pallet-create'
   // Сводку открывают ради одного и того же вида: мастер — «Цех», оператор — свои партии. Запоминаем выбор на устройстве.
-  const canSeeWorkshop = user.role === 'viewer' || user.role === 'admin'
+  const canSeeWorkshop = user.role === 'viewer' || manager(user.role)
   const viewKey = 'pik-summary-view:' + user.id
   const [view, setView] = useState<SummaryView>(() => {
     if (initialView !== 'count' || initialBatch || initialDuplicate) return initialView
@@ -456,7 +459,8 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       const saved = localStorage.getItem(viewKey) as SummaryView | null
       if (saved && ['count', 'shift', 'batch-total', 'defects', 'corrections', 'workshop'].includes(saved) && (saved !== 'workshop' || canSeeWorkshop)) return saved
     } catch {}
-    return initialView
+    // Мастеру сводка открывается сразу на «Цехе».
+    return initialView === 'count' && user.role === 'master' ? 'workshop' : initialView
   })
   useEffect(() => {
     if (!canSeeWorkshop && view === 'workshop') { setView('count'); return }
@@ -480,8 +484,14 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   useEffect(() => {
     if (view==='items' || view === 'serials' || view === 'workshop' || view === 'pallets' || view === 'pallet-create') return
     let active = true
+    // Один запрос за раз: на медленной связи ответ может идти дольше интервала, и запросы копились бы в очередь.
+    let loading = false
     const load = async () => {
-      if (document.visibilityState === 'hidden') return
+      if (document.visibilityState === 'hidden' || loading) return
+      loading = true
+      try { await loadOnce() } finally { loading = false }
+    }
+    const loadOnce = async () => {
       const params = new URLSearchParams({ [view === 'shift' ? 'shiftOffset' : 'offset']: String(offset) })
       if (view !== 'shift' && counter) params.set('counter', counter)
       if (view === 'defects' || view === 'corrections') params.set('detail', view)
@@ -518,7 +528,8 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       }
     }
     void load()
-    const timer = window.setInterval(load, 3000)
+    // Сводка обновляется раз в 5 секунд: чаще цифры всё равно не успевают поменяться заметно, а запрос тяжёлый.
+    const timer = window.setInterval(load, 5000)
     return () => { active = false; clearInterval(timer) }
   }, [actor, counter, defectBatch, from, offset, onForbidden, period, repairZone, reportKey, revision, to, view])
 
@@ -543,7 +554,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
     return !pendingSwap && !first.removed && second && !second.removed && first.counterName === second.counterName
   }
 
-  const defectOrderMode = user.role === 'admin' && Boolean(counter) && movingDefects
+  const defectOrderMode = manager(user.role) && Boolean(counter) && movingDefects
   const defects = state?.defectReports ?? []
   const visibleDefects = defectOrderMode ? [...defects].sort((a, b) => {
     const number = (code: string) => BigInt(code.slice(code.lastIndexOf('-') + 1))
@@ -566,7 +577,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
     onChanged={() => { setReport(undefined); setRevision(value => value + 1); onChanged() }}
     onBack={() => { setView('count'); setOffset(0) }} />
 
-  if (view === 'workshop' && canSeeWorkshop) return <Workshop counters={counters} onBack={() => setView('count')} />
+  if (view === 'workshop' && canSeeWorkshop) return <Workshop counters={counters} onBack={() => setView('count')} canMark={manager(user.role)} />
 
   return <section>
     <h1>Сводка</h1>
@@ -622,7 +633,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
     {state && view === 'defects' && <>
       <div className="section-head">
         <h2>Записи о браке</h2>
-        {user.role === 'admin' && counter && state.defectReports.length > 1 && <button type="button"
+        {manager(user.role) && counter && state.defectReports.length > 1 && <button type="button"
           className="secondary" aria-pressed={movingDefects} disabled={pendingSwap}
           onClick={() => { setMovingDefects(current => !current); setSwapError('') }}>
           {movingDefects ? 'Готово' : 'Поменять номера'}
@@ -725,9 +736,9 @@ export function Team({ user, onOpenProfile }: { user: Member; onOpenProfile: (id
   const [schedule, setSchedule] = useState<ShiftSchedule>()
   useEffect(() => {
     void api<Member[]>('members').then(setMembers).catch(problem => setError(message(problem)))
-    if (user.role === 'admin') void api<ShiftState>('shift').then(state => setSchedule(state.schedule)).catch(() => {})
+    if (manager(user.role)) void api<ShiftState>('shift').then(state => setSchedule(state.schedule)).catch(() => {})
     const loadRequests = () => {
-      if (document.visibilityState !== 'hidden') {
+      if (user.role === 'admin' && document.visibilityState !== 'hidden') {
         void api<JoinRequest[]>('join-requests').then(setRequests).catch(problem => setError(message(problem)))
       }
     }
@@ -736,8 +747,10 @@ export function Team({ user, onOpenProfile }: { user: Member; onOpenProfile: (id
     return () => clearInterval(timer)
   }, [])
 
+  const access = user.role === 'admin'
   return <section><h1>Команда</h1>
-    <form className="card form team-invite" onSubmit={event => {
+    {!access && <p className="edit-hint">Приглашения, заявки и роли меняет администратор. Мастеру доступны позиции цеха и рабочий день — ниже.</p>}
+    {access && <><form className="card form team-invite" onSubmit={event => {
       const values = new FormData(event.currentTarget)
       void form.run(event, async () => {
         const result = await api<{ url: string }>('invites', 'POST',
@@ -768,17 +781,17 @@ export function Team({ user, onOpenProfile }: { user: Member; onOpenProfile: (id
       <div><b>{request.name}</b><small>{request.job}</small></div>
       <span className="number-tag">Рассмотреть</span>
     </button>)}</div>
-    {application && <ApplicationReview user={user} application={application} onClose={() => setApplication(undefined)}
+    {application && access && <ApplicationReview user={user} application={application} onClose={() => setApplication(undefined)}
       onSaved={approved => {
         setRequests(current => current.filter(item => item.id !== application.id))
         if (approved) setMembers(current => [...current.filter(item => item.id !== approved.id), approved]
           .sort((a, b) => a.name.localeCompare(b.name, 'ru')))
         setApplication(undefined)
-      }} />}
+      }} />}</>}
     <h2>Сотрудники</h2>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="list">{members.map(member => <div className="team-person" key={member.id}>
-      <button className="list-row card member" disabled={!user.is_owner && member.role === 'admin' && member.id !== user.id} onClick={() => setEdit(member)}>
+      <button className="list-row card member" disabled={!access || (!user.is_owner && member.role === 'admin' && member.id !== user.id)} onClick={() => setEdit(member)}>
         <div><b>{member.name}</b><small>{member.job}{member.id === user.id ? ' · Вы' : ''}{member.role === 'operator' && member.can_edit_counts ? ' · Расширенные права на партии' : ''}</small></div>
         <span className="number-tag">{member.active ? roles[member.role] : 'Доступ закрыт'}</span>
       </button>
@@ -788,8 +801,8 @@ export function Team({ user, onOpenProfile }: { user: Member; onOpenProfile: (id
       setMembers(current => current.map(item => item.id === updated.id ? updated : item))
       setEdit(undefined)
     }} />}
-    {user.role === 'admin' && <ZonesAdmin />}
-  {user.role === 'admin' && <ShiftScheduleForm schedule={schedule} onSave={async value => {
+    {manager(user.role) && <ZonesAdmin />}
+  {manager(user.role) && <ShiftScheduleForm schedule={schedule} onSave={async value => {
       setSchedule(await api<ShiftSchedule>('shift/schedule', 'PATCH', value))
     }} />}
   </section>
@@ -801,6 +814,7 @@ function ApplicationReview({ user, application, onClose, onSaved }: {
   const form = useSubmit()
   return <Dialog title="Рассмотреть заявку" onClose={onClose}>
     {application.telegram_name && <p>Имя в Telegram · {application.telegram_name}</p>}
+    {application.sameAs && <p className="form-error" role="note">Уже есть сотрудник: {application.sameAs}. Если это тот же человек с другого Telegram — отклоните заявку, чтобы не появился второй аккаунт.</p>}
     <form className="form" onSubmit={event => {
       const button = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
       const values = new FormData(event.currentTarget)
