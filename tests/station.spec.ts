@@ -27,7 +27,7 @@ test('станция поста: привязка по коду, почасов�
   const created = await request.post('/api/stations', { data: { name: 'ПК в чистой зоне', zoneId: 'blanks' } })
   expect(created.status(), await created.text()).toBe(201)
   const { id: stationId } = await created.json()
-  const pairing = await (await request.post(`/api/stations/${stationId}/code`)).json()
+  const pairing = await (await request.post(`/api/stations/${stationId}/code`, { data: {} })).json()
   expect(pairing.code).toMatch(/^[A-Z2-9]{8}$/)
 
   const station = await browser.newContext()
@@ -88,7 +88,7 @@ test('станция поста: привязка по коду, почасов�
   expect((await request.patch('/api/stations/feature', { data: { enabled: true } })).ok()).toBeTruthy()
   expect((await station.request.get('/api/station')).ok()).toBeTruthy()
 
-  expect((await request.delete(`/api/stations/${stationId}`)).ok()).toBeTruthy()
+  expect((await request.delete(`/api/stations/${stationId}`, { data: {} })).ok()).toBeTruthy()
   expect((await station.request.get('/api/station')).status()).toBe(401)
   await station.close()
 })

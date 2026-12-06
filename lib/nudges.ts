@@ -32,7 +32,7 @@ export async function sendNudges(db: Pool, sender: Member, memberIds: string[], 
 export async function todayNudges(db: DB) {
   return (await db.query<Nudge>(`
     SELECT DISTINCT ON (n.member_id) ${columns} FROM nudges n JOIN members s ON s.id=n.sender
-    WHERE n.sent_at >= ((now() AT TIME ZONE 'Europe/Moscow')::date) AT TIME ZONE 'Europe/Moscow'
+    WHERE n.sent_at >= ((now() AT TIME ZONE 'Europe/Moscow')::date)::timestamp AT TIME ZONE 'Europe/Moscow'
     ORDER BY n.member_id, n.sent_at DESC`)).rows
 }
 
