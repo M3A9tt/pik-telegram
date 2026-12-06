@@ -128,6 +128,7 @@ test('оператор считает, отмечает брак, восстан
   await reuse.close()
 
   await shiftOn(page.request)
+  await expect(page.getByRole('region', { name: 'Моя смена' })).toContainText('Смена идёт')
   const send = '**/api/counters/*/actions'
   await page.route(send, route => route.abort())
   const tap = page.getByRole('button', { name: '1 штука' })
@@ -1101,16 +1102,18 @@ test('общая ссылка принимает несколько заявок
   await review.getByLabel('Роль сотрудника').selectOption('viewer')
   await review.getByRole('button', { name: 'Одобрить заявку' }).click()
   await expect(review).toHaveCount(0)
-  await firstPage.getByRole('button', { name: 'Проверить статус' }).click()
-  await expect(firstPage.getByRole('heading', { name: 'Сводка' })).toBeVisible()
+  // The pending screen polls automatically, so its status button may already have disappeared.
+  await firstPage.bringToFront()
+  await expect(firstPage.getByRole('heading', { name: 'Сводка' })).toBeVisible({ timeout: 12_000 })
   await expect(firstPage.getByText('Анна Проверенная', { exact: true })).toBeVisible()
   expect((await first.request.get('/api/summary')).ok()).toBeTruthy()
 
   await page.getByRole('button', { name: /Другая заявка/ }).click()
   await review.getByRole('button', { name: 'Отклонить' }).click()
   await expect(review).toHaveCount(0)
-  await secondPage.getByRole('button', { name: 'Проверить статус' }).click()
-  await expect(secondPage.getByRole('heading', { name: 'Заявку отклонили' })).toBeVisible()
+  // The pending screen polls automatically, so its status button may already have disappeared.
+  await secondPage.bringToFront()
+  await expect(secondPage.getByRole('heading', { name: 'Заявку отклонили' })).toBeVisible({ timeout: 12_000 })
   expect((await second.request.get('/api/summary')).status()).toBe(403)
   expect((await second.request.post('/api/join', { data: { name: 'Повтор', job: 'Сборщик' } })).status()).toBe(403)
   await Promise.all([first.close(), second.close(), delegated.close()])
@@ -2059,6 +2062,14 @@ test('ремонт одной единицы группового брака н�
   const path='/api/summary?detail=defects&counter='+counter.id
   const initial: Summary=await (await page.request.get(path)).json()
   const [first,second,third]=initial.defectReports
+  const registerUrl='/api/serial-register?counter='+counter.id
+  for (const [index,ticket] of [first,second,third].entries()) {
+    const saved=await page.request.patch('/api/defects/'+encodeURIComponent(ticket.code),{data:{
+      subject:ticket.subject,detail:ticket.detail,revision:0,expectedSerial:null,serial:'ГРУППА-123456'+index,
+    }})
+    expect(saved.ok(),await saved.text()).toBeTruthy()
+  }
+  expect((await (await page.request.get(registerUrl)).json()).entries).toHaveLength(3)
   const endpoint='/api/defects/'+encodeURIComponent(first.code)+'/workflow'
   for(const [revision,status] of ['repair','good'].entries()) {
     const response=await page.request.post(endpoint,{data:{id:randomUUID(),revision,status,comment:'Проверка группы'}})
@@ -2075,6 +2086,36 @@ test('ремонт одной единицы группового брака н�
   const queue: Summary=await (await page.request.get(path+'&repairZone=small-repair')).json()
   expect(queue.defectReports.map(x=>x.code)).toEqual([second.code])
   expect(await (await page.request.get('/api/defects/'+encodeURIComponent(third.code))).json()).toMatchObject({removed:true})
+  const register=await page.request.get(registerUrl)
+  expect(register.ok(),await register.text()).toBeTruthy()
+  expect((await register.json()).entries).toEqual(expect.arrayContaining([
+    expect.objectContaining({ serial:'ГРУППА-1234560',status:'good' }),
+    expect.objectContaining({ serial:'ГРУППА-1234561',status:'defect' }),
+  ]))
+  const { entries } = await (await page.request.get(registerUrl)).json()
+  expect(entries).toHaveLength(2)
+  const active = entries.find((entry: { status: string }) => entry.status === 'defect')
+  const fixed = entries.find((entry: { status: string }) => entry.status === 'good')
+  const activePath = '/api/serial-register/' + encodeURIComponent(active.id)
+  const newSerial = 'ГРУППА-1234567'
+  const edit = await page.request.patch(activePath, { data: { action: 'edit', expected: active.serial, serial: newSerial } })
+  expect(edit.ok(), await edit.text()).toBeTruthy()
+  expect(await (await page.request.get('/api/defects/'+encodeURIComponent(second.code))).json()).toMatchObject({ serial: newSerial })
+  const removeActive = await page.request.patch(activePath, { data: { action: 'remove', expected: newSerial, status: active.status, reason: 'Дубль в группе' } })
+  expect(removeActive.ok(), await removeActive.text()).toBeTruthy()
+  expect(await (await page.request.get('/api/defects/'+encodeURIComponent(second.code))).json()).toMatchObject({ removed: true })
+  expect((await (await page.request.get(path)).json())).toMatchObject({ good: 1, defects: 0 })
+  const removeFixed = await page.request.patch('/api/serial-register/' + encodeURIComponent(fixed.id), {
+    data: { action: 'remove', expected: fixed.serial, status: fixed.status, reason: 'Дубль после ремонта' },
+  })
+  expect(removeFixed.ok(), await removeFixed.text()).toBeTruthy()
+  expect(await (await page.request.get('/api/defects/'+encodeURIComponent(first.code))).json()).toMatchObject({ removed: true })
+  expect((await (await page.request.get(registerUrl)).json()).entries).toHaveLength(0)
+  expect((await (await page.request.get(path)).json())).toMatchObject({ good: 0, defects: 0, total: 0 })
+  const reused = await page.request.post('/api/counters/' + counter.id + '/actions', { data: {
+    id: randomUUID(), batchId: batch.id, kind: 'unit', tappedAt: Date.now(), serial: fixed.serial,
+  } })
+  expect(reused.ok(), await reused.text()).toBeTruthy()
 })
 
 test('подсказки и смешанный брак сохраняются одной правкой с отдельными номерами', async ({ page, browser }) => {
@@ -2181,7 +2222,7 @@ test('мастер получает выпуск цеха и включает р
   await enroll(operator, admin.request, actor + 1, 'operator', 'Оператор сводки')
   await shiftOn(operator.request)
   const counter: Counter = await (await admin.request.post('/api/counters', {
-    data: { name: 'Выпуск участка', target: null },
+    data: { name: 'Выпуск участка', target: null, finalProduct: true },
   })).json()
   const path = '/api/counters/' + counter.id
   const { batch }: CountState = await (await admin.request.get(path)).json()
@@ -2194,11 +2235,32 @@ test('мастер получает выпуск цеха и включает р
   expect((await operator.request.post('/api/workshop/subscription', { data: { enabled: true } })).status()).toBe(403)
   expect((await page.request.post('/api/workshop/deliver')).status()).toBe(401)
   await page.goto('/')
-  await page.getByRole('button', { name: 'Цех', exact: true }).click()
+  const entry = page.getByRole('button', { name: 'Цех', exact: true })
+  await expect(entry).toBeInViewport()
+  await expect(page.getByRole('group', { name: 'Вид сводки' }).getByRole('button', { name: 'Цех', exact: true })).toHaveCount(0)
+  await entry.click()
   await expect(page.getByRole('heading', { name: 'Сводка цеха' })).toBeVisible()
+  const output = page.getByRole('region', { name: 'Выпуск за период' })
+  await expect(output).toBeInViewport()
+  await expect(output).toContainText('Готово')
+  await expect(output).toContainText('Брак')
+  await expect(page.getByRole('heading', { name: 'Сводки в Telegram' })).not.toBeInViewport()
   await expect(page.getByRole('link', { name: 'Открыть чат бота и нажать «Старт»' })).toHaveAttribute('href', 'https://t.me/pik_test_bot')
   await page.getByRole('button', { name: 'Подключить рассылку' }).click()
   await expect(page.getByRole('button', { name: 'Отключить рассылку' })).toBeVisible()
+  await page.getByRole('button', { name: 'Назад к сводке' }).click()
+  await expect(entry).toBeVisible()
+  const adminPage = await admin.newPage()
+  await adminPage.goto('/')
+  await adminPage.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await expect(adminPage.getByRole('button', { name: 'Цех', exact: true })).toBeInViewport()
+  await adminPage.getByRole('button', { name: 'Цех', exact: true }).click()
+  await expect(adminPage.getByRole('region', { name: 'Выпуск за период' })).toBeVisible()
+  const operatorPage = await operator.newPage()
+  await operatorPage.goto('/')
+  await operatorPage.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await expect(operatorPage.getByRole('heading', { name: 'Сводка', exact: true })).toBeVisible()
+  await expect(operatorPage.getByRole('button', { name: 'Цех', exact: true })).toHaveCount(0)
 
   const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
   try {
@@ -2208,6 +2270,7 @@ test('мастер получает выпуск цеха и включает р
     const filters = new URLSearchParams({ counter: counter.id, from: date + 'T00:00:00+03:00', to: date + 'T13:00:00+03:00' })
     const report = await page.request.get('/api/summary/workshop?' + filters)
     expect(report.ok(), await report.text()).toBeTruthy()
+    expect((await operator.request.get('/api/summary/workshop?' + filters)).status()).toBe(403)
     expect(await report.json()).toMatchObject({
       totals: { good: 2, defects: 0, closed: 0 },
       counters: [{ id: counter.id, good: 2 }],
@@ -2402,6 +2465,88 @@ test('позиции цеха: смена на позиции, переход, �
   await Promise.all([admin.close(), master.close()])
 })
 
+test('мастер зовёт из «Цеха»: сотрудник видит просьбу и отвечает, мастер видит ответ', async ({ browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  const worker = await browser.newContext()
+  await enroll(worker, admin.request, actor, 'operator', 'Зовём ' + actor)
+  const operator = await browser.newContext()
+  await enroll(operator, admin.request, actor + 1, 'operator', 'Не мастер ' + actor)
+  await shiftOn(worker.request)
+
+  expect((await operator.request.post('/api/workshop/nudges', { data: { memberIds: [String(actor)], kind: 'come' } })).status()).toBe(403)
+  const sent = await admin.request.post('/api/workshop/nudges', { data: { memberIds: [String(actor)], kind: 'quiet' } })
+  expect(sent.status(), await sent.text()).toBe(201)
+  expect((await sent.json()).sent).toBe(1)
+  // Ту же просьбу сразу второй раз не шлём.
+  expect((await (await admin.request.post('/api/workshop/nudges', { data: { memberIds: [String(actor)], kind: 'quiet' } })).json()).sent).toBe(0)
+
+  const state = await (await worker.request.get('/api/shift')).json() as ShiftState
+  expect(state.nudge?.text).toContain('Всё в порядке?')
+  expect((await operator.request.post(`/api/nudges/${state.nudge!.id}/answer`, { data: { answer: 'ok' } })).status()).toBe(404)
+
+  const page = await worker.newPage()
+  await open(page, actor)
+  const prompt = page.getByRole('alert').filter({ hasText: 'Всё в порядке?' })
+  await prompt.getByRole('button', { name: 'Нужна помощь' }).click()
+  await expect(prompt).toHaveCount(0)
+  expect((await (await worker.request.get('/api/shift')).json()).nudge).toBeNull()
+
+  const day = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10)
+  const params = new URLSearchParams({ from: new Date(`${day}T00:00:00+03:00`).toISOString(), to: new Date().toISOString() })
+  const report = await (await admin.request.get('/api/summary/workshop?' + params)).json() as WorkshopReport
+  expect(report.nudges?.find(nudge => nudge.memberId === String(actor))).toMatchObject({ kind: 'quiet', answer: 'help' })
+  expect(report.hourlyOutput).toHaveLength(24)
+  expect(report.active.find(person => person.id === String(actor))?.role).toBe('operator')
+  expect((await (await operator.request.get('/api/summary/workshop?' + params))).status()).toBe(403)
+  // Часы графика — в поясе телефона; неизвестный пояс не ломает отчёт, а считается по Москве.
+  const shifted = await (await admin.request.get('/api/summary/workshop?' + params + '&tz=Asia/Yekaterinburg')).json() as WorkshopReport
+  expect(shifted.hourly!.slice(2)).toEqual(report.hourly!.slice(0, 22))
+  const unknown = await admin.request.get('/api/summary/workshop?' + params + '&tz=Mars/Olympus')
+  expect(unknown.status()).toBe(200)
+  expect((await unknown.json()).hourly).toEqual(report.hourly)
+
+  const masterPage = await admin.newPage()
+  await masterPage.goto('/')
+  await masterPage.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await masterPage.getByRole('button', { name: 'Цех', exact: true }).click()
+  await expect(masterPage.getByRole('region', { name: 'Сигналы' })).toContainText('Зовём ' + actor + ' просит помощи')
+  await Promise.all([admin.close(), worker.close(), operator.close()])
+})
+
+test('мастерам рассылка цеха включена сразу, отключение запоминается', async ({ browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  const master = await browser.newContext()
+  await enroll(master, admin.request, actor, 'master', 'Мастер рассылки')
+  const viewer = await browser.newContext()
+  await enroll(viewer, admin.request, actor + 1, 'viewer', 'Наблюдатель рассылки')
+  const subscription = async (context: BrowserContext) => (await (await context.request.get('/api/workshop/subscription')).json()).enabled
+  expect(await subscription(master)).toBe(true)
+  expect(await subscription(viewer)).toBe(false)
+
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  try {
+    const recipients = async (day: string) => {
+      const sent: string[] = []
+      await deliverWorkshopReport(db, new Date(day + 'T10:01:00Z'), async id => { sent.push(id); return 'sent' as const })
+      return sent
+    }
+    // Будний день далеко в прошлом: ни один другой тест туда не рассылает.
+    expect(await recipients('2025-03-03')).toContain(String(actor))
+    expect(await recipients('2025-03-03')).not.toContain(String(actor + 1))
+    expect((await master.request.post('/api/workshop/subscription', { data: { enabled: false } })).ok()).toBeTruthy()
+    expect(await subscription(master)).toBe(false)
+    expect(await recipients('2025-03-04')).not.toContain(String(actor))
+    expect((await master.request.post('/api/workshop/subscription', { data: { enabled: true } })).ok()).toBeTruthy()
+    expect(await subscription(master)).toBe(true)
+    expect(await recipients('2025-03-05')).toContain(String(actor))
+  } finally { await db.end() }
+  await Promise.all([admin.close(), master.close(), viewer.close()])
+})
+
 test('путь изделия: один серийник на разных позициях показывается по порядку', async ({ page, browser }) => {
   const admin = await browser.newContext()
   expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
@@ -2508,4 +2653,712 @@ test('обучение: обязательно при первом входе, �
   await masterPage.getByRole('dialog').getByRole('button', { name: 'Дальше' }).click()
   await expect(masterPage.getByRole('dialog')).toContainText('Цех по позициям')
   await Promise.all([admin.close(), master.close()])
+})
+
+test('общая сводка показывает каждый серийник, открытая партия не скрыта', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Реестр серийников')
+  await shiftOn(page.request)
+  const counter: Counter = await (await page.request.post('/api/counters', { data: { name: 'Реестр ' + actor, target: 100 } })).json()
+  const state: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
+  const numbers = [11, 12, 13].map(n => 'РЕЕСТР-' + actor + n)
+  for (const [index, serial] of [...numbers, undefined].entries()) {
+    const id = randomUUID()
+    const base = `/api/counters/${counter.id}`
+    const tap = await page.request.post(base + '/actions', { data: { id, batchId: state.batch.id, kind: 'unit', tappedAt: Date.now(), serial } })
+    expect(tap.ok(), await tap.text()).toBeTruthy()
+    if (index === 1) {
+      const bad = await page.request.post(base + '/actions', { data: {
+        id: randomUUID(), batchId: state.batch.id, kind: 'defect', itemId: id, tappedAt: Date.now(), report: { subject: 'Панель', detail: 'Полоса' },
+      } })
+      expect(bad.ok(), await bad.text()).toBeTruthy()
+    }
+    if (index === 2) {
+      const undone = await page.request.post(base + '/undo', { data: { itemId: id } })
+      expect(undone.ok(), await undone.text()).toBeTruthy()
+    }
+  }
+  await page.goto('/')
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await page.getByRole('button', { name: 'Серийники · За смену' }).click()
+  const register = page.getByRole('region', { name: 'Серийники и комплекты' })
+  await expect(register.getByLabel('Период')).toHaveValue('shift')
+  await expect(register.getByLabel('Счётчик')).toHaveValue(counter.id)
+  // Весь список: серийники и штуки без номера.
+  await expect(register.getByRole('listitem')).toHaveCount(3)
+  await expect(register.getByRole('heading', { name: 'Серийники и комплекты' })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Вид сводки' })).toHaveCount(0)
+  const resultRows = register.locator('summary')
+  const box = await resultRows.first().boundingBox()
+  expect(box?.height).toBeGreaterThanOrEqual(44)
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(page.viewportSize()!.width)
+  if (process.env.PIK_SERIAL_SCREENSHOT) {
+    const theme = await page.evaluate(() => {
+      const current = document.documentElement.dataset.theme
+      document.documentElement.dataset.theme = 'dark'
+      return current ?? 'light'
+    })
+    await page.screenshot({ path: process.env.PIK_SERIAL_SCREENSHOT })
+    await page.evaluate(value => { document.documentElement.dataset.theme = value }, theme)
+  }
+  await expect(register.getByRole('listitem').filter({ hasText: numbers[1] })).toContainText('Брак')
+  await register.getByText(numbers[0], { exact: true }).click()
+  await expect(register.getByRole('listitem').filter({ hasText: numbers[0] }).getByText('Партия №1 (открыта)', { exact: false })).toBeVisible()
+  await page.getByRole('button', { name: 'Подсчёт', exact: true }).click()
+  await page.getByRole('button', { name: 'Серийники · За всё время' }).click()
+  await expect(register.getByLabel('Период')).toHaveValue('all')
+  await expect(register.getByRole('listitem')).toHaveCount(3)
+  await expect(register.getByText(numbers[2], { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Подсчёт', exact: true }).click()
+  await page.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await page.getByRole('button', { name: 'Серийники и комплекты', exact: true }).click()
+  await expect(register.getByLabel('Счётчик')).toHaveValue('')
+  await register.getByLabel('Серийный номер').fill(numbers[0])
+  await register.getByRole('button', { name: 'Найти', exact: true }).click()
+  await expect(register.getByRole('listitem')).toHaveCount(1)
+  await expect(register.getByText(numbers[0], { exact: true })).toBeVisible()
+  // Feed a real Code 128 image through a simulated camera, not a stubbed decoder.
+  const { readFile } = await import('node:fs/promises')
+  const { prepareZXingModule, writeBarcode } = await import('zxing-wasm/writer')
+  await prepareZXingModule({ overrides: { wasmBinary: await readFile(new URL(import.meta.resolve('zxing-wasm/writer/zxing_writer.wasm'))) }, fireImmediately: true })
+  const serial = numbers[0].slice(-7)
+  const barcode = await writeBarcode('SN-TEST' + serial, { format: 'Code128', scale: 2 })
+  expect(barcode.error).toBe('')
+  const image = 'data:image/png;base64,' + Buffer.from(await barcode.image!.arrayBuffer()).toString('base64')
+  await page.evaluate(source => {
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { configurable: true, value: async () => {
+      const fixture = new Image()
+      fixture.src = source
+      await fixture.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = 480
+      canvas.height = 960
+      const context = canvas.getContext('2d')!
+      const draw = () => {
+        context.fillStyle = '#fff'
+        context.fillRect(0, 0, canvas.width, canvas.height)
+        context.imageSmoothingEnabled = false
+        context.drawImage(fixture, (canvas.width - fixture.width) / 2, (canvas.height - fixture.height) / 2)
+      }
+      const media = canvas.captureStream(24)
+      const track = media.getVideoTracks()[0]
+      const timer = setInterval(() => {
+        if (track.readyState === 'ended') clearInterval(timer)
+        else draw()
+      }, 42)
+      draw()
+      return media
+    } })
+  }, image)
+  const before = await (await page.request.get('/api/counters/' + counter.id)).json() as CountState
+  await page.bringToFront()
+  await register.getByRole('button', { name: 'Сканировать штрихкод' }).click()
+  await expect(page.getByRole('dialog', { name: 'Сканирование штрихкода' })).toBeVisible()
+  await expect(register.getByLabel('Серийный номер')).toHaveValue(serial, { timeout: 12_000 })
+  await expect(register.getByRole('listitem')).toHaveCount(1)
+  await expect(register.getByText(numbers[0], { exact: true })).toBeVisible()
+  const after = await (await page.request.get('/api/counters/' + counter.id)).json() as CountState
+  expect(after.counterTotals).toEqual(before.counterTotals)
+  expect(after.batch.good).toBe(before.batch.good)
+  const row = register.getByRole('listitem').filter({ hasText: numbers[0] })
+  await row.getByText(numbers[0], { exact: true }).click()
+  await row.getByRole('button', { name: 'Редактировать' }).click()
+  const editDialog = page.getByRole('dialog', { name: 'Редактировать серийный номер' })
+  await editDialog.getByLabel('Новый серийный номер').fill(numbers[1])
+  await editDialog.getByRole('button', { name: 'Сохранить номер' }).click()
+  await expect(editDialog.getByRole('alert')).toContainText('уже учтён')
+  const newSerial = 'REVISED-' + actor
+  await editDialog.getByLabel('Новый серийный номер').fill(newSerial)
+  await editDialog.getByRole('button', { name: 'Сохранить номер' }).click()
+  await expect(register.getByRole('status')).toContainText('номер сохранён')
+  const renamed = register.getByRole('listitem').filter({ hasText: newSerial })
+  await renamed.getByText(newSerial, { exact: true }).click()
+  await renamed.getByRole('button', { name: 'Удалить', exact: true }).click()
+  const removeDialog = page.getByRole('dialog', { name: 'Снять изделие с учёта?' })
+  await expect(removeDialog.getByRole('button', { name: 'Удалить одну запись' })).toBeDisabled()
+  await removeDialog.getByRole('button', { name: 'Отмена' }).click()
+  await expect(renamed).toBeVisible()
+  const registerPath = '/api/serial-register?counter=' + counter.id
+  const { entries } = await (await page.request.get(registerPath)).json()
+  const [record] = entries.filter((entry: { serial: string }) => entry.serial === newSerial)
+  const other = await browser.newContext()
+  await enroll(other, admin.request, Date.now(), 'operator', 'Другой оператор')
+  const { entries: othersEntries } = await (await other.request.get(registerPath)).json()
+  expect(othersEntries.every((entry: { canManage: boolean }) => !entry.canManage)).toBeTruthy()
+  const path = '/api/serial-register/' + encodeURIComponent(record.id)
+  const remove = { action: 'remove', expected: newSerial, status: 'good', reason: 'Лишняя запись' }
+  expect((await other.request.patch(path, { data: remove })).status()).toBe(403)
+  await other.close()
+  expect((await page.request.patch(path, { data: { ...remove, expected: numbers[0] } })).status()).toBe(409)
+  await renamed.getByRole('button', { name: 'Удалить', exact: true }).click()
+  await removeDialog.getByLabel('Причина удаления').fill(remove.reason)
+  await removeDialog.getByRole('button', { name: 'Удалить одну запись' }).click()
+  await expect(register.getByRole('status')).toContainText('снята с учёта')
+  await expect(register.getByText('По этим фильтрам ничего не найдено.')).toBeVisible()
+  expect((await page.request.patch(path, { data: remove })).status()).toBe(404)
+  const updated: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
+  expect(updated.counterTotals.pieces).toMatchObject({ good: 1, defects: 1, total: 2 })
+  expect(updated.shiftTotals?.pieces).toMatchObject({ good: 1, defects: 1, total: 2 })
+  const { correctionReport }: Summary = await (await page.request.get('/api/summary?detail=corrections&counter=' + counter.id)).json()
+  expect(correctionReport?.history[0]?.reason).toContain(remove.reason)
+  await admin.close()
+})
+
+test('комплект без серийника учитывается и удаляется целиком из сводки', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Оператор комплектов')
+  await shiftOn(page.request)
+  const name = 'Комплекты ' + actor
+  const created = await page.request.post('/api/counters', { data: { name, mode: 'set', target: null, scanReminder: true } })
+  expect(created.ok(), await created.text()).toBeTruthy()
+  const counter: Counter = await created.json()
+  expect(counter.scan_reminder).toBe(false)
+  // Existing set counters may still have the checkbox that was previously applied to all modes.
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  try { await db.query('UPDATE counters SET scan_reminder=true WHERE id=$1', [counter.id]) }
+  finally { await db.end() }
+  const path = '/api/counters/' + counter.id
+  const { batch, scanReminder }: CountState = await (await page.request.get(path)).json()
+  expect(scanReminder).toBe(false)
+  await page.goto('/')
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await expect(page.locator('.scan-reminder')).toHaveCount(0)
+  const tap = page.getByRole('button', { name: '1 комплект' })
+  await tap.click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const state = async (): Promise<CountState> => (await page.request.get(path)).json()
+  await expect.poll(async () => (await state()).batch.good).toBe(1)
+  await tap.click()
+  await expect.poll(async () => (await state()).batch.good).toBe(2)
+  await page.getByRole('button', { name: 'Брак', exact: true }).click()
+  const mark = page.getByRole('dialog', { name: 'Отметить брак?' })
+  await fillDefect(mark, 'Крепёж', 'Нет детали в комплекте')
+  await mark.getByRole('button', { name: 'Подтвердить' }).click()
+  await expect.poll(async () => (await state()).batch.defects).toBe(1)
+
+  const added = await page.request.patch('/api/batches/' + batch.id, { data: {
+    action: 'add', requestId: randomUUID(), amounts: { good: 2, defects: 0 },
+    expected: { good: 1, defects: 1, target: null, label: '', closed: false, mode: 'set', modeVersion: batch.modeVersion },
+  } })
+  expect(added.ok(), await added.text()).toBeTruthy()
+  await page.getByRole('button', { name: 'Комплекты · За всё время' }).click()
+  const register = page.getByRole('region', { name: 'Серийники и комплекты' })
+  await expect(register.getByLabel('Счётчик')).toHaveValue(counter.id)
+  await expect(register.getByRole('listitem')).toHaveCount(2)
+  await expect(register.getByText('Без серийника', { exact: false })).toHaveCount(2)
+
+  const defective = register.getByRole('listitem').filter({ hasText: 'Брак' })
+  await defective.locator('summary').click()
+  await defective.getByRole('button', { name: 'Удалить комплект' }).click()
+  const remove = page.getByRole('dialog', { name: 'Снять комплект с учёта?' })
+  await expect(remove.getByText('Из подсчёта вычтется один комплект', { exact: false })).toBeVisible()
+  await remove.getByRole('button', { name: 'Удалить комплект' }).click()
+  await expect(register.getByRole('listitem')).toHaveCount(1)
+  const after = await state()
+  expect(after.counterTotals.sets).toMatchObject({ good: 3, defects: 0, total: 3 })
+  expect(after.shiftTotals?.sets).toMatchObject({ good: 3, defects: 0, total: 3 })
+  expect(after.counterTotals.pieces).toMatchObject({ good: 0, defects: 0, total: 0 })
+
+  const good = register.getByRole('listitem').filter({ hasText: 'Годно' })
+  await good.locator('summary').click()
+  await good.getByRole('button', { name: 'Добавить номер' }).click()
+  const edit = page.getByRole('dialog', { name: 'Добавить серийный номер' })
+  await edit.getByLabel('Новый серийный номер').fill('SET-' + actor)
+  await edit.getByRole('button', { name: 'Сохранить номер' }).click()
+  await expect(register.getByText('SET-' + actor, { exact: true })).toBeVisible()
+  expect((await state()).counterTotals.sets).toEqual(after.counterTotals.sets)
+  const history: Summary = await (await page.request.get('/api/summary?detail=corrections&counter=' + counter.id)).json()
+  expect(history.correctionReport?.history[0]?.reason).toMatch(/комплект.*Удалено из реестра/)
+  await admin.close()
+})
+
+test('палет собирает только выбранные годные комплекты и не меняет счётчики', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Оператор палета')
+  await shiftOn(page.request)
+  // Run the production example without creating 186 synthetic pallets.
+  const numbers = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  try { await numbers.query("SELECT setval('pallets_number_seq', 187, false)") }
+  finally { await numbers.end() }
+  const createCounter = async (label: string, mode: 'set' | 'piece') => {
+    const response = await page.request.post('/api/counters', { data: { name: label + ' ' + actor, mode, target: null } })
+    expect(response.ok(), await response.text()).toBeTruthy()
+    return (await response.json()) as Counter
+  }
+  const counter = await createCounter('Поддоны', 'set')
+  const other = await createCounter('Другой комплект', 'set')
+  const statePath = '/api/counters/' + counter.id
+  const getState = async (): Promise<CountState> => (await page.request.get(statePath)).json()
+  async function add(id: string, serial?: string) {
+    const path = '/api/counters/' + id
+    const state: CountState = await (await page.request.get(path)).json()
+    const item = randomUUID()
+    const result = await page.request.post(path + '/actions', { data: {
+      id: item, batchId: state.batch.id, modeVersion: state.batch.modeVersion, kind: 'unit', tappedAt: Date.now(), serial,
+    } })
+    expect(result.ok(), await result.text()).toBeTruthy()
+    return item
+  }
+  const first = await add(counter.id)
+  const second = await add(counter.id, 'PALLET-' + actor)
+  const third = await add(counter.id)
+  const bad = await add(counter.id, 'BAD-' + actor)
+  const wrongCounter = await add(other.id)
+  const before = await getState()
+  const mark = await page.request.post(statePath + '/actions', { data: {
+    id: randomUUID(), itemId: bad, batchId: before.batch.id, modeVersion: before.batch.modeVersion,
+    kind: 'defect', tappedAt: Date.now(), report: { subject: 'Крепёж', detail: 'Не хватает детали' },
+  } })
+  expect(mark.ok(), await mark.text()).toBeTruthy()
+  const totals = (await getState()).counterTotals
+  expect((await getState()).pendingPalletSets).toBe(3)
+  for (const items of [[first, first], [bad], [wrongCounter], [randomUUID()]]) {
+    const result = await page.request.post('/api/pallets', { data: { counter: counter.id, items } })
+    expect(result.status()).toBe(items.length > 1 ? 400 : 409)
+  }
+
+  await page.goto('/')
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await expect(page.getByText('Сейчас в палете: 3 компл.')).toBeVisible()
+  await page.getByRole('button', { name: 'Следующий палет №187', exact: true }).click()
+  const palletView = page.getByRole('region', { name: 'Палеты' })
+  await expect(palletView.getByRole('heading', { name: 'Собрать палет №187' })).toBeVisible()
+  await expect(palletView.getByLabel('Счётчик палетов')).toHaveValue(counter.id)
+  await expect(palletView.getByRole('checkbox')).toHaveCount(4)
+  await expect(palletView.getByText('BAD-' + actor)).toHaveCount(0)
+  await palletView.getByRole('checkbox', { name: 'Все на этой странице' }).check()
+  await palletView.getByRole('checkbox', { name: 'PALLET-' + actor }).uncheck()
+  await palletView.getByRole('button', { name: 'Собрать палет · 2 компл.' }).click()
+  await expect(palletView.getByRole('heading', { name: 'Палет №187' })).toBeVisible()
+  await expect(palletView.getByRole('status')).toContainText('Итоги подсчёта не изменились')
+  await expect(palletView.getByRole('listitem')).toHaveCount(2)
+  await expect(palletView.getByText('Без серийника')).toHaveCount(2)
+  expect((await getState()).counterTotals).toEqual(totals)
+  expect((await page.request.post('/api/pallets', { data: { counter: counter.id, items: [first] } })).status()).toBe(409)
+
+  expect((await getState()).nextPalletNumber).toBe('188')
+  // An old preview on a second counter must not save under an unexpected number.
+  const stale = await page.request.post('/api/pallets', {
+    data: { counter: other.id, items: [wrongCounter], expectedNumber: '187' },
+  })
+  expect(stale.status()).toBe(409)
+  expect((await stale.json()).error).toContain('Номер палета изменился')
+  await page.getByRole('button', { name: 'Подсчёт', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Следующий палет №188', exact: true })).toBeVisible()
+  await expect(page.getByText('Сейчас в палете: 1 компл.')).toBeVisible()
+  await page.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await page.getByRole('button', { name: 'Палеты', exact: true }).click()
+  const card = palletView.getByRole('button', { name: /Палет №.*Поддоны/ })
+  await card.click()
+  await expect(palletView.getByRole('listitem')).toHaveCount(2)
+  await palletView.getByRole('button', { name: 'Расформировать палет' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Расформировать', exact: true }).click()
+  await expect(palletView.getByRole('status')).toContainText('Комплекты остались в подсчёте')
+  expect((await getState()).counterTotals).toEqual(totals)
+  expect((await getState()).nextPalletNumber).toBe('188')
+  expect((await getState()).pendingPalletSets).toBe(3)
+  const candidates = async () => (await page.request.get('/api/pallets/candidates?counter=' + counter.id)).json()
+  expect((await candidates()).entries.map((entry: { id: string }) => entry.id)).toEqual([third, second, first])
+  const concurrent = await Promise.all([0, 1].map(() => page.request.post('/api/pallets', {
+    data: { counter: counter.id, items: [first, second] },
+  })))
+  expect(concurrent.map(response => response.status()).sort()).toEqual([201, 409])
+  const saved = await concurrent.find(response => response.ok())!.json()
+  expect(saved.number).toBe('188')
+  expect((await getState()).nextPalletNumber).toBe('189')
+  expect((await getState()).pendingPalletSets).toBe(1)
+
+  const observer = await browser.newContext()
+  await enroll(observer, admin.request, actor + 1, 'viewer', 'Смотрит палеты')
+  expect((await observer.request.get('/api/pallets/' + saved.id)).ok()).toBeTruthy()
+  expect((await observer.request.get('/api/pallets/candidates?counter=' + counter.id)).status()).toBe(403)
+  expect((await observer.request.patch('/api/pallets/' + saved.id, { data: { action: 'release' } })).status()).toBe(403)
+  expect((await observer.request.post('/api/pallets', { data: { counter: counter.id, items: [third] } })).status()).toBe(403)
+  const removal = await page.request.patch('/api/serial-register/tap:' + first, { data: {
+    action: 'remove', expected: null, status: 'good', expectedMode: 'set', reason: 'Лишняя запись',
+  } })
+  expect(removal.ok(), await removal.text()).toBeTruthy()
+  const details = await (await page.request.get('/api/pallets/' + saved.id)).json()
+  expect(details.entries).toEqual([
+    expect.objectContaining({ id: first, status: 'removed' }),
+    expect.objectContaining({ id: second, serial: 'PALLET-' + actor, status: 'good' }),
+  ])
+  await observer.close()
+  await admin.close()
+})
+
+test('быстрый подсчёт записывает отдельные экземпляры, переживает выход и не переполняет партию', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Быстрый подсчёт')
+  await shiftOn(page.request)
+  const create = async (label: string, scanReminder = false) => {
+    const res = await page.request.post('/api/counters', { data: { name: label + ' ' + actor, target: 12, scanReminder } })
+    expect(res.ok(), await res.text()).toBeTruthy()
+    return await res.json() as Counter
+  }
+  const counter = await create('Быстрые партии')
+  const serial = await create('Серийный подсчёт', true)
+  const path = '/api/counters/' + counter.id
+  const get = async () => await (await page.request.get(path)).json() as CountState
+  const { batch } = await get()
+  const group = page.getByRole('group', { name: 'Быстрый подсчёт' })
+  const five = group.getByRole('button', { name: '+5', exact: true })
+  const ten = group.getByRole('button', { name: '+10', exact: true })
+  await page.goto('/')
+  const select = page.locator('.counter-select select')
+  await select.selectOption(serial.id)
+  await expect(page.getByRole('button', { name: /1 штука/ })).toContainText('7 цифр')
+  await expect(group).toHaveCount(0)
+  await select.selectOption(counter.id)
+  await expect(ten).toBeEnabled()
+
+  // Force the request to stay in flight until the mini-app page has been left.
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  const blocker = await db.connect()
+  let sent
+  try {
+    await blocker.query('BEGIN')
+    await blocker.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [counter.id])
+    const request = page.waitForRequest(r => r.url().endsWith(path + '/quick-add') && r.method() === 'POST')
+    await ten.click()
+    sent = (await request).postDataJSON()
+    expect(sent.ids).toHaveLength(10)
+    await page.goto('/connection')
+  } finally {
+    await blocker.query('ROLLBACK')
+    blocker.release()
+    await db.end()
+  }
+  await expect.poll(async () => (await get()).batch.good).toBe(10)
+  const verify = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  try {
+    const records = await verify.query("SELECT id FROM events WHERE batch_id=$1 AND kind='unit' ORDER BY seq", [batch.id])
+    expect(records.rows.map(row => row.id)).toEqual(sent.ids)
+  } finally { await verify.end() }
+  const replay = await page.request.post(path + '/quick-add', { data: sent })
+  expect(replay.ok(), await replay.text()).toBeTruthy()
+  expect(((await replay.json()) as CountState).batch.good).toBe(10)
+
+  await page.goto('/')
+  await expect(five).toBeDisabled()
+  await expect(ten).toBeDisabled()
+  const overflow = await page.request.post(path + '/quick-add', { data: {
+    ids: Array.from({ length: 5 }, () => randomUUID()),
+    batchId: batch.id, modeVersion: batch.modeVersion, tappedAt: Date.now(),
+  } })
+  expect(overflow.status()).toBe(409)
+  expect((await get()).batch.good).toBe(10)
+
+  const undo = await page.request.post(path + '/quick-undo', { data: { ids: sent.ids } })
+  expect(undo.ok(), await undo.text()).toBeTruthy()
+  expect(((await undo.json()) as CountState).batch.good).toBe(0)
+  const retryAfterUndo = await page.request.post(path + '/quick-add', { data: sent })
+  expect(retryAfterUndo.ok(), await retryAfterUndo.text()).toBeTruthy()
+  expect(((await retryAfterUndo.json()) as CountState).batch.good).toBe(0)
+
+  await page.reload()
+  await expect(five).toBeEnabled()
+  const context = page.context()
+  await context.setOffline(true)
+  try {
+    await five.click()
+    await expect(page.locator('.score strong')).toHaveText('5')
+    await expect(page.locator('.pending')).toBeVisible()
+  } finally {
+    // Closing a WebView is not the same as merely restoring its connection.
+    await page.close()
+    await context.setOffline(false)
+  }
+  const reopened = await context.newPage()
+  await reopened.goto('/')
+  await expect(reopened.locator('.score strong')).toHaveText('5')
+  await expect.poll(async () => (await (await reopened.request.get(path)).json() as CountState).batch.good).toBe(5)
+  await expect(reopened.locator('.pending')).toHaveCount(0)
+  await admin.close()
+})
+
+test('мастер: рабочие права без управления доступом, явка со сводкой, конечные изделия в итоге цеха', async ({ browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  const master = await browser.newContext()
+  await enroll(master, admin.request, actor, 'master', 'Мастер смены')
+  const worker = await browser.newContext()
+  await enroll(worker, admin.request, actor + 1, 'operator', 'Сборщик явки')
+  const me = (await (await master.request.get('/api/bootstrap')).json()).user as Member
+  expect(me.role).toBe('master')
+  // Нельзя: приглашения, заявки, роли. Можно: позиции, рабочий день, цех.
+  expect((await master.request.post('/api/invites', { data: { kind: 'single', role: 'operator' } })).status()).toBe(403)
+  expect((await master.request.get('/api/join-requests')).status()).toBe(403)
+  expect((await master.request.patch('/api/members/' + (actor + 1), { data: { role: 'admin', active: true } })).status()).toBe(403)
+  expect((await master.request.patch('/api/shift/schedule', { data: { starts: '09:00', ends: '18:00' } })).ok()).toBeTruthy()
+
+  // Явка: начавший смену считается вышедшим; мастер отмечает остальных и получает текст сводки.
+  await shiftOn(worker.request)
+  const day = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10)
+  let rows = await (await master.request.get('/api/attendance?day=' + day)).json() as { id: string; present: boolean | null; shiftStartedAt: string | null }[]
+  expect(rows.find(row => row.id === String(actor + 1))?.shiftStartedAt).toBeTruthy()
+  rows = await (await master.request.patch('/api/attendance', { data: { day, memberId: String(actor), present: false } })).json()
+  expect(rows.find(row => row.id === String(actor))?.present).toBe(false)
+  const report = await (await master.request.post('/api/attendance/report', { data: { day } })).json() as { text: string }
+  expect(report.text).toContain('Явка')
+  expect(report.text).toContain('Сборщик явки')
+  expect((await worker.request.get('/api/attendance?day=' + day)).status()).toBe(403)
+
+  // Итог цеха — только конечные изделия; промежуточное видно по счётчикам.
+  const create = async (name: string, finalProduct: boolean) =>
+    (await (await master.request.post('/api/counters', { data: { name: name + actor, target: null, finalProduct } })).json()) as Counter
+  const final = await create('Панели ', true)
+  const middle = await create('Заготовка ', false)
+  await shiftOn(master.request)
+  for (const counter of [final, middle]) {
+    const state: CountState = await (await master.request.get('/api/counters/' + counter.id)).json()
+    const ids = [randomUUID(), randomUUID(), randomUUID()]
+    expect((await master.request.post(`/api/counters/${counter.id}/quick-add`, { data: { ids, batchId: state.batch.id, tappedAt: Date.now(), modeVersion: state.batch.modeVersion } })).ok()).toBeTruthy()
+  }
+  const params = new URLSearchParams({ from: new Date(`${day}T00:00:00+03:00`).toISOString(), to: new Date().toISOString() })
+  const shop = await (await master.request.get('/api/summary/workshop?' + params)).json() as WorkshopReport
+  expect(shop.finalNames).toContain('Панели ' + actor)
+  expect(shop.finalNames).not.toContain('Заготовка ' + actor)
+  expect(shop.counters.find(item => item.id === middle.id)).toMatchObject({ good: 3, final: false })
+
+  // Замечание к годному изделию: не брак, счётчик не меняется.
+  const state: CountState = await (await master.request.get('/api/counters/' + final.id)).json()
+  const note = await master.request.post(`/api/items/${state.batch.lastItem}/notes`, { data: { text: 'Пиксель с частичными цветами — допустимо' } })
+  expect(note.status(), await note.text()).toBe(201)
+  const after: CountState = await (await master.request.get('/api/counters/' + final.id)).json()
+  expect([after.batch.good, after.batch.defects]).toEqual([3, 0])
+  expect((await worker.request.post(`/api/items/${state.batch.lastItem}/notes`, { data: { text: 'чужое' } })).status()).toBe(403)
+  await Promise.all([admin.close(), master.close(), worker.close()])
+})
+
+test('перекличка: мастер жмёт кнопку, за две минуты отмечаются, остальные — не отметились или опоздали', async ({ browser }) => {
+  test.setTimeout(60_000)
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  const master = await browser.newContext()
+  await enroll(master, admin.request, actor, 'master', 'Мастер переклички')
+  const on = await browser.newContext()
+  await enroll(on, admin.request, actor + 1, 'operator', 'Пришёл вовремя')
+  const late = await browser.newContext()
+  await enroll(late, admin.request, actor + 2, 'operator', 'Опоздал')
+  // Без JSON изменения не принимаются: так их нельзя подделать формой с чужого сайта.
+  expect((await master.request.post('/api/roll-call', { headers: { 'content-type': 'text/plain' }, data: '' })).status()).toBe(415)
+  expect((await on.request.post('/api/roll-call', { data: {} })).status()).toBe(403)
+  const started = await master.request.post('/api/roll-call', { data: {} })
+  expect(started.status(), await started.text()).toBe(201)
+  expect((await master.request.post('/api/roll-call', { data: {} })).status()).toBe(409)
+
+  // Сотрудник видит кнопку «Я на месте» вверху экрана.
+  const page = await on.newPage()
+  await page.goto('/')
+  const prompt = page.getByRole('alert', { name: 'Перекличка' })
+  await expect(prompt).toContainText('просит отметиться')
+  await prompt.getByRole('button', { name: 'Я на месте' }).click()
+  await expect(prompt).toHaveCount(0)
+
+  // Две минуты прошли: итог — один раз, отметившийся позже — опоздал.
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  await db.query("UPDATE roll_calls SET deadline = now() - interval '1 second', started_at = started_at - interval '2 minutes' WHERE reported_at IS NULL")
+  let call = await (await master.request.get('/api/roll-call')).json() as { reportedAt: string | null; people: { id: string; markedAt: string | null }[] }
+  expect(call.reportedAt).toBeTruthy()
+  expect(call.people.find(person => person.id === String(actor + 1))?.markedAt).toBeTruthy()
+  expect(call.people.find(person => person.id === String(actor + 2))?.markedAt).toBeNull()
+  expect((await late.request.post('/api/roll-call/mark', { data: {} })).ok()).toBeTruthy()
+  call = await (await master.request.get('/api/roll-call')).json()
+  const lateMark = call.people.find(person => person.id === String(actor + 2))?.markedAt
+  expect(Date.parse(lateMark!)).toBeGreaterThan(Date.parse((call as unknown as { deadline: string }).deadline))
+  const day = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10)
+  const rows = await (await master.request.get('/api/attendance?day=' + day)).json() as { id: string; rollCallAt: string | null }[]
+  expect(rows.find(row => row.id === String(actor + 1))?.rollCallAt).toBeTruthy()
+  await db.query("UPDATE roll_calls SET started_at = started_at - interval '1 day', deadline = deadline - interval '1 day' WHERE reported_at IS NOT NULL")
+  await db.end()
+  await Promise.all([admin.close(), master.close(), on.close(), late.close()])
+})
+
+test('телеметрия: нажатия и серии тапов пишутся в ui_events, отчёт собирается', async ({ browser }) => {
+  const context = await browser.newContext()
+  const operator = Date.now() + 77
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  await enroll(context, admin.request, operator, 'operator', 'Телеметрия')
+  const saved = await context.request.post('/api/telemetry', { data: { session: randomUUID(), events: [
+    { name: 'click', at: Date.now(), props: { label: 'Начать смену', place: 'Моя смена' } },
+    { name: 'tap_series', at: Date.now(), props: { kind: 'unit', count: 12, seconds: 9.5 } },
+    { name: 'old', at: Date.now() - 5 * 86_400_000, props: {} },
+  ] } })
+  expect(await saved.json()).toEqual({ saved: 2 })
+  expect((await context.request.post('/api/telemetry', { data: { session: 'x', events: [] } })).status()).toBe(400)
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  const { rows } = await db.query("SELECT name, props FROM ui_events WHERE member_id=$1 ORDER BY id", [String(operator)])
+  expect(rows.map(row => row.name)).toEqual(['click', 'tap_series'])
+  await db.end()
+  const { execFileSync } = await import('node:child_process')
+  const report = execFileSync('node', ['scripts/telemetry-report.mjs', '3'], { env: { ...process.env, DATABASE_URL: process.env.TEST_DATABASE_URL } }).toString()
+  expect(report).toContain('Серии нажатий')
+  expect(report).not.toContain('ошибка:')
+  await Promise.all([context.close(), admin.close()])
+})
+
+test('пять «+1» без связи уходят на сервер одним запросом и записываются все', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now() + 33
+  await enroll(page.context(), admin.request, actor, 'operator', 'Пачка тапов')
+  await shiftOn(page.request)
+  const counter: Counter = await (await page.request.post('/api/counters', { data: { name: 'Пачка ' + actor, target: null, zoneId: 'test' } })).json()
+  await page.goto('/')
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await expect(page.getByRole('button', { name: /1 штука/ })).toBeEnabled()
+  const writes: string[] = []
+  page.on('request', request => { if (request.method() === 'POST' && request.url().includes(`/api/counters/${counter.id}/`)) writes.push(request.url().split('/').pop()!) })
+  await page.context().setOffline(true)
+  try { for (let tap = 0; tap < 5; tap++) await page.getByRole('button', { name: /1 штука/ }).click() }
+  finally { await page.context().setOffline(false) }
+  await expect.poll(async () => ((await (await page.request.get('/api/counters/' + counter.id)).json()) as CountState).batch.good, { timeout: 15_000 }).toBe(5)
+  await expect(page.locator('.pending')).toHaveCount(0)
+  expect(writes.filter(path => path === 'quick-add').length).toBeGreaterThanOrEqual(1)
+  await admin.close()
+})
+
+test('смена начинается с первого «+1» и встаёт на позицию изделия', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now() + 51
+  await enroll(page.context(), admin.request, actor, 'operator', 'Первое нажатие')
+  const counter: Counter = await (await page.request.post('/api/counters', { data: { name: 'Автосмена ' + actor, target: null, zoneId: 'test' } })).json()
+  await page.goto('/')
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await expect(page.getByText('Можно сразу считать — смена начнётся с первого «+1»')).toBeVisible()
+  await page.getByRole('button', { name: /1 штука/ }).click()
+  await expect(page.getByText('Смена началась с первого нажатия.')).toBeVisible()
+  await expect.poll(async () => ((await (await page.request.get('/api/counters/' + counter.id)).json()) as CountState).batch.good, { timeout: 15_000 }).toBe(1)
+  const shift: ShiftState = await (await page.request.get('/api/shift')).json()
+  expect(shift.last?.endedAt).toBeNull()
+  expect(shift.last?.zoneId).toBe('test')
+  await expect(page.getByRole('region', { name: 'Моя смена' })).toContainText('Смена идёт')
+  await admin.close()
+})
+
+test('мастеру: «Как считают», сигнал о браке, «Вчера» в первой сводке, предупреждение о втором аккаунте', async ({ browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now() + 61
+  const master = await browser.newContext()
+  await enroll(master, admin.request, actor, 'master', 'Мастер сигналов')
+  const operator = await browser.newContext()
+  await enroll(operator, admin.request, actor + 1, 'operator', 'Оператор сигналов ' + actor)
+  await shiftOn(operator.request)
+  const counter: Counter = await (await operator.request.post('/api/counters', { data: { name: 'Сигнал ' + actor, target: null, zoneId: 'test', finalProduct: true } })).json()
+  // 10 нажатий, 4 из них — брак (40%), и одна партия внесена готовым подсчётом.
+  for (let index = 0; index < 10; index++) {
+    const state: CountState = await (await operator.request.get('/api/counters/' + counter.id)).json()
+    const id = randomUUID()
+    expect((await operator.request.post(`/api/counters/${counter.id}/actions`, { data: { id, batchId: state.batch.id, kind: 'unit', tappedAt: Date.now() } })).ok()).toBeTruthy()
+    if (index < 4) {
+      const defect = await operator.request.post(`/api/counters/${counter.id}/actions`, { data: {
+        id: randomUUID(), batchId: state.batch.id, kind: 'defect', itemId: id, tappedAt: Date.now(), report: { subject: 'Скол', detail: 'Край' } } })
+      expect(defect.ok(), await defect.text()).toBeTruthy()
+    }
+  }
+  const state: CountState = await (await operator.request.get('/api/counters/' + counter.id)).json()
+  const added = await operator.request.patch('/api/batches/' + state.batch.id, { data: {
+    action: 'add', expected: { label: state.batch.label ?? '', target: null, good: state.batch.good, defects: state.batch.defects, closed: false },
+    amounts: { good: 5, defects: 0 }, requestId: randomUUID(), reason: 'Внесён готовый подсчёт' } })
+  expect(added.ok(), await added.text()).toBeTruthy()
+
+  const from = new Date(Date.now() - 3_600_000).toISOString(), to = new Date(Date.now() + 60_000).toISOString()
+  const report: WorkshopReport = await (await master.request.get('/api/summary/workshop?' + new URLSearchParams({ from, to, counter: counter.id }))).json()
+  expect(report.manual).toEqual({ manual: 5, tapped: 10 })
+  expect(report.hourly).toHaveLength(24)
+  expect(report.people.find(person => person.id === String(actor + 1))).toMatchObject({ manual: 5, tapped: 10 })
+
+  const page = await master.newPage()
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await page.locator('.workshop .filters select').nth(1).selectOption(counter.id)
+  const counting = page.getByRole('region', { name: 'Как считают' })
+  await expect(counting).toContainText('внесено вручную')
+  await expect(counting).toContainText('Оператор сигналов ' + actor)
+
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  try {
+    const sent: { id: string; text: string }[] = []
+    const send = async (id: string, text: string) => { sent.push({ id, text }); return 'sent' as const }
+    process.env.TELEGRAM_BOT_TOKEN ??= 'test'
+    const { alertDefects } = await import('../lib/defect-alerts')
+    await alertDefects(db, send, true)
+    const mine = sent.filter(item => item.text.includes('Сигнал ' + actor))
+    expect(mine.map(item => item.id)).toContain(String(actor))
+    expect(mine[0].text).toContain('4 брака на 10 шт. — 40%')
+    sent.length = 0
+    await alertDefects(db, send, true)
+    expect(sent.filter(item => item.text.includes('Сигнал ' + actor))).toHaveLength(0)
+
+    const { yesterday } = await import('../lib/workshop-delivery')
+    const tomorrow = new Date(Date.now() + 3 * 3_600_000 + 86_400_000)
+    while (tomorrow.getUTCDay() === 0 || tomorrow.getUTCDay() === 6) tomorrow.setUTCDate(tomorrow.getUTCDate() + 1)
+    const block = await yesterday(db, tomorrow.toISOString().slice(0, 10))
+    expect(block).toMatch(/^Вчера, \d\d\.\d\d\nВыпуск: годные \d+/)
+  } finally { await db.end() }
+
+  // Заявка с тем же именем, что у сотрудника, — администратор видит предупреждение.
+  const invite = await admin.request.post('/api/invites', { data: { kind: 'mass' } })
+  const code = new URL((await invite.json()).url).searchParams.get('startapp')!
+  const twin = await browser.newContext()
+  expect((await twin.request.post('/api/auth', { data: { initData: telegram(actor + 2, code) } })).ok()).toBeTruthy()
+  expect((await twin.request.post('/api/join', { data: { name: 'Оператор сигналов ' + actor, job: 'Второй телефон' } })).ok()).toBeTruthy()
+  const requests = await (await admin.request.get('/api/join-requests')).json() as { id: string; sameAs?: string }[]
+  expect(requests.find(request => request.id === String(actor + 2))?.sameAs).toContain('Оператор сигналов ' + actor)
+  await Promise.all([admin.close(), master.close(), operator.close(), twin.close()])
+})
+
+test('профиль показывает сегодняшний выпуск по счётчикам, свой брак и неделю', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  const name = 'Профиль дня ' + actor
+  await enroll(page.context(), admin.request, actor, 'operator', name)
+  const counter: Counter = await (await page.request.post('/api/counters', {
+    data: { name: 'День ' + actor, target: null },
+  })).json()
+  await page.goto('/')
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await page.getByRole('button', { name: 'Начать смену' }).click()
+  const tap = page.getByRole('button', { name: '1 штука' })
+  for (let count = 0; count < 3; count++) await tap.click()
+  await page.getByRole('button', { name: 'Брак', exact: true }).click()
+  await fillDefect(page, 'Корпус', 'Скол')
+  await page.getByRole('button', { name: 'Подтвердить' }).click()
+  await expect(page.getByRole('status')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Профиль', exact: true }).click()
+  const today = page.getByRole('region', { name: 'Сегодня' })
+  await expect(today.locator('.profile-figure strong')).toHaveText('2')
+  await expect(today.locator('.profile-strip')).toContainText('Брак1')
+  const row = page.locator('.profile-row').filter({ has: page.getByText('День ' + actor, { exact: true }) })
+  await expect(row).toContainText('2')
+  await expect(row).toContainText('брак 1')
+  await expect(page.locator('.profile-row').filter({ hasText: 'Корпус · Скол' })).toContainText('Ждёт решения')
+  await expect(page.locator('.profile-week')).toContainText('Рабочих дней: 1')
+  await expect(page.getByText('На смене с')).toBeVisible()
+
+  // Чужой профиль у мастера — без личных настроек.
+  const adminPage = await admin.newPage()
+  await adminPage.goto('/')
+  await adminPage.getByRole('button', { name: 'Команда', exact: true }).click()
+  await adminPage.locator('.team-person').filter({ hasText: name })
+    .getByRole('button', { name: 'Профиль сотрудника', exact: true }).click()
+  await expect(adminPage.getByRole('region', { name: 'Сегодня' }).locator('.profile-figure strong')).toHaveText('2')
+  await expect(adminPage.getByRole('button', { name: /^Тема/ })).toHaveCount(0)
+  await admin.close()
 })

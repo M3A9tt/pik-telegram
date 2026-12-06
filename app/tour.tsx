@@ -27,7 +27,7 @@ const operator: Step[] = [
 
 const master: Step[] = [
   { icon: <PikMark size={40} />, title: 'Это «Пик»', text: 'Здесь видно, что происходит в цехе прямо сейчас. Четыре коротких шага. Пройти заново можно в профиле.' },
-  { icon: <ZoneIcon kind="output" size={40} />, title: 'Цех по позициям', text: <>«Сводка → Цех»: карта от заготовок до упаковки. <b>Готово</b> — это Большой конвейер плюс Тест. Сколько людей на позиции, сколько сделали, сколько брака ушло в ремонт.</> },
+  { icon: <ZoneIcon kind="output" size={40} />, title: 'Цех по позициям', text: <>«Сводка → Цех»: сверху темп дня и сигналы, ниже табло позиций от заготовок до упаковки. <b>Готово</b> — это Большой конвейер плюс Тест. Лампа позиции загорается, если там тихо или много брака. Позвать человека можно прямо из строки.</> },
   { icon: <AlarmClock size={40} />, title: 'Что требует внимания', text: <>Позиция подсвечивается <b>«тишина N мин»</b>, если люди на смене, а пиков нет больше 20 минут. Шлюз — отдельной карточкой: что именно принято.</> },
   { icon: <Search size={40} />, title: 'Путь изделия и ремонт', text: <>«Поиск изделия» по серийнику показывает путь: собрана → проверена → упакована, и что с браком. В «Отчёте о браке» — <b>очередь ремонта</b> по позиции.</> },
 ]
@@ -42,7 +42,7 @@ const admin: Step[] = [
 
 /** required — первый раз после обновления: пропустить нельзя, нужно дойти до конца. Из профиля — можно закрыть. */
 export function Tour({ role, user, required, onClose }: { role: Role; user: string; required: boolean; onClose: () => void }) {
-  const steps = role === 'viewer' ? master : role === 'admin' ? admin : operator
+  const steps = role === 'viewer' ? master : role === 'admin' || role === 'master' ? admin : operator
   const [index, setIndex] = useState(0)
   const step = steps[index]
   const last = index === steps.length - 1

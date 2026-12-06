@@ -11,10 +11,14 @@ declare global {
       ready: () => void
       expand: () => void
       openLink?: (url: string, options?: { try_instant_view?: boolean }) => void
-      HapticFeedback?: { impactOccurred: (style: 'soft' | 'light') => void; notificationOccurred?: (type: 'success' | 'error' | 'warning') => void }
+      enableClosingConfirmation?: () => void
+      disableClosingConfirmation?: () => void
+      HapticFeedback?: { impactOccurred: (style: 'soft' | 'light' | 'medium') => void; notificationOccurred?: (type: 'success' | 'error' | 'warning') => void }
     } }
   }
 }
+
+import { trackRequest } from './telemetry'
 
 export function telegramLaunchData() {
   const webApp = window.Telegram?.WebApp
@@ -46,17 +50,26 @@ export class ApiError extends Error {
   constructor(public status: number, message: string, public telegramAppUrl?: string, public duplicate?: DuplicateItem) { super(message) }
 }
 
-export async function api<T>(path: string, method = 'GET', data?: unknown, timeout = 12000): Promise<T> {
-  const result = await fetch('/api/' + path, {
-    method, cache: 'no-store', signal: AbortSignal.timeout(timeout),
-    ...(data !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
-  })
+export async function api<T>(path: string, method = 'GET', data?: unknown, timeout = 12000, keepalive = false): Promise<T> {
+  const began = performance.now()
+  let result: Response
+  try {
+    result = await fetch('/api/' + path, {
+      method, cache: 'no-store', keepalive, signal: AbortSignal.timeout(timeout),
+      // Изменения всегда уходят как JSON, даже без данных: сервер принимает только такие (защита от подделки запросов).
+      ...((data !== undefined || method !== 'GET') && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data ?? {}) }),
+    })
+  } catch (error) {
+    trackRequest(path, method, 0, performance.now() - began)
+    throw error
+  }
+  trackRequest(path, method, result.status, performance.now() - began)
   const payload = await result.json()
   if (!result.ok) throw new ApiError(result.status, payload.error || 'Не удалось сохранить действие.', payload.telegramAppUrl, payload.duplicate)
   return payload
 }
 
-type CounterEntry = Action & { counter: string; batchNumber?: number }
+type CounterEntry = Action & { counter: string; batchNumber?: number; extraUnitIds?: string[] }
 export type Queued = CounterEntry | ShiftAction
 
 export function onBreak(state: ShiftState | undefined) {
@@ -87,11 +100,12 @@ export function projected(base: CountState, queue: Queued[], counter: string) {
   for (const event of queue) {
     if (!('counter' in event) || event.counter !== counter || event.batchId !== state.batch.id || (event.modeVersion ?? 0) !== state.batch.modeVersion) continue
     if (event.kind === 'unit') {
-      state.batch.good++
-      state.batch.lastItem = event.id
+      const units = 1 + (event.extraUnitIds?.length ?? 0)
+      state.batch.good += units
+      state.batch.lastItem = event.extraUnitIds?.at(-1) ?? event.id
       state.batch.lastItemDefect = false
       state.batch.lastItemSerial = event.serial ?? null
-      state.unit = [new Date(event.tappedAt).toISOString(), ...state.unit].slice(0, 2)
+      state.unit = [...Array(Math.min(units, 2)).fill(new Date(event.tappedAt).toISOString()), ...state.unit].slice(0, 2)
     }
     if (event.kind === 'defect' && state.batch.good > 0) {
       state.batch.good--

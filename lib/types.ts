@@ -1,9 +1,11 @@
-export const roles = { admin: 'Администратор', operator: 'Оператор', viewer: 'Наблюдатель' } as const
+export const roles = { admin: 'Администратор', master: 'Мастер', operator: 'Оператор', viewer: 'Наблюдатель' } as const
 export type Role = keyof typeof roles
+/** Администратор или мастер: все рабочие права. Управление доступом — только у администратора. */
+export const manager = (role?: Role | null) => role === 'admin' || role === 'master'
 export type Member = { id: string; name: string; job: string; role: Role; active: boolean; count_edit_until: string | null; can_edit_counts: boolean; is_owner?: boolean; station_number?: number | null }
 export const counterModes = { piece: 'Штуки', set: 'Комплекты', batch: 'Партии' } as const
 export type CounterMode = keyof typeof counterModes
-export type Counter = { id: string; name: string; target: number | null; mode: CounterMode; owner_id: string | null; scan_reminder: boolean; zone_id?: string | null }
+export type Counter = { id: string; name: string; target: number | null; mode: CounterMode; owner_id: string | null; scan_reminder: boolean; zone_id?: string | null; final_product?: boolean }
 export const zoneKinds = {
   intake: 'Приёмка — принято', blanks: 'Заготовки — заготовлено', output: 'Выпуск — готовые, тестирует сам',
   pretest: 'Сборка — уходит на тест', test: 'Тест — проверено, выпуск', packing: 'Упаковка — упаковано',
@@ -24,7 +26,7 @@ export type LastAddition = Pick<Member, 'name' | 'job'> & { at: string }
 export type CounterTotals = { closed: number; pieces: CountTotals; sets: CountTotals }
 export type ShiftCounts = CounterTotals & { shiftId: string }
 export type CountState = {
-  batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; counterTotals: CounterTotals; shiftTotals?: ShiftCounts
+  batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; counterTotals: CounterTotals; shiftTotals?: ShiftCounts; nextPalletNumber?: string; pendingPalletSets?: number
 }
 export type HistoryItem = {
   id: string; counterId: string; number: number; label: string; target: number; counterName: string
@@ -48,7 +50,22 @@ export type Shift = {
   plannedEnd?: string | null; autoClosed?: boolean; zoneId?: string | null; lunchConfirmed?: boolean
 }
 export type ShiftSchedule = { starts: string; ends: string; lunchStarts?: string; lunchEnds?: string }
-export type ShiftState = { version: string | null; last: Shift | null; schedule?: ShiftSchedule }
+export type ShiftState = { version: string | null; last: Shift | null; schedule?: ShiftSchedule
+  rollCall?: { id: string; startedBy: string; deadline: string; invited: boolean; markedAt: string | null } | null
+  nudge?: Nudge | null }
+export type NudgeKind = 'come' | 'shift' | 'quiet' | 'break' | 'custom'
+/** Готовые просьбы мастера. Текст короткий: его читают на ходу, с телефона в кармане. */
+export const nudgeTexts: Record<Exclude<NudgeKind, 'custom'>, string> = {
+  come: 'Подойдите к мастеру.',
+  quiet: 'На вашей позиции давно нет пиков. Всё в порядке?',
+  shift: 'Начните смену в «Пике»: без смены пики не считаются.',
+  break: 'Обед затянулся. Возвращайтесь на позицию.',
+}
+/** Ответ «всё хорошо» на каждую просьбу; второй ответ всегда «Нужна помощь». */
+export const nudgeAnswers: Record<NudgeKind, string> = { come: 'Иду', shift: 'Начинаю смену', quiet: 'Всё в порядке', break: 'Возвращаюсь', custom: 'Понял' }
+/** Просьба мастера сотруднику и ответ на неё. */
+export type Nudge = { id: string; memberId: string; kind: NudgeKind; text: string; sentAt: string; delivery: string | null
+  answer: 'ok' | 'help' | null; answeredAt: string | null; sender: string }
 export type ShiftReport = { workMs: number; breakMs: number; history: (Shift & { corrections: Correction[] })[]; more: boolean }
 
 export type CountValues = Pick<Batch, 'label' | 'target' | 'good' | 'defects'>
@@ -103,7 +120,7 @@ export type ItemHistory = {
 }
 
 export type JoinForm = { user: null; canJoin?: boolean; approvalRequired?: boolean; requestStatus?: 'pending' | 'rejected' }
-export type JoinRequest = { id: string; name: string; job: string; telegram_name: string; submitted_at: string }
+export type JoinRequest = { id: string; name: string; job: string; telegram_name: string; submitted_at: string; sameAs?: string | null }
 
 export type ProfileActivity = {
   id: string; kind: Kind | ShiftKind | Correction['action']; at: string
@@ -115,16 +132,57 @@ export type ProfileView = {
   person: Pick<Member, 'id' | 'name' | 'job' | 'role' | 'active'> & { stationNumber: number | null }
   totals: Pick<Summary, 'good' | 'defects' | 'closed' | 'sets'>
   shift: Shift | null; activity: ProfileActivity[]; more: boolean
+  day: ProfileDay; defects: DefectReport[]
+}
+/** День человека в поясе устройства: сегодня по часам и счётчикам, последние 7 дней и средний прошлый день. */
+export type ProfileDay = {
+  date: string; good: number; defects: number; setsGood: number; setsDefects: number; closed: number
+  hourly: number[]
+  counters: { id: string; name: string; mode: CounterMode; good: number; defects: number; closed: number }[]
+  week: { date: string; good: number; defects: number }[]
+  /** Средний прошлый рабочий день за 14 дней: весь день и к этому же часу. null — прошлых дней нет. */
+  usual: { days: number; good: number; byNow: number } | null
 }
 
 export type WorkshopTotals = { good: number; defects: number; setsGood: number; setsDefects: number; closed: number }
 export type WorkshopReport = {
   totals: WorkshopTotals
-  counters: (WorkshopTotals & { id: string; name: string })[]
-  people: (WorkshopTotals & { id: string; name: string; job: string })[]
-  active: { id: string; name: string; job: string; startedAt: string; onBreakSince: string | null; zoneId: string | null }[]
+  /** Счётчики конечных изделий: только они входят в totals. */
+  finalNames?: string[]
+  counters: (WorkshopTotals & { id: string; name: string; final?: boolean })[]
+  people: (WorkshopTotals & { id: string; name: string; job: string; manual?: number; tapped?: number })[]
+  /** Нажатия и внесённое вручную по часам МСК (24 значения). */
+  hourly?: number[]; hourlyManual?: number[]
+  /** Сколько за период нажато и сколько внесено готовым подсчётом. */
+  manual?: { manual: number; tapped: number } | null
+  active: { id: string; name: string; job: string; role?: Role; startedAt: string; onBreakSince: string | null; zoneId: string | null
+    /** Последний пик сотрудника в этой смене. */
+    lastAt?: string | null }[]
   zones?: ZoneStats[]
+  /** Годные конечных изделий по часам МСК (или выбранного счётчика) — для кривой темпа. */
+  hourlyOutput?: number[]
+  /** Рабочий день цеха, ЧЧ:ММ по Москве. */
+  schedule?: { starts: string; ends: string; lunchStarts?: string; lunchEnds?: string }
+  /** Сегодняшние просьбы мастера, по последней на человека. Только мастерам и администраторам. */
+  nudges?: Nudge[]
 }
 export type ZoneStats = WorkshopTotals & {
   id: string; people: number; resting: number; lastAt: string | null; repaired: number; scrapped: number; hourly: number[]
+}
+
+export type SerialRegisterEntry = {
+  id: string; serial: string | null; recordNumber: string | null; at: string; counter: string; operator: string
+  batch: number; batchOpen: boolean; mode: CounterMode; canManage: boolean; status: RepairStatus | 'defect'
+  notes?: ItemNote[]
+}
+export type ItemNote = { text: string; author: string; at: string }
+
+export type Pallet = {
+  id: string; number: string; counter: string; creator: string; at: string; quantity: number; canRelease: boolean
+}
+export type PalletSet = {
+  id: string; recordNumber: string; serial: string | null; operator: string; at: string; batch?: number; mode?: CounterMode
+}
+export type PalletMember = {
+  id: string; recordNumber: string; serial: string | null; status: 'good' | 'defect' | 'removed'
 }

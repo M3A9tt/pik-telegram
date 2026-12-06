@@ -276,7 +276,6 @@ a.link-button { text-decoration: none; }
 .workshop-panel > small { display: block; color: var(--muted); }
 .workshop-panel p { margin: 4px 0 8px; }
 .workshop > .card { margin-bottom: 10px; }
-.workshop-output { display: grid; gap: 3px; margin-top: 6px; }
 
 /* ===== 2026-12: компактный экран подсчёта ===== */
 :root { --good: #8fe36b; --defect: #ffb36b; --rest: #ffcf7a; --ease: cubic-bezier(.2,.8,.2,1); --spring: cubic-bezier(.34,1.56,.64,1); }
@@ -372,3 +371,17 @@ h1 { font-size: 30px; margin-bottom: 12px; }
 .scanner-round[aria-pressed=true] { background: var(--accent); color: var(--ink); }
 .scanner-manual { display: inline-flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 18px; border: 0; border-radius: 26px; background: #fff; color: var(--ink); font-weight: 750; }
 @media (prefers-reduced-motion: reduce) { .scanner-frame i { animation: none; } }
+
+
+/* The existing workshop report has a dedicated entry outside the scrollable filters. */
+.workshop-entry { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; text-align: left; color: var(--ink); padding: 12px; margin-bottom: 12px; }
+.workshop-entry-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--surface-2, var(--light)); }
+.workshop-entry b, .workshop-entry small { display: block; }
+.workshop-entry b { font-size: 17px; }
+.workshop-entry small, .workshop-entry-arrow { color: var(--muted); }
+.workshop-back { margin-bottom: 10px; }
+.workshop-subscription { margin-top: 20px; }
+.workshop-subscription h2 { margin: 0 0 10px; }
+
+.quick-count { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; grid-column: 1 / -1; order: 3; }
+.quick-count > button { min-height: 44px; font-size: 15px; font-weight: 750; }

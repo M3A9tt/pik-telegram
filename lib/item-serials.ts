@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg'
 import { ensureSerialAvailable, HttpError } from './db'
 import type { Member } from './types'
+import { manager } from './types'
 
 export async function editItemSerial(db: PoolClient, editor: Member, itemId: string, expected: string | null, serial: string) {
   const { rows: [item] } = await db.query<{ counter_id: string; actor: string }>(`
@@ -8,7 +9,7 @@ export async function editItemSerial(db: PoolClient, editor: Member, itemId: str
     WHERE e.id=$1 AND e.kind='unit'
   `, [itemId])
   if (!item) throw new HttpError(404, 'Изделие не найдено.')
-  if (editor.role !== 'admin' && (editor.role !== 'operator' || editor.id !== item.actor)) {
+  if (!manager(editor.role) && (editor.role !== 'operator' || editor.id !== item.actor)) {
     throw new HttpError(403, 'Серийный номер может исправить автор записи или администратор.')
   }
   await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [item.counter_id])

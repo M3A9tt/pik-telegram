@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg'
 import { database, ensureSerialAvailable, HttpError } from './db'
 import { editItemSerial } from './item-serials'
 import type { DefectReport, DefectTicket, DefectTicketEdit, DefectValues, Member } from './types'
+import { manager } from './types'
 
 type Filters = { counter?: string; defectBatch?: string; actor?: string; from?: string; to?: string; offset: number; repairZone?: string }
 type Queryable = Pick<PoolClient, 'query'>
@@ -123,7 +124,7 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
     LEFT JOIN members assignee ON assignee.id=work.assignee
     ORDER BY page.at DESC,page.id DESC,page.unit
   `, [ticket?.number ?? null, ticket?.unit ?? 0, viewer.role !== 'viewer',
-    filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset, viewer.role === 'admin', viewer.id, filters.defectBatch ?? null, filters.repairZone ?? null])
+    filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset, manager(viewer.role), viewer.id, filters.defectBatch ?? null, filters.repairZone ?? null])
   return result.rows
 }
 
@@ -250,7 +251,7 @@ type ExpectedDefect = Pick<DefectReport, 'code' | 'originalCode' | 'revision'>
 export async function swapDefectNumbers(db: PoolClient, editor: Member, expectedFirst: ExpectedDefect, expectedSecond: ExpectedDefect) {
   const firstCode = expectedFirst.code
   const secondCode = expectedSecond.code
-  if (editor.role !== 'admin') throw new HttpError(403, 'Менять номера местами может администратор.')
+  if (!manager(editor.role)) throw new HttpError(403, 'Менять номера местами могут мастер и администратор.')
   const first = await resolveTicket(db, firstCode)
   const second = await resolveTicket(db, secondCode)
   const lockKeys = [first, second].map(ticket => ticket.number + ':' + ticket.unit).sort()

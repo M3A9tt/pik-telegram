@@ -22,8 +22,10 @@ function times(shift: Shift, now: number) {
 /** Сколько до конца смены по расписанию, когда пора спросить «Продлить?»: последние 15 минут. */
 const askBeforeEnd = 15 * 60_000
 
-export function ShiftPanel({ state, clock, error, pending, onMark, onExtend, onMove }: {
+export function ShiftPanel({ state, clock, error, pending, onMark, onExtend, onMove, suggestedZone }: {
   state?: ShiftState; clock: number; error: string; pending: boolean
+  /** Позиция выбранного изделия — подставляется при начале смены, если человек не выбрал другую. */
+  suggestedZone?: string | null
   onMark: (kind: ShiftKind, expected: string | null, at?: number, zoneId?: string, lunch?: Lunch | null) => void
   onExtend: (minutes: number) => Promise<void>
   onMove: (zoneId: string) => Promise<void>
@@ -55,7 +57,8 @@ export function ShiftPanel({ state, clock, error, pending, onMark, onExtend, onM
     moscowMinutes(clock) < clockMinutes(schedule!.ends))
   // Позиция: утром предлагается вчерашняя, её можно сменить до начала и перейти на другую в течение смены.
   const lastZone = last?.zoneId && zones.some(zone => zone.id === last.zoneId) ? last.zoneId : undefined
-  const startZone = picked ?? lastZone ?? ''
+  const counterZone = suggestedZone && zones.some(zone => zone.id === suggestedZone) ? suggestedZone : undefined
+  const startZone = picked ?? counterZone ?? lastZone ?? ''
   const zone = zones.find(item => item.id === (active ? last?.zoneId : startZone))
   const begin = (at?: number) => onMark('start', state!.version, at, startZone || undefined)
   const extend = (minutes: number) => {
@@ -78,6 +81,7 @@ export function ShiftPanel({ state, clock, error, pending, onMark, onExtend, onM
             last.autoClosed ? `${time(last.startedAt)}–${time(last.endedAt!)} · закрыта по расписанию` :
               `Начало ${time(last.startedAt)} · Конец ${time(last.endedAt!)}`}
       </small>}
+      {state && !active && !backdate && !pending && <small className="shift-note">Можно сразу считать — смена начнётся с первого «+1»</small>}
       {backdate && <small className="shift-note">Рабочий день с {schedule!.starts} — отметить с начала или сейчас?</small>}
       {pending && <small className="shift-note">Отметка ожидает сохранения</small>}
     </div>

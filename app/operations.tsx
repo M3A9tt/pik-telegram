@@ -19,7 +19,7 @@ export function ActionJournal({ entries,counters,onCounter,onAcknowledge,onClose
   return <Dialog title="Несохранённые действия" onClose={onClose}>
     {!entries.length && <p>Отклонённых действий пока нет.</p>}
     <div className="list">{entries.map(({entry,reason,acknowledged}) => <article className="card operation-card" key={entry.id}>
-      <b>{names[entry.kind]}</b>
+      <b>{names[entry.kind]}{'counter' in entry && entry.extraUnitIds ? ` · +${entry.extraUnitIds.length + 1}` : ''}</b>
       <div>{new Date(entry.tappedAt).toLocaleString('ru-RU')}</div>
       {'counter' in entry && <>
         <div>{counters.find(item=>item.id===entry.counter)?.name ?? entry.counter}</div>

@@ -6,8 +6,11 @@ import { serialEditsSchema } from '../lib/serial-edits-schema.mjs'
 import { defectSerialsSchema } from '../lib/defect-serials-schema.mjs'
 import { repairSchema } from '../lib/repair-schema.mjs'
 
-if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required')
-const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const preview = process.env.VERCEL_ENV === 'preview' || process.env.VERCEL_TARGET_ENV === 'preview'
+const connectionString = preview ? process.env.PIK_PREVIEW_DATABASE_URL_20261205C : process.env.DATABASE_URL
+if (!connectionString) throw new Error(preview ? 'PIK_PREVIEW_DATABASE_URL_20261205C is required' : 'DATABASE_URL is required')
+if (preview && connectionString === process.env.DATABASE_URL) throw new Error('Preview must use an isolated database')
+const pool = new Pool({ connectionString })
 const db = await pool.connect()
 try {
   await db.query('BEGIN')
@@ -20,7 +23,7 @@ try {
   migrations.push({ name: 'persistent defect positions', sql: defectPositionsSchema, table: 'defect_list_positions' })
   migrations.push({ name: 'item serial edits', sql: serialEditsSchema, table: 'item_serial_edits' })
   migrations.push({ name: 'serial numbers on defect positions', sql: defectSerialsSchema, table: 'defect_position_serials' })
-  migrations.push('defect-groups.sql', 'serial-suffix-indexes.sql', 'workshop-notifications.sql')
+  migrations.push('defect-groups.sql', 'serial-suffix-indexes.sql', 'workshop-notifications.sql', 'pallets.sql')
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1
     if ((await db.query('SELECT FROM pik_migrations WHERE version = $1', [version])).rowCount) continue
@@ -42,6 +45,17 @@ try {
   await db.query(await readFile(new URL('../lib/shift-schedule.sql', import.meta.url), 'utf8'))
   await db.query(await readFile(new URL('../lib/zones.sql', import.meta.url), 'utf8'))
   await db.query(await readFile(new URL('../lib/undo.sql', import.meta.url), 'utf8'))
+  await db.query(await readFile(new URL('../lib/workshop-subscribers.sql', import.meta.url), 'utf8'))
+  await db.query(await readFile(new URL('../lib/roles.sql', import.meta.url), 'utf8'))
+  await db.query(await readFile(new URL('../lib/attendance.sql', import.meta.url), 'utf8'))
+  await db.query(await readFile(new URL('../lib/final-products.sql', import.meta.url), 'utf8'))
+  await db.query(await readFile(new URL('../lib/item-notes.sql', import.meta.url), 'utf8'))
+  await db.query(await readFile(new URL('../lib/roll-call.sql', import.meta.url), 'utf8'))
+  await db.query(await readFile(new URL('../lib/nudges.sql', import.meta.url), 'utf8'))
+  await db.query(await readFile(new URL('../lib/telemetry.sql', import.meta.url), 'utf8'))
+  await db.query(await readFile(new URL('../lib/defect-alerts.sql', import.meta.url), 'utf8'))
+  await db.query(await readFile(new URL('../lib/perf.sql', import.meta.url), 'utf8'))
+  await db.query(await readFile(new URL('../lib/pallets.sql', import.meta.url), 'utf8'))
   await db.query(await readFile(new URL('../lib/stations.sql', import.meta.url), 'utf8'))
   await db.query('COMMIT')
   console.log('Database schema ready')

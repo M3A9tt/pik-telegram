@@ -28,6 +28,8 @@ export default defineConfig({
       TELEGRAM_BOT_USERNAME: 'pik_test_bot',
       PIK_ADMIN_TELEGRAM_ID: '900100',
       SESSION_SECRET: 'local-integration-only-session-secret-2026',
+      // Тесты двигают время смен в базе и сразу проверяют закрытие — без паузы между фоновыми проверками.
+      PIK_SETTLE_EVERY_MS: '0',
       ...browserLoginTest,
     },
   },

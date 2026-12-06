@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg'
-import { HttpError } from './db'
+import { HttpError, transaction } from './db'
 import { placeShift } from './zones'
 import type { Member, ShiftAction, ShiftReport, ShiftState } from './types'
 
@@ -106,8 +106,23 @@ async function startLunchIfLate(db: PoolClient, actor: string) {
   `, [actor])).rows[0]
   if (!open) return false
   const at = new Date(Math.max(open.lunch.getTime(), open.last_action.getTime(), open.last_count?.getTime() ?? 0))
-  await db.query('INSERT INTO shift_breaks (id, shift_id, started_at) VALUES (gen_random_uuid(), $1, $2)', [open.id, at])
+  await db.query('INSERT INTO shift_breaks (id, shift_id, started_at, auto) VALUES (gen_random_uuid(), $1, $2, true)', [open.id, at])
   await db.query("INSERT INTO shift_actions (id, actor, kind, happened_at) VALUES (gen_random_uuid(), $1, 'pause', $2)", [actor, at])
+  return true
+}
+
+/** Обед, начатый сам, сам и заканчивается: в конце обеда по расписанию (но не раньше чем через час после начала). */
+async function endAutoLunch(db: PoolClient, actor: string) {
+  const open = (await db.query<{ id: string; at: Date }>(`
+    SELECT b.id, GREATEST(d.lunch_end, b.started_at + (c.lunch_ends - c.lunch_starts)) AS at
+    FROM shift_breaks b JOIN shifts s ON s.id = b.shift_id CROSS JOIN shift_schedule c,
+      LATERAL (SELECT ((b.started_at AT TIME ZONE 'Europe/Moscow')::date + c.lunch_ends) AT TIME ZONE 'Europe/Moscow' AS lunch_end) d
+    WHERE s.actor = $1 AND s.ended_at IS NULL AND b.ended_at IS NULL AND b.auto
+      AND now() >= GREATEST(d.lunch_end, b.started_at + (c.lunch_ends - c.lunch_starts))
+  `, [actor])).rows[0]
+  if (!open) return false
+  await db.query('UPDATE shift_breaks SET ended_at = $2 WHERE id = $1', [open.id, open.at])
+  await db.query("INSERT INTO shift_actions (id, actor, kind, happened_at) VALUES (gen_random_uuid(), $1, 'resume', $2)", [actor, open.at])
   return true
 }
 
@@ -116,20 +131,20 @@ export async function settleShifts(db: Pool) {
     SELECT s.actor FROM shifts s CROSS JOIN shift_schedule c WHERE s.ended_at IS NULL AND (s.planned_end <= now() OR (
       now() >= ((now() AT TIME ZONE 'Europe/Moscow')::date + c.lunch_starts) AT TIME ZONE 'Europe/Moscow' + interval '5 minutes'
       AND s.started_at < ((now() AT TIME ZONE 'Europe/Moscow')::date + c.lunch_starts) AT TIME ZONE 'Europe/Moscow'
-      AND NOT EXISTS (SELECT FROM shift_breaks b WHERE b.shift_id = s.id)))`)
+      AND NOT EXISTS (SELECT FROM shift_breaks b WHERE b.shift_id = s.id))
+      OR EXISTS (SELECT FROM shift_breaks b WHERE b.shift_id = s.id AND b.auto AND b.ended_at IS NULL
+        AND now() >= ((b.started_at AT TIME ZONE 'Europe/Moscow')::date + c.lunch_ends) AT TIME ZONE 'Europe/Moscow'))`)
   let closed = 0
   for (const { actor } of rows) {
-    const client = await db.connect()
+    // Каждый сотрудник — своя транзакция: сбой на одном не мешает закрыть смены остальным.
     try {
-      await client.query('BEGIN')
-      await client.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor])
-      if (await closeIfOverdue(client, actor)) closed++
-      else await startLunchIfLate(client, actor)
-      await client.query('COMMIT')
-    } catch (error) {
-      await client.query('ROLLBACK')
-      throw error
-    } finally { client.release() }
+      await transaction(async client => {
+        await client.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor])
+        await endAutoLunch(client, actor)
+        if (await closeIfOverdue(client, actor)) closed++
+        else await startLunchIfLate(client, actor)
+      })
+    } catch (error) { console.error('Pik settle shift', actor, error) }
   }
   return closed
 }

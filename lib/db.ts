@@ -1,14 +1,25 @@
 import { Pool, type PoolClient } from 'pg'
 import type { Action, Batch, CountState, Counter, DuplicateItem, LastAddition, Member, ShiftBreak, ShiftCounts } from './types'
-import { countContributionsSql } from './count-contributions'
+import { manager } from './types'
+import { contributionsSql } from './count-contributions'
+import { palletCandidateSql } from './pallet-queries'
 
 const globalDatabase = globalThis as typeof globalThis & { pikPool?: Pool }
 
 export function database() {
-  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required')
-  return globalDatabase.pikPool ??= new Pool({
-    connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 5000,
+  const preview = process.env.VERCEL_ENV === 'preview' || process.env.VERCEL_TARGET_ENV === 'preview'
+  const connectionString = preview ? process.env.PIK_PREVIEW_DATABASE_URL_20261205C : process.env.DATABASE_URL
+  if (!connectionString) throw new Error(preview ? 'PIK_PREVIEW_DATABASE_URL_20261205C is required' : 'DATABASE_URL is required')
+  if (preview && connectionString === process.env.DATABASE_URL) throw new Error('Preview must use an isolated database')
+  if (globalDatabase.pikPool) return globalDatabase.pikPool
+  const pool = new Pool({
+    // Neon сам закрывает простаивающие соединения; держим их недолго, чтобы не брать из пула уже закрытое.
+    connectionString, max: 10, connectionTimeoutMillis: 5000, idleTimeoutMillis: 30_000,
   })
+  // Без обработчика обрыв простаивающего соединения (Neon, сеть) — необработанное событие 'error',
+  // и Node завершает весь серверный процесс. Пул сам выбросит такое соединение и откроет новое.
+  pool.on('error', error => console.error('Pik DB idle connection', error.message))
+  return globalDatabase.pikPool = pool
 }
 
 export class HttpError extends Error {
@@ -17,20 +28,23 @@ export class HttpError extends Error {
 
 export async function transaction<T>(run: (db: PoolClient) => Promise<T>): Promise<T> {
   const db = await database().connect()
+  let result: T
   try {
     await db.query('BEGIN')
-    const result = await run(db)
+    result = await run(db)
     await db.query('COMMIT')
-    return result
   } catch (error) {
-    await db.query('ROLLBACK')
+    // Если соединение оборвалось, ROLLBACK тоже упадёт — наружу должна уйти исходная ошибка, а соединение — из пула.
+    let broken: Error | undefined
+    await db.query('ROLLBACK').catch(problem => { broken = problem })
+    db.release(broken)
     throw error
-  } finally {
-    db.release()
   }
+  db.release()
+  return result
 }
 
-export const countEditPermission = `(role = 'admin' OR COALESCE(count_edit_until > clock_timestamp(), false)) AS can_edit_counts`
+export const countEditPermission = `(role IN ('admin', 'master') OR COALESCE(count_edit_until > clock_timestamp(), false)) AS can_edit_counts`
 
 export async function member(db: Pool | PoolClient, id: string, lock = false) {
   return (await db.query<Member>(`SELECT *, ${countEditPermission} FROM members WHERE id = $1${lock ? ' FOR SHARE' : ''}`, [id])).rows[0]
@@ -45,10 +59,10 @@ export async function currentBatch(db: PoolClient, counterId: string, actorId?: 
     FROM batches b
     LEFT JOIN LATERAL (
       SELECT u.id,u.actor,u.serial,
-        EXISTS (SELECT FROM events d WHERE d.item_id=u.id) AS defect,
+        EXISTS (SELECT FROM events d WHERE d.item_id=u.id AND d.kind='defect') AS defect,
         EXISTS (SELECT FROM count_correction_entries e WHERE e.source_id=u.id AND e.good_delta<0) AS removed
       FROM events u WHERE u.batch_id=b.id AND u.kind='unit' AND $2::text IS NOT NULL
-      ORDER BY u.seq DESC LIMIT 1
+      ORDER BY -u.seq LIMIT 1 -- индекс events_batch_newest_unit (perf.sql), а не обход всей таблицы по seq
     ) last ON true
     WHERE b.counter_id=$1 AND b.closed_at IS NULL AND b.deleted_at IS NULL
   `, [counterId, actorId ?? null])
@@ -56,8 +70,11 @@ export async function currentBatch(db: PoolClient, counterId: string, actorId?: 
   return batch
 }
 
+// Read the next identity without reserving it or moving the shared sequence.
+export const nextPalletNumberSql = '(SELECT (CASE WHEN is_called THEN last_value+1 ELSE last_value END)::text FROM pallets_number_seq)'
+
 export async function countState(db: Pool | PoolClient, counterId: string, actor: Member): Promise<CountState> {
-  const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; counterTotals: CountState['counterTotals']; shiftTotals: ShiftCounts | null }>(`
+  const result = await db.query<Batch & { unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; counterTotals: CountState['counterTotals']; shiftTotals: ShiftCounts | null; nextPalletNumber: string | null; pendingPalletSets: number | null }>(`
     WITH scoped_batches AS (
       SELECT id, counter_id, mode, closed_at, good, defects FROM batches WHERE counter_id=$1 AND deleted_at IS NULL
     ), counter_totals AS (
@@ -67,13 +84,13 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
         coalesce(sum(good) FILTER (WHERE mode = 'set'),0) AS set_good,
         coalesce(sum(defects) FILTER (WHERE mode = 'set'),0) AS set_defects
       FROM scoped_batches
-    ), contributions AS (
-      ${countContributionsSql}
     ), current_shift AS (
       SELECT s.id, s.started_at, s.ended_at
       FROM shifts s JOIN shift_actions a ON a.id = s.id
       WHERE s.actor = $2
       ORDER BY a.seq DESC LIMIT 1
+    ), contributions AS (
+      ${contributionsSql('(SELECT started_at FROM current_shift)')}
     ), shift_totals AS (
       SELECT
         COALESCE(sum(closed),0) AS closed,
@@ -84,20 +101,22 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
       FROM contributions CROSS JOIN current_shift
       WHERE source_at >= current_shift.started_at
         AND source_at < COALESCE(current_shift.ended_at, statement_timestamp())
-    ), state AS (
-      SELECT b.id, b.number, b.label, b.target, b.mode, b.mode_version AS "modeVersion", c.scan_reminder AS "scanReminder",
+    ), state AS MATERIALIZED (
+      SELECT b.id, b.number, b.label, b.target, b.mode, b.mode_version AS "modeVersion", (b.mode<>'set' AND c.scan_reminder) AS "scanReminder",
         b.good, b.defects, CASE WHEN last.actor=$2 AND NOT last.removed THEN last.id END AS "lastItem",
         COALESCE(last.actor=$2 AND last.defect, false) AS "lastItemDefect",
         CASE WHEN last.actor=$2 AND NOT last.removed THEN last.serial END AS "lastItemSerial",
         ARRAY(SELECT e.tapped_at FROM events e JOIN batches p ON p.id = e.batch_id
-          WHERE p.counter_id = b.counter_id AND p.deleted_at IS NULL AND e.actor = $2 AND e.kind = 'unit' ORDER BY e.seq DESC LIMIT 2) AS unit,
+          WHERE p.counter_id = b.counter_id AND p.deleted_at IS NULL AND e.actor = $2 AND e.kind = 'unit'
+            AND e.tapped_at > statement_timestamp() - interval '1 day' ORDER BY e.tapped_at DESC, e.seq DESC LIMIT 2) AS unit,
         ARRAY(SELECT e.tapped_at FROM events e JOIN batches p ON p.id = e.batch_id
-          WHERE p.counter_id = b.counter_id AND p.deleted_at IS NULL AND e.actor = $2 AND e.kind = 'close' ORDER BY e.seq DESC LIMIT 2) AS close
+          WHERE p.counter_id = b.counter_id AND p.deleted_at IS NULL AND e.actor = $2 AND e.kind = 'close'
+            AND e.tapped_at > statement_timestamp() - interval '1 day' ORDER BY e.tapped_at DESC, e.seq DESC LIMIT 2) AS close
       FROM batches b JOIN counters c ON c.id = b.counter_id
-      LEFT JOIN LATERAL (SELECT u.id,u.actor,u.serial, EXISTS (SELECT FROM events d WHERE d.item_id = u.id) AS defect,
+      LEFT JOIN LATERAL (SELECT u.id,u.actor,u.serial, EXISTS (SELECT FROM events d WHERE d.item_id = u.id AND d.kind = 'defect') AS defect,
         EXISTS (SELECT FROM count_correction_entries e WHERE e.source_id = u.id AND e.good_delta < 0) AS removed
         FROM events u WHERE u.batch_id = b.id AND u.kind = 'unit'
-        ORDER BY u.seq DESC LIMIT 1) last ON true
+        ORDER BY -u.seq LIMIT 1) last ON true
       WHERE b.counter_id = $1 AND b.closed_at IS NULL AND b.deleted_at IS NULL
     )
     SELECT state.*, COALESCE((
@@ -132,12 +151,16 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
       'shiftId',current_shift.id,'closed',shift_totals.closed,
       'pieces', json_build_object('good',shift_totals.good,'defects',shift_totals.defects,'total',shift_totals.good+shift_totals.defects),
       'sets', json_build_object('good',shift_totals.sets_good,'defects',shift_totals.sets_defects,'total',shift_totals.sets_good+shift_totals.sets_defects)
-    ) END AS "shiftTotals"
+    ) END AS "shiftTotals",
+    CASE WHEN state.mode='set' THEN ${nextPalletNumberSql} END AS "nextPalletNumber",
+    CASE WHEN state.mode='set' THEN (
+      SELECT count(*)::int ${palletCandidateSql('$1', '$3', '$2')}
+    ) END AS "pendingPalletSets"
     FROM state CROSS JOIN counter_totals CROSS JOIN shift_totals LEFT JOIN current_shift ON true
-  `, [counterId, actor.id])
+  `, [counterId, actor.id, manager(actor.role)])
   if (!result.rows[0]) throw new HttpError(404, 'Счётчик не найден')
-  const { unit, close, breaks, scanReminder, lastAddition, counterTotals, shiftTotals, ...batch } = result.rows[0]
-  return { batch, unit, close, breaks, scanReminder, lastAddition, counterTotals, shiftTotals: shiftTotals ?? undefined }
+  const { unit, close, breaks, scanReminder, lastAddition, counterTotals, shiftTotals, nextPalletNumber, pendingPalletSets, ...batch } = result.rows[0]
+  return { batch, unit, close, breaks, scanReminder, lastAddition, counterTotals, shiftTotals: shiftTotals ?? undefined, nextPalletNumber: nextPalletNumber ?? undefined, pendingPalletSets: pendingPalletSets ?? undefined }
 }
 
 export async function defectCode(db: PoolClient, number: string | null, unit = 0) {
@@ -176,6 +199,8 @@ export async function ensureSerialAvailable(db: PoolClient, counterId: string, s
       AND ($4::bigint IS NULL OR (p.defect_number,p.unit)<>($4,$5))
       AND NOT EXISTS (SELECT FROM defect_accounting_exclusions x
         WHERE x.defect_number=p.defect_number AND NOT x.repaired AND x.units @> p.unit::bigint)
+      AND NOT EXISTS (SELECT FROM defect_workflow w JOIN count_correction_entries x ON x.source_id=w.id
+        WHERE w.defect_number=p.defect_number AND w.unit=p.unit AND w.status='good' AND x.good_delta<0)
     ) matches ORDER BY (defect IS NOT NULL) DESC,defect,unit,item LIMIT 1
   `, [counterId, serial, except ?? null, defect?.number ?? null, defect?.unit ?? null])
   if (existing) {
@@ -200,7 +225,7 @@ export async function undoTap(db: PoolClient, counterId: string, actor: Member, 
   if (!tap) throw new HttpError(409, 'Этот тап уже нельзя отменить: партия закрыта или тап не ваш.')
   if (Date.now() - tap.recorded_at.getTime() > 120_000) throw new HttpError(409, 'Отменить можно только в первые две минуты. Дальше — через правку подсчёта.')
   if (!tap.last) throw new HttpError(409, 'После этого тапа уже были другие. Исправьте через правку подсчёта.')
-  const linked = await db.query(`SELECT 1 FROM events WHERE item_id=$1 UNION ALL SELECT 1 FROM item_serial_edits WHERE item_id=$1
+  const linked = await db.query(`SELECT 1 FROM events WHERE item_id=$1 AND kind='defect' UNION ALL SELECT 1 FROM item_serial_edits WHERE item_id=$1
     UNION ALL SELECT 1 FROM count_correction_entries WHERE source_id=$1 LIMIT 1`, [itemId])
   if (linked.rowCount) throw new HttpError(409, 'К тапу уже привязан брак или правка. Исправьте через правку подсчёта.')
   await db.query('INSERT INTO undone_taps (id, actor, batch_id, serial, tapped_at) VALUES ($1,$2,$3,$4,$5)',
@@ -256,7 +281,7 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
     throw new HttpError(409, 'Норма уже набрана. Штука не учтена.')
   }
   // Seven typed digits, or a full scanned label that ends with them (SN-4726L00014041).
-  if (action.kind === 'unit' && counter.scan_reminder && !/[0-9]{7}$/.test(action.serial ?? '')) {
+  if (action.kind === 'unit' && batch.mode !== 'set' && counter.scan_reminder && !/[0-9]{7}$/.test(action.serial ?? '')) {
     throw new HttpError(400, 'Введите последние 7 цифр серийного номера.')
   }
   if (action.kind === 'defect' && (batch.lastItem !== action.itemId || batch.lastItemDefect)) {
@@ -298,4 +323,50 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
       [counterId, batch.number + 1, counter.target, counter.mode])
   }
   return await defectCode(db, event.defect_number)
+}
+
+/**
+ * Пачка «+1» одним заходом: блокировки, смена, партия и норма проверяются один раз, вставка — одним запросом.
+ * Раньше каждая штука шла через record() — около восьми запросов на штуку, 200 штук ≈ 1600 обращений к базе.
+ * Уже записанные (повторная отправка) и отменённые идентификаторы пропускаются, как в record().
+ */
+export async function recordUnits(db: PoolClient, counterId: string, actor: Member,
+  input: { ids: string[]; batchId: string; tappedAt: number; modeVersion?: number }) {
+  await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor.id])
+  const counter = (await db.query<Pick<Counter, 'mode' | 'scan_reminder'>>('SELECT mode, scan_reminder FROM counters WHERE id=$1 FOR UPDATE', [counterId])).rows[0]
+  if (!counter) throw new HttpError(404, 'Счётчик не найден')
+  const known = (await db.query<{ id: string; ok: boolean; undone: boolean }>(`
+    SELECT x.id, e.id IS NOT NULL AND b.counter_id=$2 AND e.actor=$3 AND e.batch_id=$4 AND e.kind='unit' AND e.item_id IS NULL AS ok,
+      e.id IS NULL AS undone
+    FROM unnest($1::uuid[]) AS x(id)
+    LEFT JOIN events e ON e.id=x.id LEFT JOIN batches b ON b.id=e.batch_id
+    WHERE e.id IS NOT NULL OR EXISTS (SELECT FROM undone_taps u WHERE u.id=x.id AND u.actor=$3)`,
+    [input.ids, counterId, actor.id, input.batchId])).rows
+  if (known.some(row => !row.undone && !row.ok)) throw new HttpError(409, 'Идентификатор действия уже использован')
+  const skip = new Set(known.map(row => row.id.toLowerCase()))
+  const fresh = input.ids.filter(id => !skip.has(id.toLowerCase()))
+  if (!fresh.length) return
+  const tappedAt = new Date(Math.min(input.tappedAt, Date.now()))
+  const { rows: [gate] } = await db.query<{ paused: boolean; working: boolean }>(`SELECT
+    EXISTS (SELECT FROM shifts s JOIN shift_breaks b ON b.shift_id = s.id
+      WHERE s.actor=$1 AND (b.ended_at IS NULL OR (b.started_at <= $2 AND $2 < b.ended_at))) AS paused,
+    EXISTS (SELECT FROM shifts WHERE actor=$1 AND ((started_at <= $2 AND (ended_at IS NULL OR $2 < ended_at)) OR
+      (ended_at IS NULL AND $2 >= started_at - interval '5 minutes'))) AS working`, [actor.id, tappedAt])
+  if (gate.paused) throw new HttpError(409, 'Действие не учтено: сейчас обед. Нажмите «С обеда», чтобы считать.')
+  if (!gate.working) throw new HttpError(409, 'Действие не учтено: смена не идёт. Начните смену, чтобы считать.')
+  const batch = (await db.query<{ id: string; target: number | null; good: number; defects: number; mode: string; modeVersion: number }>(
+    `SELECT id, target, good, defects, mode, mode_version AS "modeVersion" FROM batches
+     WHERE counter_id=$1 AND closed_at IS NULL AND deleted_at IS NULL FOR UPDATE`, [counterId])).rows[0]
+  if (!batch) throw new HttpError(404, 'Счётчик не найден')
+  if (batch.id !== input.batchId) throw new HttpError(409, 'Подсчёт изменился. Действие не учтено.')
+  if (batch.modeVersion !== (input.modeVersion ?? 0)) throw new HttpError(409, 'Режим счётчика изменился. Действие не учтено.')
+  if (batch.mode !== 'set' && counter.scan_reminder) throw new HttpError(400, 'Введите последние 7 цифр серийного номера.')
+  if (batch.target !== null && batch.good + batch.defects + fresh.length > batch.target) {
+    throw new HttpError(409, `Норма ${batch.target}, набрано ${batch.good + batch.defects}. Столько штук не поместится.`)
+  }
+  // Порядок важен: последний идентификатор получает наибольший seq — его отменяет «Отменить последний тап».
+  await db.query(`INSERT INTO events (id,batch_id,actor,kind,tapped_at)
+    SELECT x.id, $2, $3, 'unit', $4 FROM unnest($1::uuid[]) WITH ORDINALITY AS x(id, n) ORDER BY n`,
+    [fresh, batch.id, actor.id, tappedAt])
+  await db.query('UPDATE batches SET good = good + $2 WHERE id = $1', [batch.id, fresh.length])
 }
