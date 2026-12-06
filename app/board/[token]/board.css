@@ -1,0 +1,79 @@
+/* Почасовая выработка по ссылке. Лист как у поста: часы сверху вниз, счётчики слева направо,
+   итог дня стоит в шапке столбца. Главное — жёлтая лента в каждой клетке: длина показывает час
+   относительно лучшего часа этого счётчика, штриховка — брак. */
+.board-shell { min-height: 100dvh; background: var(--bg); color: var(--ink); font-family: var(--font-sans); }
+.board-header { display: flex; align-items: baseline; gap: 14px; padding: 14px clamp(16px, 4vw, 40px); background: var(--ink); color: var(--bg); }
+.board-header b { font-family: var(--font-display); font-weight: 800; font-size: 22px; letter-spacing: -.03em; }
+.board-header b::after { content: ''; display: inline-block; width: 10px; height: 10px; margin-left: 6px; background: var(--accent); }
+.board-header span { font-size: 16px; font-weight: 600; opacity: .8; }
+[data-theme="dark"] .board-header { background: var(--surface); color: var(--ink); border-bottom: 1px solid var(--line); }
+
+.board-main { max-width: 1240px; margin: 0 auto; padding: clamp(20px, 4vw, 40px) clamp(16px, 4vw, 40px) 48px; }
+.board-heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 32px; margin-bottom: 24px; }
+.board-heading h1 { margin: 0; font-family: var(--font-display); font-weight: 800; font-size: clamp(26px, 4.2vw, 44px); line-height: 1.05; letter-spacing: -.035em; }
+.board-status { margin: 10px 0 0; font-size: 15px; color: var(--muted); }
+
+.board-days { display: flex; align-items: center; gap: 8px; }
+.board-days button { display: grid; place-items: center; min-width: 48px; min-height: 48px; border: var(--stroke) solid var(--line); border-radius: var(--radius-md); background: var(--surface); color: var(--ink); cursor: pointer; }
+.board-days button:disabled { opacity: .35; cursor: default; }
+.board-days .board-today { padding: 0 16px; font: 700 16px var(--font-sans); }
+.board-day { min-width: 13ch; text-align: center; font-size: 19px; font-weight: 700; }
+.board-day::first-letter { text-transform: uppercase; }
+
+.board-scroll { overflow-x: auto; background: var(--surface); border: var(--stroke) solid var(--line); border-radius: var(--radius-lg); }
+.board-scroll:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.board-sheet { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.board-sheet th, .board-sheet td { padding: 14px 18px; text-align: left; vertical-align: top; }
+.board-sheet thead th { position: sticky; top: 0; background: var(--surface); border-bottom: var(--stroke) solid var(--line); min-width: 150px; vertical-align: bottom; }
+.board-sheet .board-hour-head, .board-sheet .board-hour { width: 1%; }
+.board-sheet thead .board-hour-head { min-width: 0; font-size: 14px; font-weight: 600; color: var(--muted); }
+.board-counter { display: block; font-size: 17px; font-weight: 800; }
+.board-zone { display: block; font-size: 13px; font-weight: 600; color: var(--muted); }
+.board-total { display: block; margin-top: 10px; font-family: var(--font-display); font-weight: 700; font-size: clamp(26px, 3vw, 36px); line-height: 1; letter-spacing: -.03em; }
+.board-total-defects, .board-total-clean { display: block; margin-top: 6px; font-size: 14px; font-weight: 700; }
+.board-total-defects { color: var(--defect-strong); }
+.board-total-clean { color: var(--muted); font-weight: 600; }
+
+.board-sheet tbody + tbody { border-top: 1px solid var(--line-soft); }
+.board-hour { position: sticky; left: 0; z-index: 1; background: var(--surface); white-space: nowrap; font: 700 15px var(--font-mono); color: var(--muted); }
+.board-sheet tbody td { min-width: 150px; }
+.board-tape { display: flex; height: 12px; margin: 4px 0 8px; background: var(--surface-2); border-radius: 2px; overflow: hidden; }
+.board-good { display: block; background: var(--accent); box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--ink) 35%, transparent); }
+.board-bad { display: block; min-width: 4px; margin-left: 2px; background: repeating-linear-gradient(-45deg, var(--defect) 0 3px, transparent 3px 6px); }
+.board-value { font-size: 22px; font-weight: 800; }
+.board-defects { margin-left: 10px; font-size: 15px; font-weight: 700; color: var(--defect-strong); }
+.board-gap { color: var(--muted); }
+.board-gap span { display: block; padding-top: 22px; font-size: 18px; }
+
+/* Причина просадки прикреплена к своему часу, а не вынесена в отдельный столбец. */
+.board-noted .board-hour { box-shadow: inset 4px 0 var(--accent); }
+.board-note-row td { padding-top: 0; }
+.board-sheet .board-note-row td:first-child { min-width: 0; position: sticky; left: 0; background: var(--surface); box-shadow: inset 4px 0 var(--accent); }
+.board-note-row p { margin: 0 0 4px; max-width: 72ch; font-size: 16px; color: var(--ink); }
+.board-note-row b { font-weight: 700; }
+
+.board-empty, .board-closed { padding: clamp(24px, 5vw, 48px); background: var(--surface); border: var(--stroke) solid var(--line); border-radius: var(--radius-lg); }
+.board-empty h2 { margin: 0 0 8px; font-size: 22px; }
+.board-empty p, .board-closed p { margin: 0 0 8px; max-width: 60ch; font-size: 17px; }
+.board-closed { max-width: 640px; margin-top: clamp(24px, 6vw, 64px); }
+.board-closed h1 { margin: 0 0 12px; font-family: var(--font-display); font-size: 28px; letter-spacing: -.03em; }
+.board-wait { font-size: 17px; color: var(--muted); }
+.board-foot { margin: 18px 0 0; font-size: 14px; color: var(--muted); }
+
+@media (max-width: 640px) {
+  .board-heading { align-items: stretch; }
+  .board-days { width: 100%; }
+  .board-day { flex: 1; font-size: 17px; }
+  .board-sheet th, .board-sheet td { padding: 12px 12px; }
+  .board-sheet thead th:not(.board-hour-head), .board-sheet tbody td { min-width: 118px; }
+  .board-sheet { width: max-content; min-width: 100%; }
+  .board-sheet .board-hour { padding-right: 4px; }
+  .board-value { font-size: 19px; }
+  .board-defects { display: block; margin: 2px 0 0; }
+  .board-hour-end { display: none; }
+  .board-note-row p { position: sticky; left: 60px; max-width: calc(100vw - 112px); }
+}
+@media print {
+  .board-days button { display: none; }
+  .board-scroll { overflow: visible; }
+}

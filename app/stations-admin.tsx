@@ -1,9 +1,10 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Clipboard, Plus } from 'lucide-react'
+import { Clipboard, ExternalLink, Plus } from 'lucide-react'
 import { api, message } from '../lib/client'
 import type { StationEntry, StationSummary } from '../lib/stations'
+import type { BoardLink } from '../lib/station-board'
 import { useZones, workZones } from './zones'
 import { StationTable } from './station-table'
 import type { Member } from '../lib/types'
@@ -111,6 +112,7 @@ export function StationsAdmin({ owner }: { owner: boolean }) {
     </div>)}</div>
     <h2>Почасовой ввод сегодня</h2>
     <div className="card form"><StationTable entries={entries} showStation /></div>
+    <BoardShare />
     <h2>Номера сотрудников для станции</h2>
     <p className="edit-hint">Номер вводится при каждой записи на станции вместо входа. Это подпись, а не пароль. Сотрудник видит свой номер в профиле.</p>
     <div className="card form station-table"><table>
@@ -120,4 +122,61 @@ export function StationsAdmin({ owner }: { owner: boolean }) {
       </tr>)}</tbody>
     </table></div>
   </>
+}
+
+function day(value: string) {
+  return new Date(value).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
+}
+
+/** Таблица по ссылке: администратор решает, открыть ли её без Telegram. */
+function BoardShare() {
+  const [link, setLink] = useState<BoardLink | null>()
+  const [copied, setCopied] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    void api<{ link: BoardLink | null }>('stations/board').then(result => setLink(result.link)).catch(problem => setError(message(problem)))
+  }, [])
+
+  async function run(action: () => Promise<{ link: BoardLink | null }>) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      setLink((await action()).link)
+      setCopied(false)
+    } catch (problem) { setError(message(problem)) } finally { setBusy(false) }
+  }
+
+  const url = link ? `${window.location.origin}/board/${link.token}` : ''
+
+  return <section aria-label="Таблица по ссылке">
+    <h2>Таблица по ссылке</h2>
+    <p className="edit-hint">Почасовую таблицу всех станций можно открыть по ссылке, без Telegram: для начальника, на экран в цехе
+      или в общий чат. По ссылке видны часы, количество, брак и причины просадки. Имён и номеров сотрудников там нет.</p>
+    {link === undefined && !error && <p className="edit-hint">Загрузка…</p>}
+    {link === null && <div className="card form board-share">
+      <p>Сейчас таблица видна только на станциях и здесь.</p>
+      <button type="button" className="primary" disabled={busy} onClick={() => void run(() => api('stations/board', 'POST'))}>Открыть по ссылке</button>
+    </div>}
+    {link && <div className="card form invite-result board-share">
+      <label>Ссылка работает с {day(link.createdAt)}{link.createdBy ? `, открыл(а) ${link.createdBy}` : ''}
+        <input readOnly value={url} onFocus={event => event.target.select()} />
+      </label>
+      <button type="button" className="secondary" onClick={() => {
+        void navigator.clipboard.writeText(url).then(() => setCopied(true)).catch(() => setCopied(false))
+      }}><Clipboard size={16} /> {copied ? 'Скопировано' : 'Копировать ссылку'}</button>
+      <a className="secondary" href={url} target="_blank" rel="noreferrer"><ExternalLink size={16} /> Открыть таблицу</a>
+      <button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => {
+        if (!window.confirm('Сделать новую ссылку? Старая сразу перестанет работать.')) return { link }
+        return api('stations/board', 'POST')
+      })}>Новая ссылка</button>
+      <button type="button" className="secondary danger-link" disabled={busy} onClick={() => void run(async () => {
+        if (!window.confirm('Закрыть таблицу? Ссылка перестанет работать у всех.')) return { link }
+        return api('stations/board', 'DELETE')
+      })}>Закрыть доступ</button>
+    </div>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </section>
 }
