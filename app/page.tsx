@@ -685,24 +685,25 @@ export default function Home() {
           {batch && view && <><div className="count-card">
             <div className="batch-top"><span><Layers3 size={16} /> {target === null ? (sets ? 'Подсчёт комплектов' : 'Поштучный подсчёт') : `Партия №${batch.number}${batch.label ? ' · ' + batch.label : ''}`}</span><span className={'status ' + (full ? 'ready' : '')}>{full ? 'Норма набрана' : 'В работе'}</span></div>
             <div className="score"><strong key={target === null ? batch.good : total} className="score-value">{(target === null ? batch.good : total).toLocaleString('ru-RU')}</strong>{target !== null && <span>/ {target.toLocaleString('ru-RU')}</span>}</div>
-            <div className="score-label">{target !== null ? 'Всего в партии' : sets ? 'Годные комплекты в открытой партии' : 'Годные штуки в открытой партии'}</div>
-            {target !== null && <progress value={Math.min(total, target)} max={target} aria-label="Готовность партии" />}
-            {target === null && <RatioBar good={batch.good} defects={batch.defects} unit={sets ? 'компл.' : 'шт'} />}
+            {target === null && <div className="score-label">{sets ? 'Годные комплекты' : 'Годные штуки'}</div>}
+            {target !== null && <BatchTape good={batch.good} defects={batch.defects} target={target} />}
+            {target !== null && <progress className={target <= TAPE_LIMIT ? 'sr-only' : undefined} value={Math.min(total, target)} max={target} aria-label="Готовность партии" />}
+            {target === null && batch.defects > 0 && <RatioBar good={batch.good} defects={batch.defects} unit={sets ? 'компл.' : 'шт'} />}
+            <div className="count-details"><span>{target === null ? 'Всего' : 'Годные'} <b>{target === null ? total : batch.good}</b></span><span>Брак <b className="warning">{batch.defects}</b></span>
+              {target !== null && !full && <span>Осталось <b>{(target - total).toLocaleString('ru-RU')}</b></span>}</div>
+            <div className="last-addition">
+              {lastAddition ? <span className="avatar" aria-hidden>{lastAddition.name.trim()[0]?.toUpperCase()}</span> : <UserRound size={17} />}
+              {lastAddition ? <p>
+                Последним: <b title={lastAddition.job || undefined}>{lastAddition.name}</b>, <time dateTime={lastAddition.at}>{new Date(lastAddition.at).toLocaleString('ru-RU',
+                  new Date(lastAddition.at).toDateString() === new Date().toDateString()
+                    ? { hour: '2-digit', minute: '2-digit', second: '2-digit' }
+                    : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time>
+              </p> : <p>Добавлений пока нет</p>}
+            </div>
             {!paused && !full && target !== null && (batch.good > 0 || batch.defects > 0) &&
               <button className="close-partial" disabled={actionBlocked || pendingHere} onClick={() => requestClose(batch)}>
                 <Layers3 size={16} /> Закрыть партию досрочно
               </button>}
-            <div className="count-details"><span>{target === null ? 'Всего' : 'Годные'} <b>{target === null ? total : batch.good}</b></span><span>Брак <b className="warning">{batch.defects}</b></span></div>
-            <div className="last-addition">
-              {lastAddition ? <span className="avatar" aria-hidden>{lastAddition.name.trim()[0]?.toUpperCase()}</span> : <UserRound size={17} />}
-              {lastAddition ? <div>
-                <span>Последним добавил</span>
-                <b>{lastAddition.name}</b>
-                <small>{lastAddition.job} · <time dateTime={lastAddition.at}>{new Date(lastAddition.at).toLocaleString('ru-RU', {
-                  day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit',
-                })}</time></small>
-              </div> : <span>Добавлений пока нет</span>}
-            </div>
             {view.shiftTotals && (!shift || view.shiftTotals.shiftId === currentShiftId) &&
               <TotalsRow title="За смену" onOpen={() => openSerials(view.shiftTotals?.shiftId)} counts={view.shiftTotals} sets={sets} byBatch={target !== null} />}
             {view.counterTotals && <TotalsRow title="За всё время" onOpen={() => openSerials()} counts={view.counterTotals} sets={sets} byBatch={target !== null} />}
@@ -896,6 +897,18 @@ function TotalsRow({ title, counts, sets, byBatch, onOpen }: { title: string; co
         <span>Закрыто партий <b>{(counts.closed ?? 0).toLocaleString('ru-RU')}</b></span>
       </div>}
     </div>
+  </div>
+}
+
+/** Партии до этой длины показываем лентой: одна клетка — одно изделие, видно, сколько осталось до нормы. */
+const TAPE_LIMIT = 40
+
+function BatchTape({ good, defects, target }: { good: number; defects: number; target: number }) {
+  if (target > TAPE_LIMIT) return null
+  const next = good + defects
+  return <div className="batch-tape" aria-hidden="true" style={{ '--cells': target } as React.CSSProperties}>
+    {Array.from({ length: target }, (_, index) => <i key={index}
+      className={index < good ? 'good' : index < next ? 'defect' : index === next ? 'next' : undefined} />)}
   </div>
 }
 
