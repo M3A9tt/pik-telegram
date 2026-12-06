@@ -9,3 +9,8 @@
 .station-table td.num, .station-table th.num { text-align: right; white-space: nowrap; }
 .station-table td:first-child { white-space: nowrap; font-family: var(--font-mono); }
 .station-number { margin: 8px 0 0; }
+
+/* Таблица по ссылке в «Команде» у администратора. */
+.board-share { padding: 14px; }
+.board-share p { margin: 0; }
+.board-share a.secondary { display: flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; }

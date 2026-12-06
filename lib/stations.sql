@@ -35,3 +35,15 @@ CREATE SEQUENCE IF NOT EXISTS member_station_numbers START 101;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS station_number integer UNIQUE DEFAULT nextval('member_station_numbers');
 ALTER SEQUENCE member_station_numbers OWNED BY members.station_number;
 ALTER TABLE station_entries ADD COLUMN IF NOT EXISTS member_id text REFERENCES members(id);
+
+-- Таблица станций по ссылке: администратор открывает просмотр без Telegram (для начальника,
+-- экрана в цехе, общего чата). Активна одна ссылка; новая ссылка или закрытие отключают прежнюю.
+-- Ключ хранится как есть, чтобы администратор мог снова скопировать ссылку; он даёт только чтение.
+CREATE TABLE IF NOT EXISTS station_board_links (
+  id uuid PRIMARY KEY,
+  token text NOT NULL UNIQUE,
+  created_by text NOT NULL REFERENCES members(id),
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  revoked_at timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS station_board_links_active ON station_board_links ((true)) WHERE revoked_at IS NULL;

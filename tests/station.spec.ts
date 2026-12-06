@@ -81,3 +81,60 @@ test('станция поста: привязка по коду, почасов�
   expect((await station.request.get('/api/station')).status()).toBe(401)
   await station.close()
 })
+
+test('таблица станций по ссылке: открывает администратор, без имён, закрывается сразу', async ({ browser, request }) => {
+  expect((await request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const counterName = `Рамки ${randomUUID().slice(0, 6)}`
+  expect((await request.post('/api/counters', { data: { name: counterName, target: null, mode: 'piece', zoneId: 'blanks' } })).ok()).toBeTruthy()
+  const { id: stationId } = await (await request.post('/api/stations', { data: { name: 'ПК для ссылки', zoneId: 'blanks' } })).json()
+  const { code } = await (await request.post(`/api/stations/${stationId}/code`)).json()
+  const station = await browser.newContext()
+  expect((await station.request.post('/api/station/pair', { data: { code } })).ok()).toBeTruthy()
+  const members = await (await request.get('/api/members')).json()
+  const admin = members.find((person: { id: string }) => person.id === '900100')
+  const counter = (await (await station.request.get('/api/station')).json()).counters.find((item: { name: string }) => item.name === counterName)
+  const saved = await station.request.post('/api/station/entries', {
+    data: { id: randomUUID(), number: admin.station_number, counterId: counter.id, hourStart: Date.now(), good: 64, defects: 3, note: 'меняли оснастку' },
+  })
+  expect(saved.status(), await saved.text()).toBe(201)
+
+  // Пока администратор не открыл доступ, ссылки нет.
+  await request.delete('/api/stations/board')
+  expect((await (await request.get('/api/stations/board')).json()).link).toBeNull()
+  const { link } = await (await request.post('/api/stations/board')).json()
+  expect(link.token).toMatch(/^[A-Za-z0-9_-]{24}$/)
+
+  const guest = await browser.newContext()
+  const page = await guest.newPage()
+  await page.goto(`/board/${link.token}`)
+  const sheet = page.getByRole('region', { name: /Почасовая выработка/ })
+  await expect(sheet.getByRole('columnheader', { name: new RegExp(counterName) })).toContainText('брак 3')
+  await expect(sheet).toContainText('64')
+  await expect(sheet).toContainText('меняли оснастку')
+  await expect(page.getByText('Тест')).toHaveCount(0)
+  await expect(page.getByText(String(admin.station_number))).toHaveCount(0)
+  const payload = JSON.stringify(await (await guest.request.get(`/api/board/${link.token}`)).json())
+  expect(payload).not.toContain('Тест')
+  expect(payload).not.toContain(String(admin.station_number))
+  // Ссылка даёт только чтение: ни приложения, ни ввода станции.
+  expect((await guest.request.get('/api/bootstrap')).status()).toBe(401)
+  expect((await guest.request.get('/api/station')).status()).toBe(401)
+  expect((await guest.request.get('/api/stations/board')).status()).toBe(401)
+
+  // Прошлый день открывается, будущий — нет: показывается сегодня.
+  await page.getByRole('button', { name: 'Предыдущий день' }).click()
+  await expect(page.getByText('В этот день ничего не вносили')).toBeVisible()
+  await page.getByRole('button', { name: 'К сегодня' }).click()
+  await expect(sheet).toContainText('меняли оснастку')
+
+  // Новая ссылка отключает прежнюю, «Закрыть доступ» — все.
+  const { link: renewed } = await (await request.post('/api/stations/board')).json()
+  expect((await guest.request.get(`/api/board/${link.token}`)).status()).toBe(404)
+  expect((await guest.request.get(`/api/board/${renewed.token}`)).ok()).toBeTruthy()
+  expect((await request.delete('/api/stations/board')).ok()).toBeTruthy()
+  expect((await guest.request.get(`/api/board/${renewed.token}`)).status()).toBe(404)
+  await page.goto(`/board/${renewed.token}`)
+  await expect(page.getByRole('heading', { name: 'Ссылка не работает' })).toBeVisible()
+  await guest.close()
+  await station.close()
+})

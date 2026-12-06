@@ -18,6 +18,7 @@ import { deliverWorkshopReport, remindShiftEnds, validWorkshopScheduler } from '
 import { workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
 import { addStationEntry, createStation, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, stationBoard, stationPerson, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
+import { boardLink, closeBoard, openBoard, publicBoard } from '../../../lib/station-board'
 import { listZones, moveShift, saveZone } from '../../../lib/zones'
 import { extendShift, recordShift, setSchedule, settleShifts, shiftReport, shiftState } from '../../../lib/shifts'
 import { shiftKinds, zoneKinds, type Member, type Role } from '../../../lib/types'
@@ -127,6 +128,11 @@ async function handle(request: NextRequest, context: Context) {
         httpOnly: true, path: '/', maxAge: stationCookieAge, sameSite: 'lax', secure: process.env.PIK_LOCAL_HTTP !== '1',
       })
       return response
+    }
+
+    // Таблица станций по ссылке: только чтение, открывает администратор.
+    if (path[0] === 'board' && path.length === 2 && method === 'GET') {
+      return json(await publicBoard(database(), path[1], request.nextUrl.searchParams.get('day')))
     }
 
     if (path[0] === 'station') {
@@ -495,6 +501,23 @@ async function handle(request: NextRequest, context: Context) {
       allow(user, 'admin')
       const [stations, entries] = await Promise.all([listStations(db), todayEntries(db)])
       return json({ stations, entries })
+    }
+
+    if (route === 'stations/board' && method === 'GET') {
+      allow(user, 'admin')
+      return json({ link: await boardLink(db) })
+    }
+
+    if (route === 'stations/board' && method === 'POST') {
+      return json({ link: await transaction(async client => openBoard(client, allow(await member(client, identity.id, true), 'admin'))) }, 201)
+    }
+
+    if (route === 'stations/board' && method === 'DELETE') {
+      await transaction(async client => {
+        allow(await member(client, identity.id, true), 'admin')
+        await closeBoard(client)
+      })
+      return json({ link: null })
     }
 
     if (route === 'stations' && method === 'POST') {
