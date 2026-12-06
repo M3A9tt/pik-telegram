@@ -12,6 +12,7 @@ import { SerialInput } from './serial'
 import { Workshop } from './workshop'
 import { CountHistory, ShiftHistory, ShiftScheduleForm } from './shifts'
 import { useZones, workZones, ZonesAdmin } from './zones'
+import { StationsAdmin } from './stations-admin'
 import { RatioBar } from './art'
 
 type Person = Pick<Member, 'id' | 'name' | 'job'>
@@ -767,6 +768,7 @@ export function Team({ user, onOpenProfile }: { user: Member; onOpenProfile: (id
       setEdit(undefined)
     }} />}
     {user.role === 'admin' && <ZonesAdmin />}
+    {user.role === 'admin' && <StationsAdmin />}
   {user.role === 'admin' && <ShiftScheduleForm schedule={schedule} onSave={async value => {
       setSchedule(await api<ShiftSchedule>('shift/schedule', 'PATCH', value))
     }} />}

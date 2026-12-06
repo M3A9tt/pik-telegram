@@ -1,0 +1,27 @@
+/* Станция поста: общий компьютер в цехе. Крупно, читается с расстояния, работает в перчатках. */
+.station-shell { min-height: 100dvh; background: var(--bg); color: var(--ink); font-family: var(--font-sans); }
+.station-header { display: flex; align-items: baseline; gap: 16px; padding: 14px 24px; background: var(--ink); color: var(--bg); }
+.station-header b { font-family: var(--font-display); font-size: 22px; }
+.station-header span { font-size: 18px; font-weight: 700; }
+.station-main { display: grid; gap: 20px; padding: 20px 24px 40px; grid-template-columns: minmax(0, 1fr); max-width: 1280px; margin: 0 auto; }
+@media (min-width: 960px) { .station-main { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; } }
+.station-card { background: var(--surface); border: var(--stroke) solid var(--line); border-radius: var(--radius-lg); padding: 22px; margin: 0; }
+.station-shell > .station-card { margin: 32px auto; max-width: 560px; }
+.station-card h1 { font-size: 28px; margin-bottom: 16px; }
+.station-card h2 { margin-top: 0; }
+.station-card label { display: grid; gap: 6px; font-weight: 700; font-size: 17px; margin-bottom: 16px; }
+.station-card input, .station-card select { min-height: 56px; font-size: 22px; padding: 8px 14px; border: var(--stroke) solid var(--line); border-radius: var(--radius-md); background: var(--surface-2); color: var(--ink); }
+.station-numbers { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; }
+.station-numbers input { font-size: 34px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.station-tiles { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+.station-tiles button { min-height: 64px; min-width: 140px; padding: 10px 20px; font-size: 20px; font-weight: 800; border: var(--stroke) solid var(--line); border-radius: var(--radius-md); background: var(--surface-2); color: var(--ink); }
+.station-tiles button[aria-checked="true"] { background: var(--accent); color: var(--on-accent); box-shadow: var(--lift); }
+.station-primary { width: 100%; min-height: 64px; font-size: 22px; font-weight: 800; border: var(--stroke) solid var(--line); border-radius: var(--radius-md); background: var(--accent); color: var(--on-accent); }
+.station-error { color: var(--danger); font-weight: 700; }
+.station-notice { color: var(--good); font-weight: 700; }
+.station-totals { list-style: none; padding: 0; margin: 0 0 16px; display: grid; gap: 4px; font-size: 18px; }
+.station-hour h3 { margin: 14px 0 6px; font-family: var(--font-mono); font-size: 16px; }
+.station-hour ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.station-hour li { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 16px; }
+.station-hour i { color: var(--muted); }
+.station-hour li button { padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink); }

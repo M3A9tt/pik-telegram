@@ -1,0 +1,94 @@
+'use client'
+
+import { useCallback, useEffect, useState } from 'react'
+import { Clipboard, Plus } from 'lucide-react'
+import { api, message } from '../lib/client'
+import type { StationEntry, StationSummary } from '../lib/stations'
+import { useZones, workZones } from './zones'
+
+// Станции постов (черновик): общий компьютер без Telegram для почасового ввода.
+
+type Pairing = { station: string; code: string; url: string; expiresAt: string }
+
+function time(value: string) {
+  return new Date(value).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+}
+
+export function StationsAdmin() {
+  const zones = useZones()
+  const [stations, setStations] = useState<StationSummary[]>([])
+  const [entries, setEntries] = useState<StationEntry[]>([])
+  const [pairing, setPairing] = useState<Pairing>()
+  const [copied, setCopied] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(async () => {
+    const result = await api<{ stations: StationSummary[]; entries: StationEntry[] }>('stations')
+    setStations(result.stations)
+    setEntries(result.entries)
+  }, [])
+
+  useEffect(() => { void load().catch(problem => setError(message(problem))) }, [load])
+
+  async function run(action: () => Promise<void>) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try { await action() } catch (problem) { setError(message(problem)) } finally { setBusy(false) }
+  }
+
+  const code = (station: StationSummary) => run(async () => {
+    const result = await api<{ code: string; url: string; expiresAt: string }>(`stations/${station.id}/code`, 'POST')
+    setPairing({ station: station.name, ...result })
+    setCopied(false)
+    await load()
+  })
+
+  return <>
+    <h2>Станции постов · черновик</h2>
+    <p className="edit-hint">Общий компьютер без Telegram, например в чистой зоне. Ответственные раз в час вносят, сколько сделано,
+      и при необходимости причину просадки. Эти записи пока не входят в общую сводку.</p>
+    <form className="card form" onSubmit={event => {
+      event.preventDefault()
+      const form = event.currentTarget
+      const values = new FormData(form)
+      void run(async () => {
+        await api('stations', 'POST', { name: String(values.get('name')), zoneId: String(values.get('zoneId') || '') || null })
+        form.reset()
+        await load()
+      })
+    }}>
+      <label>Название станции<input name="name" required maxLength={60} placeholder="Например: ПК в чистой зоне" /></label>
+      <label>Позиция<select name="zoneId" defaultValue="">
+        <option value="">Все счётчики</option>
+        {workZones(zones).map(zone => <option key={zone.id} value={zone.id}>{zone.name}</option>)}
+      </select></label>
+      <button className="primary" disabled={busy}><Plus size={17} /> Добавить станцию</button>
+    </form>
+    {pairing && <div className="card form invite-result">
+      <label>Код для «{pairing.station}» · до {time(pairing.expiresAt)}<input readOnly value={pairing.code} /></label>
+      <label>Или откройте ссылку на компьютере поста<input readOnly value={pairing.url} onFocus={event => event.target.select()} /></label>
+      <button type="button" className="secondary" onClick={() => {
+        void navigator.clipboard.writeText(pairing.url).then(() => setCopied(true)).catch(() => setCopied(false))
+      }}><Clipboard size={16} /> {copied ? 'Скопировано' : 'Копировать ссылку'}</button>
+    </div>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <div className="list">{stations.map(station => <div className="card list-row" key={station.id}>
+      <div><b>{station.name}</b><small>{station.zoneName ?? 'Все счётчики'} · {station.pairedAt ? 'привязана' : 'не привязана'}</small></div>
+      <button type="button" className="secondary" disabled={busy} onClick={() => void code(station)}>Код привязки</button>
+      <button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => {
+        if (!window.confirm(`Отключить станцию «${station.name}»? Компьютер потеряет доступ.`)) return
+        await api(`stations/${station.id}`, 'DELETE')
+        await load()
+      })}>Отключить</button>
+    </div>)}</div>
+    {entries.length > 0 && <>
+      <h2>Почасовой ввод сегодня</h2>
+      <div className="list">{entries.map(entry => <div className="card list-row" key={entry.id}>
+        <div><b>{time(entry.hourStart)} · {entry.counterName}: {entry.good} шт.{entry.defects ? ` · брак ${entry.defects}` : ''}</b>
+          <small>{entry.stationName}{entry.note ? ` · ${entry.note}` : ''}</small></div>
+      </div>)}</div>
+    </>}
+  </>
+}
