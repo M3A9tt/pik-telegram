@@ -116,6 +116,7 @@ export function Profile({ id, own, onBack, onTour, onJournal, rejected = 0 }: {
           <h2>{data.person.name}</h2>
           <p>{[roles[data.person.role], data.person.job].filter(Boolean).join(' · ')}</p>
           <ShiftChip shift={data.shift} active={data.person.active} now={now} />
+          {data.person.stationNumber !== null && <p className="station-number">Номер для станции поста: <b>{data.person.stationNumber}</b></p>}
         </div>
       </div>
 
