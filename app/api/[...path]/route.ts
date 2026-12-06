@@ -16,7 +16,7 @@ import { reportLateDefect, searchItems, transitionRepair } from '../../../lib/re
 import { ensureRepairSchema } from '../../../lib/repair-readiness'
 import { exportShift, shiftFiles } from '../../../lib/shift-export'
 import { profile } from '../../../lib/profiles'
-import { deliverWorkshopReport, remindShiftEnds, telegramSend, validWorkshopScheduler } from '../../../lib/workshop-delivery'
+import { deliverWorkshopReport, receivesWorkshop, remindShiftEnds, telegramSend, validWorkshopScheduler } from '../../../lib/workshop-delivery'
 import { reportZone, workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
 import { listZones, moveShift, saveZone } from '../../../lib/zones'
@@ -482,14 +482,22 @@ async function handle(request: NextRequest, context: Context) {
       if (user.role === 'operator') throw new HttpError(403, 'Рассылку могут подключить мастера и администраторы.')
       if (method === 'POST') {
         const { enabled } = z.object({ enabled: z.boolean() }).parse(await body(request))
-        if (enabled) await db.query('INSERT INTO workshop_subscribers(member_id) VALUES ($1) ON CONFLICT DO NOTHING', [user.id])
-        else await db.query('DELETE FROM workshop_subscribers WHERE member_id=$1', [user.id])
+        await transaction(async client => {
+          if (enabled) {
+            await client.query('INSERT INTO workshop_subscribers(member_id) VALUES ($1) ON CONFLICT DO NOTHING', [user.id])
+            await client.query('DELETE FROM workshop_optouts WHERE member_id=$1', [user.id])
+          } else {
+            await client.query('DELETE FROM workshop_subscribers WHERE member_id=$1', [user.id])
+            await client.query('INSERT INTO workshop_optouts(member_id) VALUES ($1) ON CONFLICT DO NOTHING', [user.id])
+          }
+        })
       }
-      const { rows: [subscription] } = await db.query<{ lastDelivery: string | null }>(`
-        SELECT (SELECT state FROM workshop_deliveries d WHERE d.member_id=s.member_id ORDER BY day DESC,hour DESC LIMIT 1)
-          AS "lastDelivery" FROM workshop_subscribers s WHERE s.member_id=$1
+      const { rows: [subscription] } = await db.query<{ enabled: boolean; lastDelivery: string | null }>(`
+        SELECT ${receivesWorkshop('m')} AS enabled,
+          (SELECT state FROM workshop_deliveries d WHERE d.member_id=m.id ORDER BY day DESC,hour DESC LIMIT 1) AS "lastDelivery"
+        FROM members m WHERE m.id=$1
       `, [user.id])
-      return json({ enabled: Boolean(subscription), bot: telegramBotUsername(), lastDelivery: subscription?.lastDelivery })
+      return json({ enabled: Boolean(subscription?.enabled), bot: telegramBotUsername(), lastDelivery: subscription?.enabled ? subscription.lastDelivery : undefined })
     }
 
     if (route === 'summary/workshop' && method === 'GET') {

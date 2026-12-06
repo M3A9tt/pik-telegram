@@ -2515,6 +2515,38 @@ test('мастер зовёт из «Цеха»: сотрудник видит �
   await Promise.all([admin.close(), worker.close(), operator.close()])
 })
 
+test('мастерам рассылка цеха включена сразу, отключение запоминается', async ({ browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  const master = await browser.newContext()
+  await enroll(master, admin.request, actor, 'master', 'Мастер рассылки')
+  const viewer = await browser.newContext()
+  await enroll(viewer, admin.request, actor + 1, 'viewer', 'Наблюдатель рассылки')
+  const subscription = async (context: BrowserContext) => (await (await context.request.get('/api/workshop/subscription')).json()).enabled
+  expect(await subscription(master)).toBe(true)
+  expect(await subscription(viewer)).toBe(false)
+
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  try {
+    const recipients = async (day: string) => {
+      const sent: string[] = []
+      await deliverWorkshopReport(db, new Date(day + 'T10:01:00Z'), async id => { sent.push(id); return 'sent' as const })
+      return sent
+    }
+    // Будний день далеко в прошлом: ни один другой тест туда не рассылает.
+    expect(await recipients('2025-03-03')).toContain(String(actor))
+    expect(await recipients('2025-03-03')).not.toContain(String(actor + 1))
+    expect((await master.request.post('/api/workshop/subscription', { data: { enabled: false } })).ok()).toBeTruthy()
+    expect(await subscription(master)).toBe(false)
+    expect(await recipients('2025-03-04')).not.toContain(String(actor))
+    expect((await master.request.post('/api/workshop/subscription', { data: { enabled: true } })).ok()).toBeTruthy()
+    expect(await subscription(master)).toBe(true)
+    expect(await recipients('2025-03-05')).toContain(String(actor))
+  } finally { await db.end() }
+  await Promise.all([admin.close(), master.close(), viewer.close()])
+})
+
 test('путь изделия: один серийник на разных позициях показывается по порядку', async ({ page, browser }) => {
   const admin = await browser.newContext()
   expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()

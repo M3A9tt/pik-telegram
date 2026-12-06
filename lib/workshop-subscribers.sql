@@ -13,3 +13,10 @@ CREATE TABLE IF NOT EXISTS workshop_deliveries (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (day,hour,member_id)
 );
+
+-- Мастерам рассылка включена по умолчанию: получают, пока сами не отключат. Отключение помним здесь,
+-- чтобы ни migrate, ни смена роли не подписали человека снова.
+CREATE TABLE IF NOT EXISTS workshop_optouts (
+  member_id text PRIMARY KEY REFERENCES members(id),
+  opted_out_at timestamptz NOT NULL DEFAULT now()
+);
