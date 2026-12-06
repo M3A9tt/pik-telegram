@@ -132,6 +132,16 @@ export type ProfileView = {
   person: Pick<Member, 'id' | 'name' | 'job' | 'role' | 'active'>
   totals: Pick<Summary, 'good' | 'defects' | 'closed' | 'sets'>
   shift: Shift | null; activity: ProfileActivity[]; more: boolean
+  day: ProfileDay; defects: DefectReport[]
+}
+/** День человека в поясе устройства: сегодня по часам и счётчикам, последние 7 дней и средний прошлый день. */
+export type ProfileDay = {
+  date: string; good: number; defects: number; setsGood: number; setsDefects: number; closed: number
+  hourly: number[]
+  counters: { id: string; name: string; mode: CounterMode; good: number; defects: number; closed: number }[]
+  week: { date: string; good: number; defects: number }[]
+  /** Средний прошлый рабочий день за 14 дней: весь день и к этому же часу. null — прошлых дней нет. */
+  usual: { days: number; good: number; byNow: number } | null
 }
 
 export type WorkshopTotals = { good: number; defects: number; setsGood: number; setsDefects: number; closed: number }

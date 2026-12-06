@@ -32,6 +32,10 @@ export async function validWorkshopScheduler(header: string | null) {
   }
 }
 
+/** Получает ли сотрудник (алиас таблицы members) сводки цеха: подписался сам или он мастер и не отключал. */
+export const receivesWorkshop = (m: string) => `(EXISTS (SELECT FROM workshop_subscribers s WHERE s.member_id=${m}.id)
+  OR (${m}.role='master' AND NOT EXISTS (SELECT FROM workshop_optouts o WHERE o.member_id=${m}.id)))`
+
 const hours = [11, 13, 16, 18]
 const moscowOffset = 3 * 3_600_000
 const format = new Intl.NumberFormat('ru-RU')
@@ -88,10 +92,10 @@ export async function deliverWorkshopReport(db: Pool, now = new Date(), send = t
   const window = reportWindow(now)
   if (!window) return { sent: 0, retry: 0, blocked: 0, uncertain: 0 }
   const { rows: recipients } = await db.query<{ id: string }>(`
-    SELECT s.member_id AS id FROM workshop_subscribers s JOIN members m ON m.id=s.member_id
-    WHERE m.active AND m.role IN ('admin','master','viewer') AND NOT EXISTS (
-      SELECT FROM workshop_deliveries d WHERE d.member_id=s.member_id AND d.day=$1 AND d.hour=$2 AND d.state<>'retry'
-    ) ORDER BY s.member_id
+    SELECT m.id FROM members m
+    WHERE m.active AND m.role IN ('admin','master','viewer') AND ${receivesWorkshop('m')} AND NOT EXISTS (
+      SELECT FROM workshop_deliveries d WHERE d.member_id=m.id AND d.day=$1 AND d.hour=$2 AND d.state<>'retry'
+    ) ORDER BY m.id
   `, [window.day, window.hour])
   const stats = { sent: 0, retry: 0, blocked: 0, uncertain: 0 }
   if (!recipients.length) return stats
@@ -108,8 +112,8 @@ export async function deliverWorkshopReport(db: Pool, now = new Date(), send = t
       const claimed = await db.query(`
         INSERT INTO workshop_deliveries(day,hour,member_id,state)
         SELECT $1,$2,$3,'sending' WHERE EXISTS (
-          SELECT FROM workshop_subscribers s JOIN members m ON m.id=s.member_id
-          WHERE s.member_id=$3 AND m.active AND m.role IN ('admin','master','viewer')
+          SELECT FROM members m
+          WHERE m.id=$3 AND m.active AND m.role IN ('admin','master','viewer') AND ${receivesWorkshop('m')}
         )
         ON CONFLICT (day,hour,member_id) DO UPDATE SET state='sending',updated_at=now()
         WHERE workshop_deliveries.state='retry' RETURNING member_id

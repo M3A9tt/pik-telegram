@@ -475,8 +475,10 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
     setCompose({ ids: group.map(person => person.id), names: group.map(person => person.name), kind, reason }) : undefined
 
   const header = <>
-    <button className="link-button workshop-back" onClick={onBack}><ArrowLeft size={17} /> Назад к сводке</button>
-    <div className="workshop-title"><h1>Сводка цеха</h1>{report && <small>обновлено в {time(report.at)}</small>}</div>
+    <div className="workshop-title">
+      <button type="button" className="workshop-back" aria-label="Назад к сводке" onClick={onBack}><ArrowLeft size={20} /></button>
+      <h1>Сводка цеха</h1>{report && <small>обновлено в {time(report.at)}</small>}
+    </div>
     <div className="filters card workshop-filters">
       <label><span className="sr-only">Период</span><select value={period} onChange={event => { setError(''); setPeriod(event.target.value) }}>
         <option value="today">Сегодня</option><option value="yesterday">Вчера</option><option value="week">Последние 7 дней</option>
@@ -575,6 +577,7 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
     : !data.active.length ? { tone: 'off' as Tone, text: 'Открытых смен нет' }
     : signals.length ? { tone: (alarms ? 'alarm' : 'warn') as Tone, text: `Требует внимания: ${signals.length}` }
     : { tone: 'run' as Tone, text: 'Всё идёт ровно' }
+  const calm = live && !counter && !signals.length && data.active.length > 0
 
   const readyZones = routeZones.filter(zone => zone.kind === 'output' || zone.kind === 'test')
   const zoneValue = (zone: Zone) => (stats.get(zone.id)?.good ?? 0) + (stats.get(zone.id)?.setsGood ?? 0)
@@ -588,7 +591,9 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
     {header}
 
     <section className={'card pulse tone-' + verdict.tone} aria-label="Выпуск за период">
-      <p className="pulse-verdict"><Lamp tone={verdict.tone} />{verdict.text}</p>
+      {/* Полоса-сигнал на всю ширину: цвет — состояние цеха, под ним — почему так. */}
+      <div className="pulse-verdict"><Lamp tone={verdict.tone} /><p><b>{verdict.text}</b>
+        {calm && <small>Все позиции считают, обеды в норме, брак ниже {DEFECT_SHARE} %</small>}</p></div>
       <div className="pulse-figure">
         <span className="pulse-label">Готово {periodWord}</span>
         <b className="pulse-number">{number(ready)}</b>
@@ -600,19 +605,19 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
       <dl className="pulse-strip">
         <div className={defects && percent(defects, made) >= DEFECT_SHARE ? 'hot' : ''}><dt>Брак</dt><dd>{number(defects)}<small>{percent(defects, made).toLocaleString('ru-RU')} %</small></dd></div>
         {Boolean(totals.setsGood || totals.setsDefects) && <div><dt>Комплекты</dt><dd>{number(totals.setsGood)}<small>брак {totals.setsDefects}</small></dd></div>}
-        {live && <div><dt>На смене</dt><dd>{onShift.length}{present !== undefined && <small>из {present} вышедших</small>}</dd></div>}
+        {live && <div><dt>На смене</dt><dd>{onShift.length}{present !== undefined && <small>из {present}</small>}</dd></div>}
         {live && <div><dt>На обеде</dt><dd>{resting.length}{resting.some(person => person.state === 'long-break') && <small>есть дольше {LONG_BREAK_MIN} мин</small>}</dd></div>}
-        {(!live || totals.closed > 0) && <div><dt>Партий закрыто</dt><dd>{number(totals.closed)}</dd></div>}
+        {(!live || totals.closed > 0) && <div><dt>Партий</dt><dd>{number(totals.closed)}</dd></div>}
       </dl>
     </section>
 
-    {live && !counter && <section className="signals" aria-label="Сигналы">
+    {live && !counter && (signals.length > 0 || sentNote) && <section className="signals" aria-label="Сигналы">
       {signals.length ? <ul>{signals.map(signal => <li key={signal.key} className={'signal tone-' + signal.tone}>
         <Lamp tone={signal.tone} />
         <span className="signal-text"><span>{signal.title}</span>{signal.detail && <small>{signal.detail}</small>}</span>
         {signal.action && <button type="button" className={signal.tone === 'alarm' ? 'primary' : 'secondary'} onClick={signal.action.run}>{signal.action.label}</button>}
       </li>)}</ul>
-        : data.active.length ? <p className="signals-calm">Все позиции считают, обеды в норме, брак ниже {DEFECT_SHARE} %.</p> : null}
+        : null}
       {sentNote && <p className="signals-sent" role="status">{sentNote}</p>}
     </section>}
 
