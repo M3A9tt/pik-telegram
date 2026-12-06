@@ -604,3 +604,43 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
   .crew .people-list { columns: 2; column-gap: 28px; }
   .crew .person { break-inside: avoid; border-top: 1px solid var(--line-soft); }
 }
+/* Выравнивание на узких телефонах (360–400 px) */
+@media (max-width: 959px) {
+  /* Четыре плитки итогов — сеткой 2×2, без одинокой плитки в третьей строке */
+  .stats-grid:has(> :nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* «+1 штука» и подсказка — столбиком, подсказка не налезает на края кнопки */
+  .actions > .tap { flex-direction: column; gap: 6px; padding: 10px 12px; text-align: center; }
+  .actions > .tap .tap-hint { font-size: 13px; line-height: 1.2; }
+}
+/* Длинное название счётчика — с многоточием, а не обрубком */
+.counter-select select { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+/* Кнопки в строках истории не ломают слово («Пра/вка») */
+.history-edit, .number-tag { white-space: nowrap; }
+.history-edit { flex: none; }
+/* Форма рабочего дня — с полями, как остальные карточки */
+.shift-schedule { padding: 16px; }
+.shift-schedule h2 { margin: 0; }
+.shift-schedule p { margin: 0; }
+/* Кнопка профиля сотрудника — одной высоты и рамки с карточкой */
+.team-person { align-items: stretch; }
+.team-profile-link { border: var(--stroke) solid var(--line); border-radius: var(--radius-md, 14px); }
+.profile-action-count { font-variant-numeric: tabular-nums; color: var(--muted); }
+/* Строка смены: на узком экране кнопки без иконок, чтобы «Смена идёт» читалась целиком */
+@media (max-width: 400px) {
+  .shift-panel .shift-control:not(.shift-end) { padding: 6px 10px; }
+  .shift-panel .shift-control:not(.shift-end) svg { display: none; }
+  .shift-panel .shift-end { width: 42px; }
+}
+@media (max-width: 959px) {
+  /* Две плитки — пополам, без пустой третьей колонки; длинное время не ломается в три строки */
+  .stats-grid:has(> :nth-child(2):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* Ссылки CSV в карточке смены — по отступу карточки */
+.shift-exports { display: flex; flex-wrap: wrap; gap: 0 16px; padding: 0 12px 4px; }
+.shift-exports .link-button { margin: 0; padding: 0; min-height: 36px; }
+/* Позиции цеха — с внутренним отступом, иконка не прижата к рамке */
+.zone-row { padding: 10px 12px; }
+.zone-row summary { min-height: 40px; }
+/* Быстрый подсчёт: «До нормы», «+5», «+10» — одним рядом */
+.quick-count:has(> :nth-child(3):last-child) { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 1fr); }
+.quick-count > button { white-space: nowrap; }
