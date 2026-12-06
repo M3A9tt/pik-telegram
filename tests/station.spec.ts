@@ -19,6 +19,11 @@ test('станция поста: привязка по коду, почасов�
   const counterName = `Корыта ${randomUUID().slice(0, 6)}`
   const counter = await request.post('/api/counters', { data: { name: counterName, target: null, mode: 'piece', zoneId: 'blanks' } })
   expect(counter.ok(), await counter.text()).toBeTruthy()
+  // По умолчанию станции выключены: ничего не создать и не привязать.
+  expect((await (await request.get('/api/stations')).json()).enabled).toBe(false)
+  expect((await request.post('/api/stations', { data: { name: 'ПК', zoneId: null } })).status()).toBe(403)
+  expect((await request.post('/api/station/pair', { data: { code: 'ABCD2345' } })).status()).toBe(404)
+  expect((await request.patch('/api/stations/feature', { data: { enabled: true } })).ok()).toBeTruthy()
   const created = await request.post('/api/stations', { data: { name: 'ПК в чистой зоне', zoneId: 'blanks' } })
   expect(created.status(), await created.text()).toBe(201)
   const { id: stationId } = await created.json()
@@ -77,6 +82,12 @@ test('станция поста: привязка по коду, почасов�
   await recent.getByRole('button', { name: 'Удалить' }).click()
   await expect(recent).not.toContainText('120 шт.')
 
+  // Выключение сразу закрывает станцию, повторное включение возвращает её.
+  expect((await request.patch('/api/stations/feature', { data: { enabled: false } })).ok()).toBeTruthy()
+  expect((await station.request.get('/api/station')).status()).toBe(404)
+  expect((await request.patch('/api/stations/feature', { data: { enabled: true } })).ok()).toBeTruthy()
+  expect((await station.request.get('/api/station')).ok()).toBeTruthy()
+
   expect((await request.delete(`/api/stations/${stationId}`)).ok()).toBeTruthy()
   expect((await station.request.get('/api/station')).status()).toBe(401)
   await station.close()
@@ -86,6 +97,7 @@ test('таблица станций по ссылке: открывает адм
   expect((await request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
   const counterName = `Рамки ${randomUUID().slice(0, 6)}`
   expect((await request.post('/api/counters', { data: { name: counterName, target: null, mode: 'piece', zoneId: 'blanks' } })).ok()).toBeTruthy()
+  expect((await request.patch('/api/stations/feature', { data: { enabled: true } })).ok()).toBeTruthy()
   const { id: stationId } = await (await request.post('/api/stations', { data: { name: 'ПК для ссылки', zoneId: 'blanks' } })).json()
   const { code } = await (await request.post(`/api/stations/${stationId}/code`)).json()
   const station = await browser.newContext()
@@ -126,6 +138,12 @@ test('таблица станций по ссылке: открывает адм
   await expect(page.getByText('В этот день ничего не вносили')).toBeVisible()
   await page.getByRole('button', { name: 'К сегодня' }).click()
   await expect(sheet).toContainText('меняли оснастку')
+
+  // Выключенные станции закрывают и таблицу по ссылке.
+  expect((await request.patch('/api/stations/feature', { data: { enabled: false } })).ok()).toBeTruthy()
+  expect((await guest.request.get(`/api/board/${link.token}`)).status()).toBe(404)
+  expect((await request.patch('/api/stations/feature', { data: { enabled: true } })).ok()).toBeTruthy()
+  expect((await guest.request.get(`/api/board/${link.token}`)).ok()).toBeTruthy()
 
   // Новая ссылка отключает прежнюю, «Закрыть доступ» — все.
   const { link: renewed } = await (await request.post('/api/stations/board')).json()

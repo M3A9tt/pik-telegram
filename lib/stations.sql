@@ -36,6 +36,14 @@ ALTER TABLE members ADD COLUMN IF NOT EXISTS station_number integer UNIQUE DEFAU
 ALTER SEQUENCE member_station_numbers OWNED BY members.station_number;
 ALTER TABLE station_entries ADD COLUMN IF NOT EXISTS member_id text REFERENCES members(id);
 
+-- Станции включает владелец. По умолчанию выключено: страница станции, её API и номера в профиле скрыты.
+CREATE TABLE IF NOT EXISTS app_features (
+  name text PRIMARY KEY,
+  enabled boolean NOT NULL DEFAULT false,
+  changed_by text REFERENCES members(id),
+  changed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+
 -- Таблица станций по ссылке: администратор открывает просмотр без Telegram (для начальника,
 -- экрана в цехе, общего чата). Активна одна ссылка; новая ссылка или закрытие отключают прежнюю.
 -- Ключ хранится как есть, чтобы администратор мог снова скопировать ссылку; он даёт только чтение.

@@ -21,6 +21,15 @@ export type StationEntry = {
   memberName: string | null; memberNumber: number | null
 }
 
+export async function stationsEnabled(db: Pool | PoolClient) {
+  return Boolean((await db.query<{ enabled: boolean }>(`SELECT enabled FROM app_features WHERE name='stations'`)).rows[0]?.enabled)
+}
+
+export async function setStationsEnabled(db: PoolClient, owner: Member, enabled: boolean) {
+  await db.query(`INSERT INTO app_features (name, enabled, changed_by) VALUES ('stations', $1, $2)
+    ON CONFLICT (name) DO UPDATE SET enabled=EXCLUDED.enabled, changed_by=EXCLUDED.changed_by, changed_at=clock_timestamp()`, [enabled, owner.id])
+}
+
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 
 export function normalizeCode(code: string) {

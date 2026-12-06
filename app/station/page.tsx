@@ -31,6 +31,7 @@ function text(error: unknown) {
 export default function StationPage() {
   const [board, setBoard] = useState<Board>()
   const [unpaired, setUnpaired] = useState(false)
+  const [disabled, setDisabled] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -51,6 +52,7 @@ export default function StationPage() {
       setUnpaired(false)
     } catch (problem) {
       if (problem instanceof ApiError && problem.status === 401) setUnpaired(true)
+      else if (problem instanceof ApiError && problem.status === 404) setDisabled(true)
       else setError(text(problem))
     }
   }, [])
@@ -63,6 +65,7 @@ export default function StationPage() {
       window.history.replaceState(null, '', '/station')
       await load()
     } catch (problem) {
+      if (problem instanceof ApiError && problem.status === 404) setDisabled(true)
       setUnpaired(true)
       setError(text(problem))
     } finally {
@@ -163,6 +166,11 @@ export default function StationPage() {
       setBusy(false)
     }
   }
+
+  if (disabled) return <div className="station-shell">
+    <header className="station-header"><b>Пик</b><span>Станция поста</span></header>
+    <p className="station-card">Станции постов сейчас выключены.</p>
+  </div>
 
   if (unpaired) return <div className="station-shell">
     <header className="station-header"><b>Пик</b><span>Станция поста</span></header>
