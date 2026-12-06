@@ -216,7 +216,7 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 /* Рисунки: знак, значки позиций, пустые состояния */
 .brand-icon .pik-mark { color: var(--accent); }
 .zone-icon { flex: none; color: var(--ink); }
-.zone-choice .zone-icon { color: inherit; }
+.zone-choice .zone-icon, .tour-art .zone-icon { color: inherit; }
 .shift-art { flex: 1 0 100%; height: 56px; margin: 2px 0 6px; }
 /* Пусто: пустая коробка на ленте — силуэт цвета подписи, в обеих темах */
 .empty::before { content: ''; display: block; width: 96px; height: 56px; margin: 0 auto 10px; background: var(--muted); opacity: .55;
@@ -561,7 +561,7 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .person-out { display: grid; justify-items: end; }
 .person-out b { font: 800 16px/1.1 var(--font-mono); font-variant-numeric: tabular-nums; }
 .person-out small { color: var(--defect-strong); font-size: 11px; font-weight: 700; }
-.person-call { width: 42px; height: 42px; border-radius: var(--radius-sm); border-color: transparent; background: transparent; color: var(--muted); }
+.person-call { grid-column: 4; width: 42px; height: 42px; border-radius: var(--radius-sm); border-color: transparent; background: transparent; color: var(--muted); }
 .person-call.urgent { border-color: var(--line); background: var(--surface); color: var(--ink); }
 
 /* Разбор по счётчикам */
@@ -644,3 +644,11 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 /* Быстрый подсчёт: «До нормы», «+5», «+10» — одним рядом */
 .quick-count:has(> :nth-child(3):last-child) { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 1fr); }
 .quick-count > button { white-space: nowrap; }
+
+/* Тёмная тема: «тревога» (просят помощи, тишина) красная, чтобы не сливаться с янтарным «вниманием» и браком. */
+[data-theme="dark"] { --alarm-bg: #2a1513; }
+[data-theme="dark"] .lamp-alarm, [data-theme="dark"] .dots .dot-alarm { background: var(--danger); box-shadow: inset 0 0 0 2px var(--danger), 0 0 0 3px var(--alarm-bg); }
+[data-theme="dark"] .signal.tone-alarm { background: var(--alarm-bg); border-color: var(--danger); }
+[data-theme="dark"] .andon-row.tone-alarm { box-shadow: inset 5px 0 var(--danger); background: var(--alarm-bg); }
+[data-theme="dark"] .pulse.tone-alarm .pulse-verdict, [data-theme="dark"] .andon-row.tone-alarm .andon-name small,
+[data-theme="dark"] .person.tone-alarm .person-main small, [data-theme="dark"] .nudge-alarm { color: var(--danger); }
