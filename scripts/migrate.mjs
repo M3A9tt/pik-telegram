@@ -42,6 +42,7 @@ try {
   await db.query(await readFile(new URL('../lib/shift-schedule.sql', import.meta.url), 'utf8'))
   await db.query(await readFile(new URL('../lib/zones.sql', import.meta.url), 'utf8'))
   await db.query(await readFile(new URL('../lib/undo.sql', import.meta.url), 'utf8'))
+  await db.query(await readFile(new URL('../lib/stations.sql', import.meta.url), 'utf8'))
   await db.query('COMMIT')
   console.log('Database schema ready')
 } catch (error) {

@@ -1,0 +1,251 @@
+'use client'
+
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { api, ApiError } from '../../lib/client'
+import type { Station, StationEntry } from '../../lib/stations'
+import { hourLabel, StationTable } from '../station-table'
+import './station.css'
+
+// Станция поста (черновик). Общий компьютер без Telegram: раз в час ответственный вносит,
+// сколько сделано, и при необходимости коротко пишет причину просадки.
+
+type Board = { station: Station; counters: { id: string; name: string }[]; entries: StationEntry[] }
+
+const hourMs = 60 * 60 * 1000
+
+function todayHours(now: number) {
+  const midnight = new Date(now)
+  midnight.setHours(0, 0, 0, 0)
+  const current = new Date(now)
+  current.setMinutes(0, 0, 0)
+  const hours: number[] = []
+  for (let hour = current.getTime(); hour >= midnight.getTime(); hour -= hourMs) hours.push(hour)
+  return hours
+}
+
+function text(error: unknown) {
+  if (error instanceof ApiError) return error.message
+  return 'Нет связи с сервером. Данные в форме сохранены — попробуйте ещё раз.'
+}
+
+export default function StationPage() {
+  const [board, setBoard] = useState<Board>()
+  const [unpaired, setUnpaired] = useState(false)
+  const [disabled, setDisabled] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [code, setCode] = useState('')
+  const [counterId, setCounterId] = useState<string>()
+  const [now, setNow] = useState(() => Date.now())
+  const [hour, setHour] = useState<number>()
+  const goodInput = useRef<HTMLInputElement>(null)
+  const numberInput = useRef<HTMLInputElement>(null)
+  const [tab, setTab] = useState<'entry' | 'table'>('entry')
+  const [number, setNumber] = useState('')
+  const [person, setPerson] = useState<{ number: string; name?: string; missing?: boolean }>()
+  const lastActivity = useRef(Date.now())
+
+  const load = useCallback(async () => {
+    try {
+      setBoard(await api<Board>('station'))
+      setUnpaired(false)
+    } catch (problem) {
+      if (problem instanceof ApiError && problem.status === 401) setUnpaired(true)
+      else if (problem instanceof ApiError && problem.status === 404) setDisabled(true)
+      else setError(text(problem))
+    }
+  }, [])
+
+  const pair = useCallback(async (value: string) => {
+    setBusy(true)
+    setError('')
+    try {
+      await api('station/pair', 'POST', { code: value })
+      window.history.replaceState(null, '', '/station')
+      await load()
+    } catch (problem) {
+      if (problem instanceof ApiError && problem.status === 404) setDisabled(true)
+      setUnpaired(true)
+      setError(text(problem))
+    } finally {
+      setBusy(false)
+    }
+  }, [load])
+
+  useEffect(() => {
+    const startupHelp = document.getElementById('pik-startup-help')
+    if (startupHelp) {
+      startupHelp.dataset.mounted = 'true'
+      startupHelp.hidden = true
+    }
+    const fromLink = new URLSearchParams(window.location.search).get('code')
+    if (fromLink) {
+      setCode(fromLink)
+      void pair(fromLink)
+    } else void load()
+    const timer = window.setInterval(() => {
+      setNow(Date.now())
+      if (document.visibilityState !== 'hidden') void load()
+    }, 60_000)
+    return () => clearInterval(timer)
+  }, [load, pair])
+
+  // Имя показывается сразу после ввода номера, чтобы опечатка не записала час на коллегу.
+  useEffect(() => {
+    if (!/^\d+$/.test(number)) return
+    const timer = window.setTimeout(() => {
+      void api<{ name: string }>(`station/people/${number}`)
+        .then(found => setPerson({ number, name: found.name }))
+        .catch(problem => setPerson({ number, missing: problem instanceof ApiError && problem.status === 404 }))
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [number])
+
+  // Номер помнится 3 минуты без действий — можно внести несколько счётчиков подряд.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (number && Date.now() - lastActivity.current > 3 * 60_000) setNumber('')
+    }, 15_000)
+    return () => clearInterval(timer)
+  }, [number])
+
+  const known = person && person.number === number && person.name ? person.name : undefined
+
+  const counters = board?.counters ?? []
+  const selected = counters.find(counter => counter.id === counterId) ?? (counters.length === 1 ? counters[0] : undefined)
+  const hours = useMemo(() => todayHours(now), [now])
+  const chosenHour = hour !== undefined && hours.includes(hour) ? hour : hours[0]
+
+  const recent = useMemo(() => [...board?.entries ?? []].sort((a, b) => b.recordedAt.localeCompare(a.recordedAt)).slice(0, 8), [board])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!selected || busy) return
+    const form = event.currentTarget
+    const values = new FormData(form)
+    const good = Number(values.get('good') || 0)
+    const defects = Number(values.get('defects') || 0)
+    const note = String(values.get('note') ?? '').trim()
+    if (!known) {
+      setError(number ? 'Такого номера нет. Проверьте свой номер.' : 'Введите свой номер.')
+      numberInput.current?.focus()
+      return
+    }
+    if (good + defects === 0 && !note) {
+      setError('Укажите количество или причину.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      const result = await api<Board & { person: string }>('station/entries', 'POST', {
+        id: crypto.randomUUID(), number: Number(number), counterId: selected.id, hourStart: chosenHour, good, defects, note,
+      })
+      setBoard(result)
+      form.reset()
+      lastActivity.current = Date.now()
+      setNotice(`Записано: ${result.person} · ${selected.name}, ${hourLabel(chosenHour)} — ${good} шт.${defects ? `, брак ${defects}` : ''}`)
+      goodInput.current?.focus()
+    } catch (problem) {
+      setError(text(problem))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function remove(entry: StationEntry) {
+    setBusy(true)
+    setError('')
+    try {
+      setBoard(await api<Board>(`station/entries/${entry.id}?number=${number}`, 'DELETE'))
+      setNotice(`Запись удалена: ${entry.counterName}, ${entry.good} шт.`)
+    } catch (problem) {
+      setError(text(problem))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (disabled) return <div className="station-shell">
+    <header className="station-header"><b>Пик</b><span>Станция поста</span></header>
+    <p className="station-card">Станции постов сейчас выключены.</p>
+  </div>
+
+  if (unpaired) return <div className="station-shell">
+    <header className="station-header"><b>Пик</b><span>Станция поста</span></header>
+    <form className="station-card station-pair" onSubmit={event => { event.preventDefault(); void pair(code) }}>
+      <h1>Привязка компьютера</h1>
+      <p>Администратор создаёт станцию в «Команде → Станции постов» и даёт код из 8 символов. Код действует 15 минут.</p>
+      <label>Код привязки
+        <input value={code} onChange={event => setCode(event.target.value)} autoFocus autoComplete="off" maxLength={20} placeholder="ABCD2345" />
+      </label>
+      {error && <p role="alert" className="station-error">{error}</p>}
+      <button className="station-primary" disabled={busy || !code.trim()}>Привязать</button>
+    </form>
+  </div>
+
+  if (!board) return <div className="station-shell">
+    <header className="station-header"><b>Пик</b><span>Станция поста</span></header>
+    <p className="station-card">{error || 'Загрузка…'}</p>
+  </div>
+
+  return <div className="station-shell">
+    <header className="station-header">
+      <b>Пик</b>
+      <span>Станция: {board.station.name}{board.station.zoneName ? ` · ${board.station.zoneName}` : ''}</span>
+    </header>
+    <div className="station-tabs" role="tablist" aria-label="Разделы станции">
+      <button role="tab" aria-selected={tab === 'entry'} onClick={() => setTab('entry')}>Ввод</button>
+      <button role="tab" aria-selected={tab === 'table'} onClick={() => setTab('table')}>Таблица за сегодня</button>
+    </div>
+    {tab === 'table' ? <main className="station-main station-wide">
+      <section className="station-card" aria-label="Таблица">
+        <StationTable entries={board.entries} />
+      </section>
+    </main> : <main className="station-main">
+      <form className="station-card station-form" onSubmit={submit} aria-label="Почасовой ввод">
+        <h1>Сколько сделано за час</h1>
+        {counters.length === 0 && <p>У позиции этой станции пока нет счётчиков. Попросите администратора создать их и указать позицию.</p>}
+        <div className="station-person">
+          <label>Ваш номер
+            <input ref={numberInput} type="number" inputMode="numeric" min={1} autoFocus autoComplete="off" placeholder="Например, 104"
+              value={number} onChange={event => { setNumber(event.target.value.replace(/\D/g, '').slice(0, 7)); lastActivity.current = Date.now() }} />
+          </label>
+          {known && <p className="station-who" aria-live="polite"><b>{known}</b>
+            <button type="button" onClick={() => { setNumber(''); setNotice(''); numberInput.current?.focus() }}>Не я</button></p>}
+          {number && person?.number === number && person.missing && <p className="station-error" aria-live="polite">Номер не найден</p>}
+        </div>
+        <div className="station-tiles" role="radiogroup" aria-label="Что считаем">
+          {counters.map(counter => <button key={counter.id} type="button" role="radio" aria-checked={selected?.id === counter.id}
+            onClick={() => { setCounterId(counter.id); goodInput.current?.focus() }}>{counter.name}</button>)}
+        </div>
+        <label>Час
+          <select value={chosenHour} onChange={event => setHour(Number(event.target.value))}>
+            {hours.map(start => <option key={start} value={start}>{hourLabel(start)}{start === hours[0] ? ' (сейчас)' : ''}</option>)}
+          </select>
+        </label>
+        <div className="station-numbers">
+          <label>Годных<input ref={goodInput} name="good" type="number" inputMode="numeric" min={0} max={100000} placeholder="0" /></label>
+          <label>Брак<input name="defects" type="number" inputMode="numeric" min={0} max={100000} placeholder="0" /></label>
+        </div>
+        <label>Причина, если час просел (необязательно)
+          <input name="note" maxLength={200} autoComplete="off" placeholder="Например: стоял пресс 40 мин" />
+        </label>
+        {error && <p role="alert" className="station-error">{error}</p>}
+        {notice && !error && <p role="status" className="station-notice">{notice}</p>}
+        <button className="station-primary" disabled={busy || !selected}>{selected ? `Записать в «${selected.name}»` : 'Выберите, что считаем'}</button>
+      </form>
+
+      <section className="station-card station-today" aria-label="Последние записи">
+        <h2>Последние записи</h2>
+        {recent.length === 0 && <p>Записей за сегодня пока нет.</p>}
+        <ul className="station-recent">{recent.map(entry => <li key={entry.id}>
+          <span><b>{hourLabel(new Date(entry.hourStart).getTime())} · {entry.counterName}</b>: {entry.good} шт.{entry.defects ? ` · брак ${entry.defects}` : ''}
+            <small>{entry.memberName ? `${entry.memberName} (${entry.memberNumber})` : ''}{entry.note && ` — ${entry.note}`}</small></span>
+          {entry.removable && known && String(entry.memberNumber) === number && <button type="button" onClick={() => void remove(entry)} disabled={busy}>Удалить</button>}
+        </li>)}</ul>
+      </section>
+    </main>}
+  </div>
+}

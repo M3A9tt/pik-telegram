@@ -48,6 +48,7 @@ export function Profile({ id, own, onBack, onTour }: { id: string; own: boolean;
         <UserRound size={28} />
         <div><h2>{data.person.name}</h2><p>{data.person.job}</p>
           <span className="number-tag">{data.person.active ? roles[data.person.role] : 'Доступ закрыт'}</span>
+          {data.person.stationNumber !== null && <p className="station-number">Номер для станции поста: <b>{data.person.stationNumber}</b></p>}
         </div>
       </div>
       {own && onTour && <button className="secondary tour-again" onClick={onTour}><GraduationCap size={18} /> Пройти обучение заново</button>}

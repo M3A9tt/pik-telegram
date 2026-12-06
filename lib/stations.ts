@@ -1,0 +1,155 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import type { Pool, PoolClient } from 'pg'
+import { HttpError } from './db'
+import type { Member } from './types'
+
+// Станция поста — черновик: общий компьютер без Telegram, на котором ответственные
+// раз в час вносят, сколько сделано. Записи лежат в station_entries и в общую сводку не входят.
+
+export const stationCookie = 'pik_station'
+export const stationCookieAge = 400 * 24 * 60 * 60
+const pairMinutes = 15
+const removeMinutes = 15
+const codeAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+const moscow = `'Europe/Moscow'`
+
+export type Station = { id: string; name: string; zoneId: string | null; zoneName: string | null }
+export type StationSummary = Station & { pairedAt: string | null; pairExpiresAt: string | null }
+export type StationEntry = {
+  id: string; stationId: string; stationName: string; counterId: string; counterName: string
+  hourStart: string; good: number; defects: number; note: string; recordedAt: string; removable: boolean
+  memberName: string | null; memberNumber: number | null
+}
+
+export async function stationsEnabled(db: Pool | PoolClient) {
+  return Boolean((await db.query<{ enabled: boolean }>(`SELECT enabled FROM app_features WHERE name='stations'`)).rows[0]?.enabled)
+}
+
+export async function setStationsEnabled(db: PoolClient, owner: Member, enabled: boolean) {
+  await db.query(`INSERT INTO app_features (name, enabled, changed_by) VALUES ('stations', $1, $2)
+    ON CONFLICT (name) DO UPDATE SET enabled=EXCLUDED.enabled, changed_by=EXCLUDED.changed_by, changed_at=clock_timestamp()`, [enabled, owner.id])
+}
+
+const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+
+export function normalizeCode(code: string) {
+  return code.toUpperCase().replace(/[^A-Z0-9]/g, '')
+}
+
+function pairCode() {
+  const bytes = randomBytes(8)
+  return [...bytes].map(byte => codeAlphabet[byte % codeAlphabet.length]).join('')
+}
+
+const stationColumns = `s.id, s.name, s.zone_id AS "zoneId", z.name AS "zoneName"`
+
+export async function listStations(db: Pool | PoolClient) {
+  return (await db.query<StationSummary>(`
+    SELECT ${stationColumns}, s.paired_at AS "pairedAt",
+      CASE WHEN s.pair_expires_at > now() THEN s.pair_expires_at END AS "pairExpiresAt"
+    FROM stations s LEFT JOIN zones z ON z.id = s.zone_id
+    WHERE s.revoked_at IS NULL ORDER BY s.created_at, s.id`)).rows
+}
+
+export async function createStation(db: PoolClient, admin: Member, input: { name: string; zoneId: string | null }) {
+  if (input.zoneId && !(await db.query('SELECT 1 FROM zones WHERE id=$1 AND NOT archived', [input.zoneId])).rowCount) {
+    throw new HttpError(400, 'Такой позиции нет.')
+  }
+  const id = randomUUID()
+  await db.query('INSERT INTO stations (id, name, zone_id, created_by) VALUES ($1,$2,$3,$4)', [id, input.name, input.zoneId, admin.id])
+  return { id }
+}
+
+/** Новый одноразовый код привязки. Прежний код перестаёт действовать. */
+export async function issuePairCode(db: PoolClient, stationId: string) {
+  const code = pairCode()
+  const { rows: [station] } = await db.query<{ expires: string }>(`
+    UPDATE stations SET pair_code_hash=$2, pair_expires_at=now() + interval '${pairMinutes} minutes'
+    WHERE id=$1 AND revoked_at IS NULL RETURNING pair_expires_at AS expires`, [stationId, hash(code)])
+  if (!station) throw new HttpError(404, 'Станция не найдена.')
+  return { code, expiresAt: station.expires }
+}
+
+/** Привязывает браузер к станции. Возвращает новый ключ: прежний браузер этой станции теряет доступ. */
+export async function pairStation(db: PoolClient, code: string) {
+  const normalized = normalizeCode(code)
+  if (normalized.length !== 8) throw new HttpError(400, 'Код привязки состоит из 8 символов.')
+  const token = randomBytes(32).toString('base64url')
+  const { rows: [station] } = await db.query<{ id: string }>(`
+    UPDATE stations SET token_hash=$2, pair_code_hash=NULL, pair_expires_at=NULL, paired_at=now()
+    WHERE pair_code_hash=$1 AND pair_expires_at > now() AND revoked_at IS NULL RETURNING id`, [hash(normalized), hash(token)])
+  if (!station) throw new HttpError(400, 'Код не подошёл или устарел. Попросите администратора создать новый.')
+  return token
+}
+
+export async function revokeStation(db: PoolClient, stationId: string) {
+  const result = await db.query(`UPDATE stations SET revoked_at=now(), token_hash=NULL, pair_code_hash=NULL, pair_expires_at=NULL
+    WHERE id=$1 AND revoked_at IS NULL`, [stationId])
+  if (!result.rowCount) throw new HttpError(404, 'Станция не найдена.')
+}
+
+export async function stationByToken(db: Pool | PoolClient, token: string | undefined) {
+  if (!token || token.length > 100) return undefined
+  return (await db.query<Station>(`SELECT ${stationColumns} FROM stations s LEFT JOIN zones z ON z.id = s.zone_id
+    WHERE s.token_hash=$1 AND s.revoked_at IS NULL`, [hash(token)])).rows[0]
+}
+
+function entriesQuery(where: string) {
+  return `
+    SELECT e.id, e.station_id AS "stationId", s.name AS "stationName", e.counter_id AS "counterId", c.name AS "counterName",
+      e.hour_start AS "hourStart", e.good, e.defects, e.note, e.recorded_at AS "recordedAt",
+      (e.recorded_at > now() - interval '${removeMinutes} minutes') AS removable,
+      m.name AS "memberName", m.station_number AS "memberNumber"
+    FROM station_entries e JOIN stations s ON s.id = e.station_id JOIN counters c ON c.id = e.counter_id
+      LEFT JOIN members m ON m.id = e.member_id
+    WHERE e.removed_at IS NULL
+      AND e.hour_start >= (date_trunc('day', now() AT TIME ZONE ${moscow}) AT TIME ZONE ${moscow})
+      ${where}
+    ORDER BY e.hour_start, c.name, e.recorded_at`
+}
+
+/** Записи всех станций за сегодня (по Москве) — для администратора. */
+export async function todayEntries(db: Pool | PoolClient) {
+  return (await db.query<StationEntry>(entriesQuery(''))).rows
+}
+
+export async function stationBoard(db: Pool | PoolClient, station: Station) {
+  const [counters, entries] = await Promise.all([
+    db.query<{ id: string; name: string }>(`SELECT id, name FROM counters WHERE ($1::text IS NULL OR zone_id = $1) ORDER BY name, id`, [station.zoneId]),
+    db.query<StationEntry>(entriesQuery('AND e.station_id = $1'), [station.id]),
+  ])
+  return { station, counters: counters.rows, entries: entries.rows }
+}
+
+export async function addStationEntry(db: PoolClient, station: Station, input: {
+  id: string; number: number; counterId: string; hourStart: number; good: number; defects: number; note: string
+}) {
+  const { rows: [person] } = await db.query<{ id: string; name: string }>(
+    'SELECT id, name FROM members WHERE station_number=$1 AND active', [input.number])
+  if (!person) throw new HttpError(400, `Номер ${input.number} не найден. Проверьте номер или спросите у администратора.`)
+  const counter = (await db.query('SELECT 1 FROM counters WHERE id=$1 AND ($2::text IS NULL OR zone_id=$2)', [input.counterId, station.zoneId])).rowCount
+  if (!counter) throw new HttpError(400, 'Этот счётчик не относится к посту станции.')
+  const { rows: [hour] } = await db.query<{ ok: boolean }>(`
+    SELECT h <= now() AND h > now() - interval '36 hours' AS ok
+    FROM (SELECT date_trunc('hour', to_timestamp($1::double precision / 1000) AT TIME ZONE ${moscow}) AT TIME ZONE ${moscow} AS h) x`,
+  [input.hourStart])
+  if (!hour.ok) throw new HttpError(400, 'Можно вносить только прошедшие часы за последние сутки.')
+  await db.query(`
+    INSERT INTO station_entries (id, station_id, counter_id, hour_start, good, defects, note, member_id)
+    VALUES ($1, $2, $3, date_trunc('hour', to_timestamp($4::double precision / 1000) AT TIME ZONE ${moscow}) AT TIME ZONE ${moscow}, $5, $6, $7, $8)
+    ON CONFLICT (id) DO NOTHING`,
+  [input.id, station.id, input.counterId, input.hourStart, input.good, input.defects, input.note, person.id])
+  return person
+}
+
+export async function stationPerson(db: Pool | PoolClient, number: number) {
+  return (await db.query<{ name: string }>('SELECT name FROM members WHERE station_number=$1 AND active', [number])).rows[0]
+}
+
+export async function removeStationEntry(db: PoolClient, station: Station, entryId: string, number: number) {
+  const result = await db.query(`UPDATE station_entries e SET removed_at=now() FROM members m
+    WHERE e.id=$1 AND e.station_id=$2 AND e.removed_at IS NULL AND e.recorded_at > now() - interval '${removeMinutes} minutes'
+      AND m.id=e.member_id AND m.station_number=$3`,
+  [entryId, station.id, number])
+  if (!result.rowCount) throw new HttpError(409, `Удалить можно только свою запись (по своему номеру) в течение ${removeMinutes} минут.`)
+}

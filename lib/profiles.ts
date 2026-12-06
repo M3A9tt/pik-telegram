@@ -1,6 +1,7 @@
 import { database, HttpError, member } from './db'
 import { shiftState } from './shifts'
 import { summary } from './summary'
+import { stationsEnabled } from './stations'
 import type { Member, ProfileActivity, ProfileView } from './types'
 
 export async function profile(viewer: Member, id: string, offset: number): Promise<ProfileView> {
@@ -9,7 +10,7 @@ export async function profile(viewer: Member, id: string, offset: number): Promi
   const db = database()
   const target = viewer.id === id ? viewer : await member(db, id)
   if (!target) throw new HttpError(404, 'Профиль не найден.')
-  const [totals, shift, activity] = await Promise.all([
+  const [totals, shift, activity, stations] = await Promise.all([
     summary({ actor: id, offset: 0 }, viewer),
     shiftState(db, id),
     db.query<ProfileActivity>(`
@@ -30,9 +31,10 @@ export async function profile(viewer: Member, id: string, offset: number): Promi
       )
       SELECT * FROM entries ORDER BY at DESC,id DESC LIMIT 31 OFFSET $2
     `, [id, offset]),
+    stationsEnabled(db),
   ])
   return {
-    person: { id: target.id, name: target.name, job: target.job, role: target.role, active: target.active },
+    person: { id: target.id, name: target.name, job: target.job, role: target.role, active: target.active, stationNumber: stations ? target.station_number ?? null : null },
     totals: { good: totals.good, defects: totals.defects, closed: totals.closed, sets: totals.sets },
     shift: shift.last, activity: activity.rows.slice(0, 30), more: activity.rows.length > 30,
   }
