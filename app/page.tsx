@@ -657,7 +657,7 @@ export default function Home() {
           }}>Открыть экземпляр</button>}</div><button aria-label="Закрыть сообщение" onClick={() => notify(undefined)}>×</button>
         </div>}
         {queue.length > 0 && <div className="pending" role="status">{retrying ? 'Ожидают связи' : 'Сохраняются'} · {queue.length}</div>}
-        {((tab === 'count' && unacknowledged > 0) || (tab === 'profile' && profileId === account)) &&
+        {tab === 'count' && unacknowledged > 0 &&
           <button className="link-button" onClick={() => setJournal(true)}>Несохранённые действия
             {unacknowledged > 0 && ` · ${unacknowledged}`}
           </button>}
@@ -732,7 +732,8 @@ export default function Home() {
         {tab === 'summary' && <SummaryPanel key={summaryDuplicate?.defectCode ?? summaryDuplicate?.itemId ?? 'summary'} user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} initialSerialShift={summarySerialShift} latestShift={currentShiftId} initialBatch={summaryBatch} initialDuplicate={summaryDuplicate} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
         {tab === 'team' && manager(user.role) && <Team user={user} onOpenProfile={openProfile} />}
         {tab === 'profile' && <>
-          <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} onTour={() => setTour('again')} />
+          <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} onTour={() => setTour('again')}
+            onJournal={() => setJournal(true)} rejected={unacknowledged} />
           {insideTelegram && user.role === 'viewer' && <BrowserLink className="link-button" />}
         </>}
       </main>

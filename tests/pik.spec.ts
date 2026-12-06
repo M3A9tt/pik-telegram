@@ -3289,3 +3289,44 @@ test('мастеру: «Как считают», сигнал о браке, «�
   expect(requests.find(request => request.id === String(actor + 2))?.sameAs).toContain('Оператор сигналов ' + actor)
   await Promise.all([admin.close(), master.close(), operator.close(), twin.close()])
 })
+
+test('профиль показывает сегодняшний выпуск по счётчикам, свой брак и неделю', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  const name = 'Профиль дня ' + actor
+  await enroll(page.context(), admin.request, actor, 'operator', name)
+  const counter: Counter = await (await page.request.post('/api/counters', {
+    data: { name: 'День ' + actor, target: null },
+  })).json()
+  await page.goto('/')
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await page.getByRole('button', { name: 'Начать смену' }).click()
+  const tap = page.getByRole('button', { name: '1 штука' })
+  for (let count = 0; count < 3; count++) await tap.click()
+  await page.getByRole('button', { name: 'Брак', exact: true }).click()
+  await fillDefect(page, 'Корпус', 'Скол')
+  await page.getByRole('button', { name: 'Подтвердить' }).click()
+  await expect(page.getByRole('status')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Профиль', exact: true }).click()
+  const today = page.getByRole('region', { name: 'Сегодня' })
+  await expect(today.locator('.profile-figure strong')).toHaveText('2')
+  await expect(today.locator('.profile-strip')).toContainText('Брак1')
+  const row = page.locator('.profile-row').filter({ has: page.getByText('День ' + actor, { exact: true }) })
+  await expect(row).toContainText('2')
+  await expect(row).toContainText('брак 1')
+  await expect(page.locator('.profile-row').filter({ hasText: 'Корпус · Скол' })).toContainText('Ждёт решения')
+  await expect(page.locator('.profile-week')).toContainText('Рабочих дней: 1')
+  await expect(page.getByText('На смене с')).toBeVisible()
+
+  // Чужой профиль у мастера — без личных настроек.
+  const adminPage = await admin.newPage()
+  await adminPage.goto('/')
+  await adminPage.getByRole('button', { name: 'Команда', exact: true }).click()
+  await adminPage.locator('.team-person').filter({ hasText: name })
+    .getByRole('button', { name: 'Профиль сотрудника', exact: true }).click()
+  await expect(adminPage.getByRole('region', { name: 'Сегодня' }).locator('.profile-figure strong')).toHaveText('2')
+  await expect(adminPage.getByRole('button', { name: /^Тема/ })).toHaveCount(0)
+  await admin.close()
+})

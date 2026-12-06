@@ -701,3 +701,78 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
   .pulse { padding-top: 0; }
   .pulse-verdict { margin: 0 -16px; }
 }
+
+/* ——— Профиль: что человек сделал сегодня, где, что с его браком и как прошла неделя ——— */
+.profile { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.profile > h1, .profile > h2 { margin: 0; }
+.profile > h2 { margin-top: 8px; font-size: 19px; }
+.profile > .link-button { justify-self: start; }
+.profile .profile-card { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+.profile .profile-card h2 { margin: 0; font-size: 19px; }
+.profile .profile-card p { margin: 2px 0 6px; font-size: 14px; }
+.profile-avatar { flex: none; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 16px;
+  background: var(--ink); color: var(--accent); font: 800 26px/1 var(--font-display); }
+.profile-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 13px; font-weight: 700; }
+.profile-chip i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.profile-chip.on { background: var(--good-bg); color: var(--good); }
+.profile-chip.rest { background: var(--surface-2); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--line-soft); }
+.profile-chip.off { background: var(--surface-2); color: var(--muted); }
+
+.profile-today { padding: 0; overflow: hidden; }
+[data-theme="light"] .profile-today, :root:not([data-theme]) .profile-today { box-shadow: var(--lift); }
+.profile-today-top { padding: 14px 16px 4px; }
+.profile-label { color: var(--muted); font-size: 13px; font-weight: 700; }
+.profile-figure { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 0; }
+.profile-figure strong { font: 800 clamp(56px, 18vw, 72px)/.95 var(--font-display); letter-spacing: -.05em; color: var(--ink); font-variant-numeric: tabular-nums; }
+.profile-figure span { font: 700 20px/1 var(--font-display); color: var(--muted); }
+.profile-compare { margin: 8px 0 10px; font-size: 14px; color: var(--muted); }
+.profile-compare b.up { color: var(--good); }
+.profile-compare b.down { color: var(--defect-strong); }
+.profile-hours { display: flex; align-items: stretch; gap: 6px; height: 72px; padding: 0 16px; }
+.profile-hours > div, .profile-week-bars > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.profile-slot { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+.profile-slot i { display: block; width: 100%; }
+.profile-hours i { background: var(--accent); border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--ink); }
+.profile-hours i.none { height: 4px; background: var(--surface-2); box-shadow: inset 0 0 0 1.5px var(--line-soft); }
+.profile-hours span { text-align: center; color: var(--muted); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.profile-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 12px 0 0; border-top: var(--stroke) solid var(--line); }
+.profile-strip > div { padding: 10px 10px 12px; min-width: 0; box-shadow: inset 1px 0 var(--line-soft); }
+.profile-strip > div:first-child { box-shadow: none; }
+.profile-strip dt { color: var(--muted); font-size: 12px; font-weight: 700; }
+.profile-strip dd { margin: 3px 0 0; font: 700 22px/1.1 var(--font-display); color: var(--ink); font-variant-numeric: tabular-nums; }
+.profile-strip dd small { display: block; margin-top: 2px; color: var(--muted); font: 600 11px/1.2 var(--font-sans); }
+.profile-strip .hot { background: var(--defect-fill); }
+.profile-strip .hot dd { color: var(--defect-strong); }
+
+.profile-rows { padding: 0; overflow: hidden; }
+.profile-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 13px 16px;
+  border: 0; border-bottom: 1px solid var(--line-soft); background: none; color: var(--ink); text-align: left; font: inherit; border-radius: 0; }
+.profile-row:last-child { border-bottom: 0; }
+button.profile-row { min-height: 52px; }
+.profile-row b { font-weight: 700; font-size: 15px; }
+.profile-row-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.profile-row-main small { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.profile-row-value { font: 700 18px/1 var(--font-display); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.profile-row-value em { margin-left: 8px; font-style: normal; font-size: 14px; color: var(--defect-strong); }
+.profile-bar { display: block; height: 8px; margin-top: 4px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.profile-bar i { display: block; height: 100%; background: var(--ink); }
+.profile-status { flex: none; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; white-space: nowrap; }
+.profile-status.wait { background: var(--defect-bg); color: var(--defect-strong); }
+.profile-status.repair { background: var(--repair-bg); color: var(--repair); }
+.profile-status.good { background: var(--good-bg); color: var(--good); }
+.profile-status.off { background: var(--surface-2); color: var(--muted); }
+
+.profile-week { padding: 14px 16px; }
+.profile-week-bars { display: flex; align-items: stretch; gap: 8px; height: 84px; }
+.profile-week-bars > div { color: var(--muted); font-size: 12px; font-weight: 600; text-align: center; }
+.profile-week-bars i { background: var(--ink); border-radius: 4px; }
+.profile-week-bars i.none { height: 4px; background: var(--line-soft); }
+.profile-week-bars .today { color: var(--ink); font-weight: 800; }
+.profile-week-bars .today i:not(.none) { background: var(--accent); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.profile-week p { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
+.profile-week p b { color: var(--ink); }
+.profile-ok { color: var(--good); font-weight: 700; font-size: 14px; white-space: nowrap; }
+.profile-warn { color: var(--defect-strong); font-weight: 800; font-size: 14px; white-space: nowrap; }
+.profile-muted { color: var(--muted); font-size: 14px; white-space: nowrap; }
+[data-theme="dark"] .profile-week-bars i:not(.none) { background: var(--muted); }
+[data-theme="dark"] .profile-bar i { background: var(--accent); }

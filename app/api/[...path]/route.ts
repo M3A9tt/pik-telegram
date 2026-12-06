@@ -219,7 +219,7 @@ async function handle(request: NextRequest, context: Context) {
       const profileId = z.string().regex(/^\d{1,20}$/).parse(path[1])
       const offset = z.coerce.number().int().min(0).max(100000).default(0)
         .parse(request.nextUrl.searchParams.get('offset') ?? undefined)
-      return json(await profile(user, profileId, offset))
+      return json(await profile(user, profileId, offset, request.nextUrl.searchParams.get('tz') ?? undefined))
     }
 
     if (route === 'members' && method === 'GET') {
