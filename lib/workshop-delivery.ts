@@ -36,7 +36,7 @@ export async function validWorkshopScheduler(header: string | null) {
 export const receivesWorkshop = (m: string) => `(EXISTS (SELECT FROM workshop_subscribers s WHERE s.member_id=${m}.id)
   OR (${m}.role='master' AND NOT EXISTS (SELECT FROM workshop_optouts o WHERE o.member_id=${m}.id)))`
 
-const hours = [11, 13, 16, 18]
+export const hours = [11, 13, 16, 18]
 const moscowOffset = 3 * 3_600_000
 const format = new Intl.NumberFormat('ru-RU')
 const units = (n: number) => format.format(n)

@@ -26,6 +26,7 @@ import { alertDefects } from '../../../lib/defect-alerts'
 import { attendance, attendanceText, markAttendance } from '../../../lib/attendance'
 import { announceRollCall, currentRollCall, markRollCall, myRollCall, recentRollCall, reportRollCalls, rollCallStarted, startRollCall } from '../../../lib/roll-call'
 import { answerNudge, myNudge, sendNudges, todayNudges } from '../../../lib/nudges'
+import { sendSampleReports } from '../../../lib/sample-reports'
 import { extendShift, recordShift, setSchedule, settleShifts, shiftReport, shiftState } from '../../../lib/shifts'
 import { manager, repairStatuses, shiftKinds, zoneKinds, type Member, type Role } from '../../../lib/types'
 
@@ -526,6 +527,16 @@ async function handle(request: NextRequest, context: Context) {
       const { answer } = z.object({ answer: z.enum(['ok', 'help']) }).parse(await body(request))
       await answerNudge(db, me, id.parse(path[1]), answer)
       return json({ ok: true })
+    }
+
+    // Пример сводок мастера — только самому себе, чтобы посмотреть, как они выглядят.
+    if (route === 'workshop/sample' && method === 'POST') {
+      const me = allow(user)
+      if (me.role === 'operator') throw new HttpError(403, 'Пример сводок доступен мастерам и администраторам.')
+      if (!process.env.TELEGRAM_BOT_TOKEN) throw new HttpError(503, 'Бот не настроен.')
+      const { sent } = await sendSampleReports(db, me)
+      if (!sent) throw new HttpError(409, 'Telegram не принял сообщение. Откройте чат бота и нажмите «Старт».')
+      return json({ sent })
     }
 
     if (route === 'workshop/subscription' && (method === 'GET' || method === 'POST')) {

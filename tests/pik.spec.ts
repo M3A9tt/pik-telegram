@@ -3,6 +3,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { Pool } from 'pg'
 import { deliverWorkshopReport, reportWindow } from '../lib/workshop-delivery'
+import { sampleWindow, sendSampleReports } from '../lib/sample-reports'
 import { test, expect, type APIRequestContext, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { token } from '../playwright.config'
 import { monitorDefectPositions } from '../lib/defect-positions-schema.mjs'
@@ -2294,6 +2295,17 @@ test('мастер получает выпуск цеха и включает р
     const evening = await deliverWorkshopReport(db, new Date(date + 'T15:10:00Z'), send)
     expect(evening.sent).toBe(1)
     expect(sent[1]).toContain('Итоги дня')
+    // Пример сводок — только тому, кто попросил, в любой день и час.
+    const samples: { id: string; body: string }[] = []
+    const me = (await db.query<Member>('SELECT * FROM members WHERE id=$1', [String(actor)])).rows[0]
+    const result = await sendSampleReports(db, me, new Date(date + 'T10:30:00Z'), async (id, body) => { samples.push({ id, body }); return 'sent' as const })
+    expect(result.sent).toBe(2)
+    expect(samples.map(item => item.id)).toEqual([String(actor), String(actor)])
+    expect(samples[0].body).toMatch(/Пробная сводка[\s\S]*Перекличка \d\d:\d\d: на месте/)
+    expect(samples[1].body).toContain('За 11:00–13:00\nШтуки: годные 1')
+    expect(samples[1].body).toContain('Вчера, ')
+    expect(sampleWindow(new Date('2026-12-06T21:40:00Z'))).toMatchObject({ day: '2026-12-07', hour: 11 })
+    expect(sampleWindow(new Date('2026-12-06T12:00:00Z'))).toMatchObject({ day: '2026-12-06', hour: 13, previous: 11 })
   } finally {
     await db.end()
     await Promise.all([admin.close(), operator.close()])
