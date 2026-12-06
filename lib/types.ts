@@ -1,6 +1,6 @@
 export const roles = { admin: 'Администратор', operator: 'Оператор', viewer: 'Наблюдатель' } as const
 export type Role = keyof typeof roles
-export type Member = { id: string; name: string; job: string; role: Role; active: boolean; count_edit_until: string | null; can_edit_counts: boolean; is_owner?: boolean }
+export type Member = { id: string; name: string; job: string; role: Role; active: boolean; count_edit_until: string | null; can_edit_counts: boolean; is_owner?: boolean; station_number?: number | null }
 export const counterModes = { piece: 'Штуки', set: 'Комплекты', batch: 'Партии' } as const
 export type CounterMode = keyof typeof counterModes
 export type Counter = { id: string; name: string; target: number | null; mode: CounterMode; owner_id: string | null; scan_reminder: boolean; zone_id?: string | null }
@@ -112,7 +112,7 @@ export type ProfileActivity = {
   before: Correction['before'] | null; after: Correction['after'] | null
 }
 export type ProfileView = {
-  person: Pick<Member, 'id' | 'name' | 'job' | 'role' | 'active'>
+  person: Pick<Member, 'id' | 'name' | 'job' | 'role' | 'active'> & { stationNumber: number | null }
   totals: Pick<Summary, 'good' | 'defects' | 'closed' | 'sets'>
   shift: Shift | null; activity: ProfileActivity[]; more: boolean
 }

@@ -5,6 +5,8 @@ import { Clipboard, Plus } from 'lucide-react'
 import { api, message } from '../lib/client'
 import type { StationEntry, StationSummary } from '../lib/stations'
 import { useZones, workZones } from './zones'
+import { StationTable } from './station-table'
+import type { Member } from '../lib/types'
 
 // Станции постов (черновик): общий компьютер без Telegram для почасового ввода.
 
@@ -18,6 +20,7 @@ export function StationsAdmin() {
   const zones = useZones()
   const [stations, setStations] = useState<StationSummary[]>([])
   const [entries, setEntries] = useState<StationEntry[]>([])
+  const [members, setMembers] = useState<Member[]>([])
   const [pairing, setPairing] = useState<Pairing>()
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
@@ -27,6 +30,7 @@ export function StationsAdmin() {
     const result = await api<{ stations: StationSummary[]; entries: StationEntry[] }>('stations')
     setStations(result.stations)
     setEntries(result.entries)
+    setMembers(await api<Member[]>('members'))
   }, [])
 
   useEffect(() => { void load().catch(problem => setError(message(problem))) }, [load])
@@ -83,12 +87,15 @@ export function StationsAdmin() {
         await load()
       })}>Отключить</button>
     </div>)}</div>
-    {entries.length > 0 && <>
-      <h2>Почасовой ввод сегодня</h2>
-      <div className="list">{entries.map(entry => <div className="card list-row" key={entry.id}>
-        <div><b>{time(entry.hourStart)} · {entry.counterName}: {entry.good} шт.{entry.defects ? ` · брак ${entry.defects}` : ''}</b>
-          <small>{entry.stationName}{entry.note ? ` · ${entry.note}` : ''}</small></div>
-      </div>)}</div>
-    </>}
+    <h2>Почасовой ввод сегодня</h2>
+    <div className="card form"><StationTable entries={entries} showStation /></div>
+    <h2>Номера сотрудников для станции</h2>
+    <p className="edit-hint">Номер вводится при каждой записи на станции вместо входа. Это подпись, а не пароль. Сотрудник видит свой номер в профиле.</p>
+    <div className="card form station-table"><table>
+      <thead><tr><th>Номер</th><th>Сотрудник</th><th>Должность</th></tr></thead>
+      <tbody>{members.filter(person => person.active && person.station_number).map(person => <tr key={person.id}>
+        <td className="num">{person.station_number}</td><td>{person.name}</td><td>{person.job}</td>
+      </tr>)}</tbody>
+    </table></div>
   </>
 }

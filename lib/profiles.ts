@@ -32,7 +32,7 @@ export async function profile(viewer: Member, id: string, offset: number): Promi
     `, [id, offset]),
   ])
   return {
-    person: { id: target.id, name: target.name, job: target.job, role: target.role, active: target.active },
+    person: { id: target.id, name: target.name, job: target.job, role: target.role, active: target.active, stationNumber: target.station_number ?? null },
     totals: { good: totals.good, defects: totals.defects, closed: totals.closed, sets: totals.sets },
     shift: shift.last, activity: activity.rows.slice(0, 30), more: activity.rows.length > 30,
   }

@@ -18,6 +18,7 @@ export type StationSummary = Station & { pairedAt: string | null; pairExpiresAt:
 export type StationEntry = {
   id: string; stationId: string; stationName: string; counterId: string; counterName: string
   hourStart: string; good: number; defects: number; note: string; recordedAt: string; removable: boolean
+  memberName: string | null; memberNumber: number | null
 }
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -88,8 +89,10 @@ function entriesQuery(where: string) {
   return `
     SELECT e.id, e.station_id AS "stationId", s.name AS "stationName", e.counter_id AS "counterId", c.name AS "counterName",
       e.hour_start AS "hourStart", e.good, e.defects, e.note, e.recorded_at AS "recordedAt",
-      (e.recorded_at > now() - interval '${removeMinutes} minutes') AS removable
+      (e.recorded_at > now() - interval '${removeMinutes} minutes') AS removable,
+      m.name AS "memberName", m.station_number AS "memberNumber"
     FROM station_entries e JOIN stations s ON s.id = e.station_id JOIN counters c ON c.id = e.counter_id
+      LEFT JOIN members m ON m.id = e.member_id
     WHERE e.removed_at IS NULL
       AND e.hour_start >= (date_trunc('day', now() AT TIME ZONE ${moscow}) AT TIME ZONE ${moscow})
       ${where}
@@ -110,8 +113,11 @@ export async function stationBoard(db: Pool | PoolClient, station: Station) {
 }
 
 export async function addStationEntry(db: PoolClient, station: Station, input: {
-  id: string; counterId: string; hourStart: number; good: number; defects: number; note: string
+  id: string; number: number; counterId: string; hourStart: number; good: number; defects: number; note: string
 }) {
+  const { rows: [person] } = await db.query<{ id: string; name: string }>(
+    'SELECT id, name FROM members WHERE station_number=$1 AND active', [input.number])
+  if (!person) throw new HttpError(400, `Номер ${input.number} не найден. Проверьте номер или спросите у администратора.`)
   const counter = (await db.query('SELECT 1 FROM counters WHERE id=$1 AND ($2::text IS NULL OR zone_id=$2)', [input.counterId, station.zoneId])).rowCount
   if (!counter) throw new HttpError(400, 'Этот счётчик не относится к посту станции.')
   const { rows: [hour] } = await db.query<{ ok: boolean }>(`
@@ -120,15 +126,21 @@ export async function addStationEntry(db: PoolClient, station: Station, input: {
   [input.hourStart])
   if (!hour.ok) throw new HttpError(400, 'Можно вносить только прошедшие часы за последние сутки.')
   await db.query(`
-    INSERT INTO station_entries (id, station_id, counter_id, hour_start, good, defects, note)
-    VALUES ($1, $2, $3, date_trunc('hour', to_timestamp($4::double precision / 1000) AT TIME ZONE ${moscow}) AT TIME ZONE ${moscow}, $5, $6, $7)
+    INSERT INTO station_entries (id, station_id, counter_id, hour_start, good, defects, note, member_id)
+    VALUES ($1, $2, $3, date_trunc('hour', to_timestamp($4::double precision / 1000) AT TIME ZONE ${moscow}) AT TIME ZONE ${moscow}, $5, $6, $7, $8)
     ON CONFLICT (id) DO NOTHING`,
-  [input.id, station.id, input.counterId, input.hourStart, input.good, input.defects, input.note])
+  [input.id, station.id, input.counterId, input.hourStart, input.good, input.defects, input.note, person.id])
+  return person
 }
 
-export async function removeStationEntry(db: PoolClient, station: Station, entryId: string) {
-  const result = await db.query(`UPDATE station_entries SET removed_at=now()
-    WHERE id=$1 AND station_id=$2 AND removed_at IS NULL AND recorded_at > now() - interval '${removeMinutes} minutes'`,
-  [entryId, station.id])
-  if (!result.rowCount) throw new HttpError(409, `Удалить можно только свою запись в течение ${removeMinutes} минут.`)
+export async function stationPerson(db: Pool | PoolClient, number: number) {
+  return (await db.query<{ name: string }>('SELECT name FROM members WHERE station_number=$1 AND active', [number])).rows[0]
+}
+
+export async function removeStationEntry(db: PoolClient, station: Station, entryId: string, number: number) {
+  const result = await db.query(`UPDATE station_entries e SET removed_at=now() FROM members m
+    WHERE e.id=$1 AND e.station_id=$2 AND e.removed_at IS NULL AND e.recorded_at > now() - interval '${removeMinutes} minutes'
+      AND m.id=e.member_id AND m.station_number=$3`,
+  [entryId, station.id, number])
+  if (!result.rowCount) throw new HttpError(409, `Удалить можно только свою запись (по своему номеру) в течение ${removeMinutes} минут.`)
 }

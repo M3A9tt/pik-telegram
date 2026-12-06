@@ -17,7 +17,7 @@ import { profile } from '../../../lib/profiles'
 import { deliverWorkshopReport, remindShiftEnds, validWorkshopScheduler } from '../../../lib/workshop-delivery'
 import { workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
-import { addStationEntry, createStation, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, stationBoard, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
+import { addStationEntry, createStation, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, stationBoard, stationPerson, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
 import { listZones, moveShift, saveZone } from '../../../lib/zones'
 import { extendShift, recordShift, setSchedule, settleShifts, shiftReport, shiftState } from '../../../lib/shifts'
 import { shiftKinds, zoneKinds, type Member, type Role } from '../../../lib/types'
@@ -135,17 +135,23 @@ async function handle(request: NextRequest, context: Context) {
       if (route === 'station' && method === 'GET') return json(await stationBoard(database(), station))
       if (route === 'station/entries' && method === 'POST') {
         const input = z.object({
-          id, counterId: id, hourStart: tapTime,
+          id, number: z.number().int().min(1).max(9_999_999), counterId: id, hourStart: tapTime,
           good: z.number().int().min(0).max(100_000), defects: z.number().int().min(0).max(100_000),
           note: z.string().trim().max(200).default(''),
         }).refine(value => value.good + value.defects > 0 || value.note !== '', { message: 'Укажите количество или причину.' })
           .parse(await body(request))
-        await transaction(client => addStationEntry(client, station, input))
-        return json(await stationBoard(database(), station), 201)
+        const person = await transaction(client => addStationEntry(client, station, input))
+        return json({ ...await stationBoard(database(), station), person: person.name }, 201)
+      }
+      if (path[1] === 'people' && path.length === 3 && method === 'GET') {
+        const person = await stationPerson(database(), z.coerce.number().int().min(1).max(9_999_999).parse(path[2]))
+        if (!person) throw new HttpError(404, 'Номер не найден.')
+        return json(person)
       }
       if (path[1] === 'entries' && path.length === 3 && method === 'DELETE') {
         const entry = id.parse(path[2])
-        await transaction(client => removeStationEntry(client, station, entry))
+        const number = z.coerce.number().int().min(1).max(9_999_999).parse(request.nextUrl.searchParams.get('number'))
+        await transaction(client => removeStationEntry(client, station, entry, number))
         return json(await stationBoard(database(), station))
       }
       throw new HttpError(404, 'Неизвестный запрос станции.')

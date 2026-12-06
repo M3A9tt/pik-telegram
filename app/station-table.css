@@ -1,0 +1,11 @@
+/* Таблица почасового ввода станций: и на станции, и в «Команде» у администратора. */
+.station-subtabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.station-subtabs button { min-height: 44px; padding: 6px 16px; font-size: 16px; font-weight: 800; border: var(--stroke) solid var(--line); border-radius: var(--radius-md); background: var(--surface); color: var(--ink); }
+.station-subtabs button[aria-selected="true"] { background: var(--ink); color: var(--bg); }
+.station-table-scroll { overflow-x: auto; }
+.station-table table { width: 100%; border-collapse: collapse; font-size: 16px; font-variant-numeric: tabular-nums; }
+.station-table th, .station-table td { border: 1px solid var(--line-soft); padding: 8px 10px; text-align: left; vertical-align: top; }
+.station-table thead th, .station-table tfoot th { background: var(--surface-2); font-weight: 800; }
+.station-table td.num, .station-table th.num { text-align: right; white-space: nowrap; }
+.station-table td:first-child { white-space: nowrap; font-family: var(--font-mono); }
+.station-number { margin: 8px 0 0; }

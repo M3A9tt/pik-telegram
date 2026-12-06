@@ -28,3 +28,10 @@ CREATE TABLE IF NOT EXISTS station_entries (
   CHECK (good + defects > 0 OR note <> '')
 );
 CREATE INDEX IF NOT EXISTS station_entries_hour ON station_entries(hour_start) WHERE removed_at IS NULL;
+
+-- Личный номер сотрудника для станции: вводится при каждой записи вместо входа.
+-- Это не пароль, а подпись: номер видят сам сотрудник и администратор.
+CREATE SEQUENCE IF NOT EXISTS member_station_numbers START 101;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS station_number integer UNIQUE DEFAULT nextval('member_station_numbers');
+ALTER SEQUENCE member_station_numbers OWNED BY members.station_number;
+ALTER TABLE station_entries ADD COLUMN IF NOT EXISTS member_id text REFERENCES members(id);

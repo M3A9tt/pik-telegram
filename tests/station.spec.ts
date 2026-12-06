@@ -34,30 +34,48 @@ test('станция поста: привязка по коду, почасов�
   // Станция не даёт доступа к остальному приложению.
   expect((await station.request.get('/api/bootstrap')).status()).toBe(401)
 
+  const members = await (await request.get('/api/members')).json()
+  const admin = members.find((person: { id: string }) => person.id === '900100')
+  expect(admin.station_number).toBeGreaterThan(100)
+  await page.getByLabel('Ваш номер').fill('9999999')
+  await expect(page.getByText('Номер не найден')).toBeVisible()
+  await page.getByLabel('Ваш номер').fill(String(admin.station_number))
+  await expect(page.getByRole('button', { name: 'Не я' })).toBeVisible()
   await page.getByRole('radio', { name: counterName }).click()
   await page.getByLabel('Годных').fill('120')
   await page.getByLabel('Брак').fill('2')
   await page.getByLabel('Причина, если час просел (необязательно)').fill('стоял пресс 40 мин')
   await page.getByLabel('Брак').press('Enter')
-  await expect(page.getByRole('status')).toContainText(`Записано: ${counterName}`)
-  const today = page.getByRole('region', { name: 'Сегодня' })
-  await expect(today).toContainText('120 шт. · брак 2')
-  await expect(today).toContainText('стоял пресс 40 мин')
+  await expect(page.getByRole('status')).toContainText(`Записано: Тест · ${counterName}`)
+  const recent = page.getByRole('region', { name: 'Последние записи' })
+  await expect(recent).toContainText('120 шт. · брак 2')
+  await expect(recent).toContainText('стоял пресс 40 мин')
+  // Номер помнится: следующая запись без повторного ввода номера.
+  await expect(page.getByLabel('Ваш номер')).toHaveValue(String(admin.station_number))
+
+  await page.getByRole('tab', { name: 'Таблица за сегодня' }).click()
+  const table = page.getByRole('region', { name: 'Таблица' })
+  await expect(table.getByRole('columnheader', { name: counterName })).toBeVisible()
+  await expect(table).toContainText('120 · брак 2')
+  await table.getByRole('tab', { name: counterName }).click()
+  await expect(table).toContainText(`(${admin.station_number})`)
+  await page.getByRole('tab', { name: 'Ввод' }).click()
 
   const report = await (await request.get('/api/stations')).json()
-  expect(report.entries.some((entry: { counterName: string; good: number; note: string }) =>
-    entry.counterName === counterName && entry.good === 120 && entry.note === 'стоял пресс 40 мин')).toBeTruthy()
+  expect(report.entries.some((entry: { counterName: string; good: number; note: string; memberNumber: number }) =>
+    entry.counterName === counterName && entry.good === 120 && entry.note === 'стоял пресс 40 мин' && entry.memberNumber === admin.station_number)).toBeTruthy()
 
   // Код одноразовый, а будущие часы не принимаются.
   expect((await browser.newContext().then(other => other.request.post('/api/station/pair', { data: { code: pairing.code } }))).status()).toBe(400)
   const board = await (await station.request.get('/api/station')).json()
   const future = await station.request.post('/api/station/entries', {
-    data: { id: randomUUID(), counterId: board.counters[0].id, hourStart: Date.now() + 3 * 60 * 60 * 1000, good: 5, defects: 0, note: '' },
+    data: { id: randomUUID(), number: admin.station_number, counterId: board.counters[0].id, hourStart: Date.now() + 3 * 60 * 60 * 1000, good: 5, defects: 0, note: '' },
   })
   expect(future.status()).toBe(400)
 
-  await today.getByRole('button', { name: 'Удалить' }).click()
-  await expect(today).not.toContainText('120 шт.')
+  await page.getByLabel('Ваш номер').fill(String(admin.station_number))
+  await recent.getByRole('button', { name: 'Удалить' }).click()
+  await expect(recent).not.toContainText('120 шт.')
 
   expect((await request.delete(`/api/stations/${stationId}`)).ok()).toBeTruthy()
   expect((await station.request.get('/api/station')).status()).toBe(401)
