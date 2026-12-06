@@ -17,12 +17,13 @@ import { ensureRepairSchema } from '../../../lib/repair-readiness'
 import { exportShift, shiftFiles } from '../../../lib/shift-export'
 import { profile } from '../../../lib/profiles'
 import { deliverWorkshopReport, remindShiftEnds, telegramSend, validWorkshopScheduler } from '../../../lib/workshop-delivery'
-import { workshopReport } from '../../../lib/workshop'
+import { reportZone, workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
 import { listZones, moveShift, saveZone } from '../../../lib/zones'
 import { alertDefects } from '../../../lib/defect-alerts'
 import { attendance, attendanceText, markAttendance } from '../../../lib/attendance'
 import { announceRollCall, currentRollCall, markRollCall, myRollCall, recentRollCall, reportRollCalls, rollCallStarted, startRollCall } from '../../../lib/roll-call'
+import { answerNudge, myNudge, sendNudges, todayNudges } from '../../../lib/nudges'
 import { extendShift, recordShift, setSchedule, settleShifts, shiftReport, shiftState } from '../../../lib/shifts'
 import { manager, repairStatuses, shiftKinds, zoneKinds, type Member, type Role } from '../../../lib/types'
 
@@ -230,9 +231,9 @@ async function handle(request: NextRequest, context: Context) {
     if (route === 'shift' && method === 'GET') {
       allow(user, 'operator')
       await settle(db)
-      const [state, rollCall] = await Promise.all([shiftState(db, identity.id),
-        recentRollCall(db).then(active => active ? myRollCall(db, identity.id) : null)])
-      return json({ ...state, rollCall })
+      const [state, rollCall, nudge] = await Promise.all([shiftState(db, identity.id),
+        recentRollCall(db).then(active => active ? myRollCall(db, identity.id) : null), myNudge(db, identity.id)])
+      return json({ ...state, rollCall, nudge })
     }
 
     if (route === 'zones' && method === 'GET') {
@@ -460,6 +461,23 @@ async function handle(request: NextRequest, context: Context) {
       return json({ text, sent: sent === 'sent' })
     }
 
+    if (route === 'workshop/nudges' && method === 'POST') {
+      const sender = allow(user, 'admin')
+      const input = z.object({
+        memberIds: z.array(z.string().regex(/^\d{1,20}$/)).min(1).max(60),
+        kind: z.enum(['come', 'shift', 'quiet', 'break', 'custom']), text: z.string().max(300).optional(),
+      }).parse(await body(request))
+      const sent = await sendNudges(db, sender, input.memberIds, input.kind, input.text)
+      return json({ sent, nudges: await todayNudges(db) }, 201)
+    }
+
+    if (path[0] === 'nudges' && path.length === 3 && path[2] === 'answer' && method === 'POST') {
+      const me = allow(user, 'operator')
+      const { answer } = z.object({ answer: z.enum(['ok', 'help']) }).parse(await body(request))
+      await answerNudge(db, me, id.parse(path[1]), answer)
+      return json({ ok: true })
+    }
+
     if (route === 'workshop/subscription' && (method === 'GET' || method === 'POST')) {
       if (user.role === 'operator') throw new HttpError(403, 'Рассылку могут подключить мастера и администраторы.')
       if (method === 'POST') {
@@ -477,11 +495,12 @@ async function handle(request: NextRequest, context: Context) {
     if (route === 'summary/workshop' && method === 'GET') {
       if (user.role === 'operator') throw new HttpError(403, 'Сводку цеха могут открыть мастера и администраторы.')
       const input = z.object({
-        from: z.iso.datetime({ offset: true }), to: z.iso.datetime({ offset: true }), counter: id.optional(),
+        from: z.iso.datetime({ offset: true }), to: z.iso.datetime({ offset: true }), counter: id.optional(), tz: z.string().max(64).optional(),
       }).parse(Object.fromEntries(request.nextUrl.searchParams))
       const interval = Date.parse(input.to) - Date.parse(input.from)
       if (interval <= 0 || interval > 32 * 86_400_000) throw new HttpError(400, 'Выберите период до 32 дней.')
-      return json(await workshopReport(db, input))
+      const [report, nudges] = await Promise.all([workshopReport(db, { ...input, tz: await reportZone(db, input.tz) }), manager(user.role) ? todayNudges(db) : undefined])
+      return json({ ...report, nudges })
     }
 
     if (route === 'summary' && method === 'GET') {

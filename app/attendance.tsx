@@ -1,25 +1,24 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Send } from 'lucide-react'
 import { api, message } from '../lib/client'
-import { RollCallPanel } from './roll-call'
 
-type Row = { id: string; name: string; job: string; present: boolean | null; shiftStartedAt: string | null; zoneCode: string | null; taps: number; rollCallAt?: string | null }
+export type AttendanceRow = { id: string; name: string; job: string; present: boolean | null; shiftStartedAt: string | null; zoneCode: string | null; taps: number; rollCallAt?: string | null }
 
 const today = () => new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10)
-const time = (at: string) => new Date(at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' })
+const time = (at: string) => new Date(at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
 
-/** Утренняя явка: мастер отмечает, кто вышел, и отправляет себе сводку в Telegram. Утром раскрыта, днём свёрнута. */
-export function Attendance() {
+type Row = AttendanceRow
+
+/** Утренняя явка: мастер отмечает, кто вышел, и отправляет себе сводку в Telegram. Утром раскрыта, днём свёрнута.
+ *  Строки загружает «Цех» вместе с выпуском: из них же строится список людей. */
+export function Attendance({ rows, onRows: setRows }: { rows: Row[]; onRows: (rows: Row[]) => void }) {
   const day = today()
-  const [rows, setRows] = useState<Row[]>()
   const [error, setError] = useState('')
   const [report, setReport] = useState<{ text: string; sent: boolean }>()
   const [sending, setSending] = useState(false)
   const morning = new Date(Date.now() + 3 * 3_600_000).getUTCHours() < 12
-  useEffect(() => { void api<Row[]>('attendance?day=' + day).then(setRows).catch(problem => setError(message(problem))) }, [day])
-  if (!rows) return error ? <p className="form-error" role="alert">{error}</p> : null
   const came = rows.filter(row => row.present === true || (row.present === null && (row.shiftStartedAt || row.rollCallAt))).length
   const mark = async (row: Row, present: boolean) => {
     setError('')
@@ -32,7 +31,7 @@ export function Attendance() {
     catch (problem) { setError(message(problem)) }
     finally { setSending(false) }
   }
-  return <><RollCallPanel /><details className="card attendance" open={morning}>
+  return <details className="card attendance" open={morning}>
     <summary><b>Явка сегодня</b><span className="attendance-count">{came} из {rows.length}</span></summary>
     <p className="edit-hint">Отметьте, кто вышел. Кто начал смену — уже считается вышедшим, пока вы не отметите иначе.</p>
     <ul>{rows.map(row => {
@@ -52,5 +51,5 @@ export function Attendance() {
       <p>{report.sent ? 'Отправлено вам в Telegram.' : 'Telegram не принял сообщение — откройте чат бота и нажмите «Старт». Текст ниже можно скопировать.'}</p>
       <pre>{report.text}</pre>
     </div>}
-  </details></>
+  </details>
 }

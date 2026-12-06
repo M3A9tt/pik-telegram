@@ -1,14 +1,15 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { BellRing, Check } from 'lucide-react'
+import { BellRing, Check, LifeBuoy } from 'lucide-react'
 import { api, message } from '../lib/client'
+import { nudgeAnswers, type Nudge } from '../lib/types'
 
 type Person = { id: string; name: string; markedAt: string | null }
 type Call = { id: string; startedBy: string; startedAt: string; deadline: string; reportedAt: string | null; people: Person[]; sent?: number }
 type Mine = { id: string; startedBy: string; deadline: string; invited: boolean; markedAt: string | null }
 
-const clock = (at: string) => new Date(at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' })
+const clock = (at: string) => new Date(at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
 const left = (deadline: string, now: number) => {
   const seconds = Math.max(0, Math.ceil((Date.parse(deadline) - now) / 1000))
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
@@ -64,6 +65,27 @@ export function RollCallPrompt({ call }: { call?: Mine | null }) {
   return <section className="roll-call-prompt" aria-label="Перекличка" role="alert">
     <span><b>Перекличка</b><small>{late ? `Время вышло в ${clock(call.deadline)} — отметьтесь, мастер увидит, что вы опоздали` : `${call.startedBy} просит отметиться до ${clock(call.deadline)}`}</small></span>
     <button onClick={() => void api('roll-call/mark', 'POST').then(() => setDone(call.id), problem => setError(message(problem)))}><Check size={20} /> Я на месте</button>
+    {error && <small className="form-error">{error}</small>}
+  </section>
+}
+
+/** Сотрудник: мастер позвал через «Цех» — плашка с двумя ответами. Ответ уходит мастеру в «Цех» и в Telegram. */
+export function NudgePrompt({ nudge }: { nudge?: Nudge | null }) {
+  const [done, setDone] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  if (!nudge || done === nudge.id) return null
+  const answer = async (value: 'ok' | 'help') => {
+    setBusy(true); setError('')
+    try { await api(`nudges/${nudge.id}/answer`, 'POST', { answer: value }); setDone(nudge.id) }
+    catch (problem) { setError(message(problem)) } finally { setBusy(false) }
+  }
+  return <section className="roll-call-prompt nudge-prompt" aria-label="Мастер зовёт" role="alert">
+    <span><b>{nudge.sender}, {clock(nudge.sentAt)}</b><small>{nudge.text}</small></span>
+    <span className="nudge-answers">
+      <button disabled={busy} onClick={() => void answer('ok')}><Check size={20} /> {nudgeAnswers[nudge.kind]}</button>
+      <button disabled={busy} className="nudge-help" onClick={() => void answer('help')}><LifeBuoy size={18} /> Нужна помощь</button>
+    </span>
     {error && <small className="form-error">{error}</small>}
   </section>
 }

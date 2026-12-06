@@ -51,7 +51,21 @@ export type Shift = {
 }
 export type ShiftSchedule = { starts: string; ends: string; lunchStarts?: string; lunchEnds?: string }
 export type ShiftState = { version: string | null; last: Shift | null; schedule?: ShiftSchedule
-  rollCall?: { id: string; startedBy: string; deadline: string; invited: boolean; markedAt: string | null } | null }
+  rollCall?: { id: string; startedBy: string; deadline: string; invited: boolean; markedAt: string | null } | null
+  nudge?: Nudge | null }
+export type NudgeKind = 'come' | 'shift' | 'quiet' | 'break' | 'custom'
+/** Готовые просьбы мастера. Текст короткий: его читают на ходу, с телефона в кармане. */
+export const nudgeTexts: Record<Exclude<NudgeKind, 'custom'>, string> = {
+  come: 'Подойдите к мастеру.',
+  quiet: 'На вашей позиции давно нет пиков. Всё в порядке?',
+  shift: 'Начните смену в «Пике»: без смены пики не считаются.',
+  break: 'Обед затянулся. Возвращайтесь на позицию.',
+}
+/** Ответ «всё хорошо» на каждую просьбу; второй ответ всегда «Нужна помощь». */
+export const nudgeAnswers: Record<NudgeKind, string> = { come: 'Иду', shift: 'Начинаю смену', quiet: 'Всё в порядке', break: 'Возвращаюсь', custom: 'Понял' }
+/** Просьба мастера сотруднику и ответ на неё. */
+export type Nudge = { id: string; memberId: string; kind: NudgeKind; text: string; sentAt: string; delivery: string | null
+  answer: 'ok' | 'help' | null; answeredAt: string | null; sender: string }
 export type ShiftReport = { workMs: number; breakMs: number; history: (Shift & { corrections: Correction[] })[]; more: boolean }
 
 export type CountValues = Pick<Batch, 'label' | 'target' | 'good' | 'defects'>
@@ -131,8 +145,16 @@ export type WorkshopReport = {
   hourly?: number[]; hourlyManual?: number[]
   /** Сколько за период нажато и сколько внесено готовым подсчётом. */
   manual?: { manual: number; tapped: number } | null
-  active: { id: string; name: string; job: string; startedAt: string; onBreakSince: string | null; zoneId: string | null }[]
+  active: { id: string; name: string; job: string; role?: Role; startedAt: string; onBreakSince: string | null; zoneId: string | null
+    /** Последний пик сотрудника в этой смене. */
+    lastAt?: string | null }[]
   zones?: ZoneStats[]
+  /** Годные конечных изделий по часам МСК (или выбранного счётчика) — для кривой темпа. */
+  hourlyOutput?: number[]
+  /** Рабочий день цеха, ЧЧ:ММ по Москве. */
+  schedule?: { starts: string; ends: string; lunchStarts?: string; lunchEnds?: string }
+  /** Сегодняшние просьбы мастера, по последней на человека. Только мастерам и администраторам. */
+  nudges?: Nudge[]
 }
 export type ZoneStats = WorkshopTotals & {
   id: string; people: number; resting: number; lastAt: string | null; repaired: number; scrapped: number; hourly: number[]

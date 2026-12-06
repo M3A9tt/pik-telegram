@@ -13,7 +13,7 @@ import { acknowledgeAction, completeAction, loadActions, saveAction, type Reject
 import { ActionJournal, PickDefectTap } from './operations'
 import { Dialog } from './dialog'
 import { NoteDialog } from './notes'
-import { RollCallPrompt } from './roll-call'
+import { NudgePrompt, RollCallPrompt } from './roll-call'
 import { startTelemetry, track } from '../lib/telemetry'
 import { ShiftPanel } from './shifts'
 import { useZones } from './zones'
@@ -664,6 +664,7 @@ export default function Home() {
         {tab === 'count' && <section>
           <h1 className="sr-only">Подсчёт</h1>
           {user.role !== 'viewer' && <RollCallPrompt call={shift?.rollCall} />}
+          {user.role !== 'viewer' && <NudgePrompt nudge={shift?.nudge} />}
           <ShiftPanel state={shiftView} clock={clock}
             error={shiftError} pending={shiftPending} onMark={markShift} onExtend={extendShift} onMove={moveShift}
             suggestedZone={selected?.zone_id} />

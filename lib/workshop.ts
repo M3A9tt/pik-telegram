@@ -2,7 +2,21 @@ import type { Pool } from 'pg'
 import { contributionsSql } from './count-contributions'
 import type { WorkshopReport } from './types'
 
-export async function workshopReport(db: Pool, input: { from: string; to: string; counter?: string }) {
+/**
+ * Часы на графиках — в поясе устройства (tz), если экран его передал; рассылки и всё остальное считают по Москве.
+ * Пояс проверяется по справочнику PostgreSQL: неизвестный тихо заменяется Москвой, отчёт не падает.
+ */
+const knownZones = new Map<string, boolean>()
+export async function reportZone(db: Pool, tz?: string) {
+  if (!tz || tz === 'Europe/Moscow' || !/^[A-Za-z][A-Za-z0-9_+\-]*(\/[A-Za-z0-9_+\-]+){0,2}$/.test(tz)) return 'Europe/Moscow'
+  if (!knownZones.has(tz)) {
+    if (knownZones.size > 200) knownZones.clear()
+    knownZones.set(tz, (await db.query('SELECT EXISTS (SELECT FROM pg_timezone_names WHERE name=$1) AS ok', [tz])).rows[0].ok)
+  }
+  return knownZones.get(tz) ? tz : 'Europe/Moscow'
+}
+
+export async function workshopReport(db: Pool, input: { from: string; to: string; counter?: string; tz?: string }) {
   const { rows: [result] } = await db.query<{ report: WorkshopReport }>(`
     WITH scoped_batches AS (
       SELECT id,counter_id,mode,closed_at FROM batches
@@ -25,10 +39,17 @@ export async function workshopReport(db: Pool, input: { from: string; to: string
       SELECT h AS hour, coalesce(sum(x.good + x.defects) FILTER (WHERE NOT x.manual),0) AS tapped,
         coalesce(sum(x.good + x.defects) FILTER (WHERE x.manual),0) AS manual
       FROM generate_series(0,23) h LEFT JOIN contributions x
-        ON x.source_at >= $1 AND x.source_at < $2 AND extract(hour FROM x.source_at AT TIME ZONE 'Europe/Moscow')=h
+        ON x.source_at >= $1 AND x.source_at < $2 AND extract(hour FROM x.source_at AT TIME ZONE $4)=h
+      GROUP BY h
+    ), by_output AS (
+      SELECT h AS hour, coalesce(sum(x.good),0) AS good
+      FROM generate_series(0,23) h LEFT JOIN contributions x
+        ON x.source_at >= $1 AND x.source_at < $2 AND extract(hour FROM x.source_at AT TIME ZONE $4)=h
+        AND ($3::uuid IS NOT NULL OR x.counter_id IN (SELECT id FROM counters WHERE final_product))
       GROUP BY h
     ), active AS (
-      SELECT s.actor AS id,s.name,s.job,s.started_at AS "startedAt",rest.started_at AS "onBreakSince",s.zone_id AS "zoneId"
+      SELECT s.actor AS id,s.name,s.job,m.role,s.started_at AS "startedAt",rest.started_at AS "onBreakSince",s.zone_id AS "zoneId",
+        (SELECT max(e.recorded_at) FROM events e WHERE e.actor=s.actor AND e.recorded_at >= s.started_at) AS "lastAt"
       FROM shifts s JOIN members m ON m.id=s.actor AND m.active
       LEFT JOIN shift_breaks rest ON rest.shift_id=s.id AND rest.ended_at IS NULL
       WHERE s.ended_at IS NULL
@@ -47,7 +68,7 @@ export async function workshopReport(db: Pool, input: { from: string; to: string
       SELECT zone_id, array_agg(good ORDER BY hour) AS hourly FROM (
         SELECT z.id AS zone_id, h.hour, coalesce(sum(x.good),0) AS good
         FROM zones z CROSS JOIN generate_series(0,23) h(hour)
-        LEFT JOIN zoned x ON x.zone_id=z.id AND extract(hour FROM x.source_at AT TIME ZONE 'Europe/Moscow')=h.hour
+        LEFT JOIN zoned x ON x.zone_id=z.id AND extract(hour FROM x.source_at AT TIME ZONE $4)=h.hour
         GROUP BY z.id, h.hour) t GROUP BY zone_id
     ), zone_defects AS (
       SELECT e.defect_number, c.zone_id FROM events e JOIN batches b ON b.id=e.batch_id JOIN counters c ON c.id=b.counter_id
@@ -89,8 +110,12 @@ export async function workshopReport(db: Pool, input: { from: string; to: string
       'hourly',(SELECT jsonb_agg(tapped ORDER BY hour) FROM by_hour),
       'hourlyManual',(SELECT jsonb_agg(manual ORDER BY hour) FROM by_hour),
       'manual',(SELECT jsonb_build_object('manual',r.manual,'tapped',r.tapped) FROM rolled r WHERE r.counter_id IS NULL AND r.actor IS NULL),
+      -- Готовые конечные изделия по часам: кривая темпа дня и сравнение с прошлым рабочим днём.
+      'hourlyOutput',(SELECT jsonb_agg(good ORDER BY hour) FROM by_output),
+      'schedule',(SELECT jsonb_build_object('starts',to_char(starts,'HH24:MI'),'ends',to_char(ends,'HH24:MI'),
+        'lunchStarts',to_char(lunch_starts,'HH24:MI'),'lunchEnds',to_char(lunch_ends,'HH24:MI')) FROM shift_schedule LIMIT 1),
       'active',coalesce((SELECT jsonb_agg(a ORDER BY a."startedAt",a.id) FROM active a),'[]'::jsonb)
     ) AS report
-  `, [input.from, input.to, input.counter ?? null])
+  `, [input.from, input.to, input.counter ?? null, input.tz ?? 'Europe/Moscow'])
   return result.report
 }

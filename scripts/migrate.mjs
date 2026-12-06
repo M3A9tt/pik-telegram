@@ -51,6 +51,7 @@ try {
   await db.query(await readFile(new URL('../lib/final-products.sql', import.meta.url), 'utf8'))
   await db.query(await readFile(new URL('../lib/item-notes.sql', import.meta.url), 'utf8'))
   await db.query(await readFile(new URL('../lib/roll-call.sql', import.meta.url), 'utf8'))
+  await db.query(await readFile(new URL('../lib/nudges.sql', import.meta.url), 'utf8'))
   await db.query(await readFile(new URL('../lib/telemetry.sql', import.meta.url), 'utf8'))
   await db.query(await readFile(new URL('../lib/defect-alerts.sql', import.meta.url), 'utf8'))
   await db.query(await readFile(new URL('../lib/perf.sql', import.meta.url), 'utf8'))

@@ -2242,7 +2242,7 @@ test('мастер получает выпуск цеха и включает р
   await expect(page.getByRole('heading', { name: 'Сводка цеха' })).toBeVisible()
   const output = page.getByRole('region', { name: 'Выпуск за период' })
   await expect(output).toBeInViewport()
-  await expect(output).toContainText('Годные')
+  await expect(output).toContainText('Готово')
   await expect(output).toContainText('Брак')
   await expect(page.getByRole('heading', { name: 'Сводки в Telegram' })).not.toBeInViewport()
   await expect(page.getByRole('link', { name: 'Открыть чат бота и нажать «Старт»' })).toHaveAttribute('href', 'https://t.me/pik_test_bot')
@@ -2463,6 +2463,56 @@ test('позиции цеха: смена на позиции, переход, �
   await expect(map).toContainText('Готово')
   await expect(map.getByRole('article', { name: 'Большой конвейер' })).toContainText('годных')
   await Promise.all([admin.close(), master.close()])
+})
+
+test('мастер зовёт из «Цеха»: сотрудник видит просьбу и отвечает, мастер видит ответ', async ({ browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  const worker = await browser.newContext()
+  await enroll(worker, admin.request, actor, 'operator', 'Зовём ' + actor)
+  const operator = await browser.newContext()
+  await enroll(operator, admin.request, actor + 1, 'operator', 'Не мастер ' + actor)
+  await shiftOn(worker.request)
+
+  expect((await operator.request.post('/api/workshop/nudges', { data: { memberIds: [String(actor)], kind: 'come' } })).status()).toBe(403)
+  const sent = await admin.request.post('/api/workshop/nudges', { data: { memberIds: [String(actor)], kind: 'quiet' } })
+  expect(sent.status(), await sent.text()).toBe(201)
+  expect((await sent.json()).sent).toBe(1)
+  // Ту же просьбу сразу второй раз не шлём.
+  expect((await (await admin.request.post('/api/workshop/nudges', { data: { memberIds: [String(actor)], kind: 'quiet' } })).json()).sent).toBe(0)
+
+  const state = await (await worker.request.get('/api/shift')).json() as ShiftState
+  expect(state.nudge?.text).toContain('Всё в порядке?')
+  expect((await operator.request.post(`/api/nudges/${state.nudge!.id}/answer`, { data: { answer: 'ok' } })).status()).toBe(404)
+
+  const page = await worker.newPage()
+  await open(page, actor)
+  const prompt = page.getByRole('alert').filter({ hasText: 'Всё в порядке?' })
+  await prompt.getByRole('button', { name: 'Нужна помощь' }).click()
+  await expect(prompt).toHaveCount(0)
+  expect((await (await worker.request.get('/api/shift')).json()).nudge).toBeNull()
+
+  const day = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10)
+  const params = new URLSearchParams({ from: new Date(`${day}T00:00:00+03:00`).toISOString(), to: new Date().toISOString() })
+  const report = await (await admin.request.get('/api/summary/workshop?' + params)).json() as WorkshopReport
+  expect(report.nudges?.find(nudge => nudge.memberId === String(actor))).toMatchObject({ kind: 'quiet', answer: 'help' })
+  expect(report.hourlyOutput).toHaveLength(24)
+  expect(report.active.find(person => person.id === String(actor))?.role).toBe('operator')
+  expect((await (await operator.request.get('/api/summary/workshop?' + params))).status()).toBe(403)
+  // Часы графика — в поясе телефона; неизвестный пояс не ломает отчёт, а считается по Москве.
+  const shifted = await (await admin.request.get('/api/summary/workshop?' + params + '&tz=Asia/Yekaterinburg')).json() as WorkshopReport
+  expect(shifted.hourly!.slice(2)).toEqual(report.hourly!.slice(0, 22))
+  const unknown = await admin.request.get('/api/summary/workshop?' + params + '&tz=Mars/Olympus')
+  expect(unknown.status()).toBe(200)
+  expect((await unknown.json()).hourly).toEqual(report.hourly)
+
+  const masterPage = await admin.newPage()
+  await masterPage.goto('/')
+  await masterPage.getByRole('button', { name: 'Сводка', exact: true }).click()
+  await masterPage.getByRole('button', { name: 'Цех', exact: true }).click()
+  await expect(masterPage.getByRole('region', { name: 'Сигналы' })).toContainText('Зовём ' + actor + ' просит помощи')
+  await Promise.all([admin.close(), worker.close(), operator.close()])
 })
 
 test('путь изделия: один серийник на разных позициях показывается по порядку', async ({ page, browser }) => {

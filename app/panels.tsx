@@ -577,7 +577,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
     onChanged={() => { setReport(undefined); setRevision(value => value + 1); onChanged() }}
     onBack={() => { setView('count'); setOffset(0) }} />
 
-  if (view === 'workshop' && canSeeWorkshop) return <Workshop counters={counters} onBack={() => setView('count')} canMark={manager(user.role)} />
+  if (view === 'workshop' && canSeeWorkshop) return <Workshop counters={counters} onBack={() => setView('count')} onOpenDefects={() => { setView('defects'); setOffset(0) }} canMark={manager(user.role)} me={user.id} />
 
   return <section>
     <h1>Сводка</h1>
