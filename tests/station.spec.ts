@@ -19,6 +19,11 @@ test('станция поста: привязка по коду, почасов�
   const counterName = `Корыта ${randomUUID().slice(0, 6)}`
   const counter = await request.post('/api/counters', { data: { name: counterName, target: null, mode: 'piece', zoneId: 'blanks' } })
   expect(counter.ok(), await counter.text()).toBeTruthy()
+  // По умолчанию станции выключены: ничего не создать и не привязать.
+  expect((await (await request.get('/api/stations')).json()).enabled).toBe(false)
+  expect((await request.post('/api/stations', { data: { name: 'ПК', zoneId: null } })).status()).toBe(403)
+  expect((await request.post('/api/station/pair', { data: { code: 'ABCD2345' } })).status()).toBe(404)
+  expect((await request.patch('/api/stations/feature', { data: { enabled: true } })).ok()).toBeTruthy()
   const created = await request.post('/api/stations', { data: { name: 'ПК в чистой зоне', zoneId: 'blanks' } })
   expect(created.status(), await created.text()).toBe(201)
   const { id: stationId } = await created.json()
@@ -76,6 +81,12 @@ test('станция поста: привязка по коду, почасов�
   await page.getByLabel('Ваш номер').fill(String(admin.station_number))
   await recent.getByRole('button', { name: 'Удалить' }).click()
   await expect(recent).not.toContainText('120 шт.')
+
+  // Выключение сразу закрывает станцию, повторное включение возвращает её.
+  expect((await request.patch('/api/stations/feature', { data: { enabled: false } })).ok()).toBeTruthy()
+  expect((await station.request.get('/api/station')).status()).toBe(404)
+  expect((await request.patch('/api/stations/feature', { data: { enabled: true } })).ok()).toBeTruthy()
+  expect((await station.request.get('/api/station')).ok()).toBeTruthy()
 
   expect((await request.delete(`/api/stations/${stationId}`)).ok()).toBeTruthy()
   expect((await station.request.get('/api/station')).status()).toBe(401)

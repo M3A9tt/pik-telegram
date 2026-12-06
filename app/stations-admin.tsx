@@ -16,18 +16,21 @@ function time(value: string) {
   return new Date(value).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
 }
 
-export function StationsAdmin() {
+export function StationsAdmin({ owner }: { owner: boolean }) {
   const zones = useZones()
   const [stations, setStations] = useState<StationSummary[]>([])
   const [entries, setEntries] = useState<StationEntry[]>([])
   const [members, setMembers] = useState<Member[]>([])
+  const [enabled, setEnabled] = useState<boolean>()
   const [pairing, setPairing] = useState<Pairing>()
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
-    const result = await api<{ stations: StationSummary[]; entries: StationEntry[] }>('stations')
+    const result = await api<{ enabled: boolean; stations: StationSummary[]; entries: StationEntry[] }>('stations')
+    setEnabled(result.enabled)
+    if (!result.enabled) return
     setStations(result.stations)
     setEntries(result.entries)
     setMembers(await api<Member[]>('members'))
@@ -49,8 +52,27 @@ export function StationsAdmin() {
     await load()
   })
 
+  const toggle = (value: boolean) => run(async () => {
+    if (!value && !window.confirm('Выключить станции постов? Компьютеры постов перестанут принимать записи, номера скроются из профилей. Записи и привязки сохранятся.')) return
+    await api('stations/feature', 'PATCH', { enabled: value })
+    await load()
+  })
+
+  if (enabled === undefined) return null
+  if (!enabled) return <>
+    <h2>Станции постов</h2>
+    <div className="card form">
+      <p className="edit-hint">Выключено. Пока станции выключены, страница станции не работает, а личные номера не видны сотрудникам.
+        Станция — общий компьютер без Telegram (например, в чистой зоне), где раз в час вносят, сколько сделано.</p>
+      {owner ? <button className="primary" disabled={busy} onClick={() => void toggle(true)}>Включить станции постов</button>
+        : <p className="edit-hint">Включить их может владелец.</p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </div>
+  </>
+
   return <>
     <h2>Станции постов · черновик</h2>
+    {owner && <button type="button" className="secondary" disabled={busy} onClick={() => void toggle(false)}>Выключить станции постов</button>}
     <p className="edit-hint">Общий компьютер без Telegram, например в чистой зоне. Ответственные раз в час вносят, сколько сделано,
       и при необходимости причину просадки. Эти записи пока не входят в общую сводку.</p>
     <form className="card form" onSubmit={event => {

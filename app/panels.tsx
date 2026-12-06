@@ -768,7 +768,7 @@ export function Team({ user, onOpenProfile }: { user: Member; onOpenProfile: (id
       setEdit(undefined)
     }} />}
     {user.role === 'admin' && <ZonesAdmin />}
-    {user.role === 'admin' && <StationsAdmin />}
+    {user.role === 'admin' && <StationsAdmin owner={Boolean(user.is_owner)} />}
   {user.role === 'admin' && <ShiftScheduleForm schedule={schedule} onSave={async value => {
       setSchedule(await api<ShiftSchedule>('shift/schedule', 'PATCH', value))
     }} />}

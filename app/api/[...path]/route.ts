@@ -17,7 +17,7 @@ import { profile } from '../../../lib/profiles'
 import { deliverWorkshopReport, remindShiftEnds, validWorkshopScheduler } from '../../../lib/workshop-delivery'
 import { workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
-import { addStationEntry, createStation, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, stationBoard, stationPerson, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
+import { addStationEntry, createStation, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, setStationsEnabled, stationBoard, stationPerson, stationsEnabled, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
 import { listZones, moveShift, saveZone } from '../../../lib/zones'
 import { extendShift, recordShift, setSchedule, settleShifts, shiftReport, shiftState } from '../../../lib/shifts'
 import { shiftKinds, zoneKinds, type Member, type Role } from '../../../lib/types'
@@ -119,6 +119,9 @@ async function handle(request: NextRequest, context: Context) {
     }
 
     // Станция поста: общий компьютер без Telegram. Свой ключ в cookie, доступ только к почасовому вводу.
+    if ((route === 'station/pair' || path[0] === 'station') && !await stationsEnabled(database())) {
+      throw new HttpError(404, 'Станции постов выключены.')
+    }
     if (route === 'station/pair' && method === 'POST') {
       const { code } = z.object({ code: z.string().trim().min(1).max(20) }).parse(await body(request))
       const token = await transaction(client => pairStation(client, code))
@@ -491,10 +494,25 @@ async function handle(request: NextRequest, context: Context) {
       }))
     }
 
+    if (route === 'stations/feature' && method === 'PATCH') {
+      const { enabled } = z.object({ enabled: z.boolean() }).parse(await body(request))
+      await transaction(async client => {
+        const owner = allow(await member(client, identity.id, true), 'admin')
+        if (owner.id !== process.env.PIK_ADMIN_TELEGRAM_ID) throw new HttpError(403, 'Включать станции может только владелец.')
+        await setStationsEnabled(client, owner, enabled)
+      })
+      return json({ enabled })
+    }
+
     if (route === 'stations' && method === 'GET') {
       allow(user, 'admin')
+      if (!await stationsEnabled(db)) return json({ enabled: false, stations: [], entries: [] })
       const [stations, entries] = await Promise.all([listStations(db), todayEntries(db)])
-      return json({ stations, entries })
+      return json({ enabled: true, stations, entries })
+    }
+
+    if (path[0] === 'stations' && method !== 'GET' && !await stationsEnabled(db)) {
+      throw new HttpError(403, 'Станции постов выключены. Включить их может владелец.')
     }
 
     if (route === 'stations' && method === 'POST') {
