@@ -61,7 +61,7 @@ export function Profile({ id, own, onBack, onTour }: { id: string; own: boolean;
       <h2>Журнал действий</h2>
       {loading && <p>Загружаем действия…</p>}
       {!loading && !error && data.activity.length === 0 && <p className="empty card">Действий пока нет.</p>}
-      {!loading && !error && <div className="list">{data.activity.map(item => <ProfileAction item={item} key={item.id} />)}</div>}
+      {!loading && !error && <div className="list">{groupTaps(data.activity).map(({ item, count }) => <ProfileAction item={item} count={count} key={item.id} />)}</div>}
       {(offset > 0 || data.more) && <div className="pagination">
         <button className="secondary" disabled={offset === 0 || loading} onClick={() => setOffset(Math.max(0, offset - 30))}>Предыдущие</button>
         <button className="secondary" disabled={!data.more || loading} onClick={() => setOffset(offset + 30)}>Ещё действия</button>
@@ -70,11 +70,24 @@ export function Profile({ id, own, onBack, onTour }: { id: string; own: boolean;
   </section>
 }
 
-function ProfileAction({ item }: { item: ProfileActivity }) {
+/** Подряд идущие «+1» в одну партию без серийника — одной строкой «× N», иначе журнал тонет в одинаковых карточках. */
+function groupTaps(activity: ProfileActivity[]) {
+  const groups: { item: ProfileActivity; count: number; last: ProfileActivity }[] = []
+  for (const item of activity) {
+    const group = groups.at(-1)
+    const same = group && item.kind === 'unit' && group.item.kind === 'unit' && !item.serial && !group.item.serial
+      && !item.subject && !group.item.subject && item.counterName === group.item.counterName && item.number === group.item.number
+      && Math.abs(Date.parse(group.last.at) - Date.parse(item.at)) <= 10 * 60_000
+    if (same) { group.count++; group.last = item } else groups.push({ item, count: 1, last: item })
+  }
+  return groups
+}
+
+function ProfileAction({ item, count = 1 }: { item: ProfileActivity; count?: number }) {
   const { before, after } = item
   return <article className="list-row card profile-action">
     <div>
-      <b>{activityTitle[item.kind]}</b>
+      <b>{activityTitle[item.kind]}{count > 1 && <span className="profile-action-count"> × {count}</span>}</b>
       {item.counterName && <small>{item.counterName}{item.mode === 'batch' ? ` · Партия №${item.number}` : ''}{item.label ? ` · ${item.label}` : ''}</small>}
       {item.deleted && <small>Партия удалена</small>}
       {item.serial && <small>Серийный номер · {item.serial}</small>}

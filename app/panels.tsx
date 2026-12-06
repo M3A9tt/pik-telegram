@@ -466,6 +466,16 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
     if (!canSeeWorkshop && view === 'workshop') { setView('count'); return }
     try { localStorage.setItem(viewKey, view) } catch {}
   }, [canSeeWorkshop, view, viewKey])
+  // Лента вкладок шире экрана телефона: выбранную вкладку докручиваем в видимую часть.
+  const switchRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const strip = switchRef.current
+    const active = strip?.querySelector<HTMLElement>('[aria-pressed="true"]')
+    if (!strip || !active) return
+    const box = strip.getBoundingClientRect(), tab = active.getBoundingClientRect()
+    if (tab.left < box.left || tab.right > box.right)
+      strip.scrollBy({ left: tab.left - box.left - (box.width - tab.width) / 2, behavior: 'smooth' })
+  }, [view])
   const [counter, setCounter] = useState(initialCounter ?? '')
   const [actor, setActor] = useState('')
   const [repairZone, setRepairZone] = useState('')
@@ -586,7 +596,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       <span><b>Цех</b><small>Выпуск, брак, позиции и смены</small></span>
       <ChevronRight className="workshop-entry-arrow" size={18} />
     </button>}
-    <div className="summary-switch" role="group" aria-label="Вид сводки">
+    <div className="summary-switch" role="group" aria-label="Вид сводки" ref={switchRef}>
       <button className="secondary" aria-pressed={view === 'count'} onClick={() => { setView('count'); setOffset(0) }}>Подсчёт и партии</button>
       <button className="secondary" aria-pressed={view === 'batch-total'} onClick={() => { setView('batch-total'); setOffset(0) }}>Итоги партий</button>
       <button className="secondary" aria-pressed={view === 'defects'} onClick={() => { setView('defects'); setOffset(0) }}>Отчёт о браке</button>
