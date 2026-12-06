@@ -15,8 +15,6 @@ function dateTime(at: string) {
   return new Date(at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
 }
 
-type Theme = 'auto' | 'light' | 'dark'
-const themeNames: Record<Theme, string> = { auto: 'Как в Telegram', light: 'Светлая', dark: 'Тёмная' }
 const repairLabels: Record<RepairStatus, [string, string]> = {
   new: ['Ждёт решения', 'wait'], repair: ['На ремонте', 'repair'], inspection: ['На ремонте', 'repair'],
   good: ['Годен после ремонта', 'good'], scrapped: ['Списан', 'off'],
@@ -54,9 +52,7 @@ export function Profile({ id, own, onBack, onTour, onJournal, rejected = 0 }: {
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   const [now, setNow] = useState(() => Date.now())
-  const [theme, setTheme] = useState<Theme>(() => {
-    try { const saved = localStorage.getItem('pik-theme'); return saved === 'light' || saved === 'dark' ? saved : 'auto' } catch { return 'auto' }
-  })
+
   useEffect(() => {
     let active = true
     setLoading(true)
@@ -75,12 +71,6 @@ export function Profile({ id, own, onBack, onTour, onJournal, rejected = 0 }: {
     return () => window.clearInterval(timer)
   }, [])
 
-  const switchTheme = () => {
-    const next: Theme = theme === 'auto' ? 'light' : theme === 'light' ? 'dark' : 'auto'
-    setTheme(next)
-    try { if (next === 'auto') localStorage.removeItem('pik-theme'); else localStorage.setItem('pik-theme', next) } catch {}
-    document.documentElement.dataset.theme = next === 'auto' ? (window.Telegram?.WebApp?.colorScheme === 'dark' ? 'dark' : 'light') : next
-  }
 
   const day = data?.day
   const made = day ? day.good + day.setsGood : 0
@@ -182,9 +172,6 @@ export function Profile({ id, own, onBack, onTour, onJournal, rejected = 0 }: {
         {onJournal && <button type="button" className="profile-row" onClick={onJournal}>
           <b>Несохранённые действия</b><span className={rejected ? 'profile-warn' : 'profile-ok'}>{rejected ? `новых: ${rejected}` : 'новых нет'}</span>
         </button>}
-        <button type="button" className="profile-row" onClick={switchTheme} aria-label={`Тема: ${themeNames[theme]}`}>
-          <b>Тема</b><span className="profile-muted">{themeNames[theme]}</span>
-        </button>
         {onTour && <button type="button" className="profile-row" onClick={onTour}>
           <b>Пройти обучение заново</b><ChevronRight size={18} aria-hidden />
         </button>}

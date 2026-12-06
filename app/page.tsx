@@ -139,20 +139,8 @@ export default function Home() {
     }
   }, [refresh])
 
-  // Тема: «Маркировка» (светлая) или «Прибор» (тёмная) — как в Telegram, если человек не закрепил свою.
-  useEffect(() => {
-    const app = window.Telegram?.WebApp
-    const apply = () => {
-      let saved: string | null = null
-      try { saved = localStorage.getItem('pik-theme') } catch {}
-      const theme = saved === 'light' || saved === 'dark' ? saved
-        : app?.colorScheme ?? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-      document.documentElement.dataset.theme = theme
-    }
-    apply()
-    app?.onEvent?.('themeChanged', apply)
-    return () => app?.offEvent?.('themeChanged', apply)
-  }, [loadTelegramSdk])
+  // Одна тема — светлая «Маркировка», независимо от темы Telegram.
+  useEffect(() => { document.documentElement.dataset.theme = 'light' }, [])
 
   useEffect(() => {
     const notice = document.getElementById('pik-startup-help')
@@ -608,10 +596,6 @@ export default function Home() {
     {tour && user && <Tour role={user.role} user={user.id} required={tour === 'required'} onClose={() => setTour(undefined)} />}
     {loadTelegramSdk && <Script src="https://telegram.org/js/telegram-web-app.js" strategy="afterInteractive" onReady={() => {
       const readyData = telegramLaunchData()
-      const scheme = window.Telegram?.WebApp?.colorScheme
-      let saved: string | null = null
-      try { saved = localStorage.getItem('pik-theme') } catch {}
-      if (scheme && saved !== 'light' && saved !== 'dark') document.documentElement.dataset.theme = scheme
       if (readyData && readyData !== launchData.current) void connect()
       else notifyTelegramReady(readyData)
     }} />}
