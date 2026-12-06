@@ -20,6 +20,7 @@ import { deliverWorkshopReport, receivesWorkshop, remindShiftEnds, telegramSend,
 import { reportZone, workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
 import { addStationEntry, createStation, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, setStationsEnabled, stationBoard, stationPerson, stationsEnabled, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
+import { boardLink, closeBoard, openBoard, publicBoard } from '../../../lib/station-board'
 import { listZones, moveShift, saveZone } from '../../../lib/zones'
 import { alertDefects } from '../../../lib/defect-alerts'
 import { attendance, attendanceText, markAttendance } from '../../../lib/attendance'
@@ -158,6 +159,12 @@ async function handle(request: NextRequest, context: Context) {
         httpOnly: true, path: '/', maxAge: stationCookieAge, sameSite: 'lax', secure: process.env.PIK_LOCAL_HTTP !== '1',
       })
       return response
+    }
+
+    // Таблица станций по ссылке: только чтение, открывает администратор.
+    if (path[0] === 'board' && path.length === 2 && method === 'GET') {
+      if (!await stationsEnabled(database())) throw new HttpError(404, 'Ссылка на таблицу отключена или устарела. Попросите у администратора новую.')
+      return json(await publicBoard(database(), path[1], request.nextUrl.searchParams.get('day')))
     }
 
     if (path[0] === 'station') {
@@ -727,6 +734,23 @@ async function handle(request: NextRequest, context: Context) {
 
     if (path[0] === 'stations' && method !== 'GET' && !await stationsEnabled(db)) {
       throw new HttpError(403, 'Станции постов выключены. Включить их может владелец.')
+    }
+
+    if (route === 'stations/board' && method === 'GET') {
+      allow(user, 'admin')
+      return json({ link: await boardLink(db) })
+    }
+
+    if (route === 'stations/board' && method === 'POST') {
+      return json({ link: await transaction(async client => openBoard(client, allow(await member(client, identity.id, true), 'admin'))) }, 201)
+    }
+
+    if (route === 'stations/board' && method === 'DELETE') {
+      await transaction(async client => {
+        allow(await member(client, identity.id, true), 'admin')
+        await closeBoard(client)
+      })
+      return json({ link: null })
     }
 
     if (route === 'stations' && method === 'POST') {
