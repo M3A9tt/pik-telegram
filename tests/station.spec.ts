@@ -99,7 +99,7 @@ test('таблица станций по ссылке: открывает адм
   expect((await request.post('/api/counters', { data: { name: counterName, target: null, mode: 'piece', zoneId: 'blanks' } })).ok()).toBeTruthy()
   expect((await request.patch('/api/stations/feature', { data: { enabled: true } })).ok()).toBeTruthy()
   const { id: stationId } = await (await request.post('/api/stations', { data: { name: 'ПК для ссылки', zoneId: 'blanks' } })).json()
-  const { code } = await (await request.post(`/api/stations/${stationId}/code`)).json()
+  const { code } = await (await request.post(`/api/stations/${stationId}/code`, { data: {} })).json()
   const station = await browser.newContext()
   expect((await station.request.post('/api/station/pair', { data: { code } })).ok()).toBeTruthy()
   const members = await (await request.get('/api/members')).json()
@@ -111,9 +111,9 @@ test('таблица станций по ссылке: открывает адм
   expect(saved.status(), await saved.text()).toBe(201)
 
   // Пока администратор не открыл доступ, ссылки нет.
-  await request.delete('/api/stations/board')
+  await request.delete('/api/stations/board', { data: {} })
   expect((await (await request.get('/api/stations/board')).json()).link).toBeNull()
-  const { link } = await (await request.post('/api/stations/board')).json()
+  const { link } = await (await request.post('/api/stations/board', { data: {} })).json()
   expect(link.token).toMatch(/^[A-Za-z0-9_-]{24}$/)
 
   const guest = await browser.newContext()
@@ -146,10 +146,10 @@ test('таблица станций по ссылке: открывает адм
   expect((await guest.request.get(`/api/board/${link.token}`)).ok()).toBeTruthy()
 
   // Новая ссылка отключает прежнюю, «Закрыть доступ» — все.
-  const { link: renewed } = await (await request.post('/api/stations/board')).json()
+  const { link: renewed } = await (await request.post('/api/stations/board', { data: {} })).json()
   expect((await guest.request.get(`/api/board/${link.token}`)).status()).toBe(404)
   expect((await guest.request.get(`/api/board/${renewed.token}`)).ok()).toBeTruthy()
-  expect((await request.delete('/api/stations/board')).ok()).toBeTruthy()
+  expect((await request.delete('/api/stations/board', { data: {} })).ok()).toBeTruthy()
   expect((await guest.request.get(`/api/board/${renewed.token}`)).status()).toBe(404)
   await page.goto(`/board/${renewed.token}`)
   await expect(page.getByRole('heading', { name: 'Ссылка не работает' })).toBeVisible()
