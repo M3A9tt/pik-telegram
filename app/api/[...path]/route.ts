@@ -19,7 +19,7 @@ import { profile } from '../../../lib/profiles'
 import { deliverWorkshopReport, receivesWorkshop, remindShiftEnds, telegramSend, validWorkshopScheduler } from '../../../lib/workshop-delivery'
 import { reportZone, workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
-import { addStationEntry, createStation, importStationNumbers, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, setStationsEnabled, stationBoard, stationPerson, stationsEnabled, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
+import { addStationCounter, addStationEntry, createStation, importStationNumbers, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, setStationsEnabled, stationBoard, stationPerson, stationsEnabled, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
 import { boardLink, closeBoard, openBoard, publicBoard } from '../../../lib/station-board'
 import { listZones, moveShift, saveZone } from '../../../lib/zones'
 import { alertDefects } from '../../../lib/defect-alerts'
@@ -181,6 +181,11 @@ async function handle(request: NextRequest, context: Context) {
           .parse(await body(request))
         const person = await transaction(client => addStationEntry(client, station, input))
         return json({ ...await stationBoard(database(), station), person: person.name }, 201)
+      }
+      if (route === 'station/counters' && method === 'POST') {
+        const input = z.object({ number: z.number().int().min(1).max(9_999_999), name: text, zoneId: z.string().min(1).max(60).nullish() }).parse(await body(request))
+        const counter = await transaction(client => addStationCounter(client, station, input))
+        return json({ ...await stationBoard(database(), station), counter }, 201)
       }
       if (path[1] === 'people' && path.length === 3 && method === 'GET') {
         const person = await stationPerson(database(), z.coerce.number().int().min(1).max(9_999_999).parse(path[2]))

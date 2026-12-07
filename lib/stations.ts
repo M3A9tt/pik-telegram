@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
+import { createCounters } from './bulk'
 import { HttpError } from './db'
 import type { Member } from './types'
 
@@ -114,11 +115,12 @@ export async function todayEntries(db: Pool | PoolClient) {
 }
 
 export async function stationBoard(db: Pool | PoolClient, station: Station) {
-  const [counters, entries] = await Promise.all([
-    db.query<{ id: string; name: string }>(`SELECT id, name FROM counters WHERE ($1::text IS NULL OR zone_id = $1) ORDER BY name, id`, [station.zoneId]),
+  const [counters, entries, zones] = await Promise.all([
+    db.query<{ id: string; name: string; zoneId: string | null }>(`SELECT id, name, zone_id AS "zoneId" FROM counters WHERE ($1::text IS NULL OR zone_id = $1) ORDER BY name, id`, [station.zoneId]),
     db.query<StationEntry>(entriesQuery('AND e.station_id = $1'), [station.id]),
+    db.query<{ id: string; name: string }>('SELECT id, name FROM zones WHERE NOT archived ORDER BY position, id'),
   ])
-  return { station, counters: counters.rows, entries: entries.rows }
+  return { station, counters: counters.rows, entries: entries.rows, zones: zones.rows }
 }
 
 export async function addStationEntry(db: PoolClient, station: Station, input: {
@@ -258,4 +260,24 @@ export async function importStationNumbers(db: PoolClient, text: string, apply: 
   }
   result.applied = true
   return result
+}
+
+/**
+ * Новый счётчик прямо со станции: подписывается номером сотрудника и встаёт в место, где сотрудник работает.
+ * Станция с позицией ставит его в свою позицию; станция «весь цех» требует выбрать место.
+ * Поштучный, без нормы и партий: станция вносит итог за час. Наблюдатель счётчики не создаёт, как и в мини-приложении.
+ */
+export async function addStationCounter(db: PoolClient, station: Station, input: { number: number; name: string; zoneId?: string | null }) {
+  const zoneId = station.zoneId ?? input.zoneId ?? null
+  if (!zoneId) throw new HttpError(400, 'Выберите место, где вы работаете.')
+  if (!(await db.query('SELECT 1 FROM zones WHERE id=$1 AND NOT archived', [zoneId])).rowCount) throw new HttpError(400, 'Такого места нет.')
+  const { rows: [person] } = await db.query<Member>('SELECT * FROM members WHERE station_number=$1 AND active', [input.number])
+  if (!person) throw new HttpError(400, `Номер ${input.number} не найден. Проверьте номер или спросите у администратора.`)
+  if (person.role === 'viewer') throw new HttpError(403, 'Наблюдатель не создаёт счётчики. Попросите мастера.')
+  const duplicate = await db.query(`SELECT 1 FROM counters WHERE lower(name)=lower($1) AND zone_id=$2`, [input.name, zoneId])
+  if (duplicate.rowCount) throw new HttpError(409, `Счётчик «${input.name}» уже есть в этом месте.`)
+
+  const [counter] = await createCounters(db, person, [input.name], 'piece', null)
+  await db.query('UPDATE counters SET zone_id=$2 WHERE id=$1', [counter.id, zoneId])
+  return { id: counter.id, name: counter.name, person: person.name, zoneId }
 }
