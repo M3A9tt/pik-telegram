@@ -1,5 +1,5 @@
 /**
- * Вклад в подсчёт: нажатия, брак, закрытия и правки, с автором и временем (source_at).
+ * Вклад в подсчёт: нажатия, брак, закрытия, правки и записи станций, с автором и временем (source_at).
  * Запросы подставляют scoped_batches — партии, которые входят в итог.
  *
  * since — SQL-выражение нижней границы периода. Если задано, события отбираются по индексу recorded_at
@@ -22,6 +22,13 @@ export function contributionsSql(since?: string) {
   FROM count_correction_entries e JOIN count_corrections c ON c.id = e.correction_id
   JOIN scoped_batches b ON b.id = c.batch_id
   ${since ? `WHERE e.source_at >= ${since}` : ''}
+  UNION ALL
+  -- Почасовые записи станций постов: тот же выпуск счётчика, внесённый готовым числом за час.
+  -- Партий у них нет, поэтому batch_closed пустой: в «Итоги партий» они не попадают.
+  SELECT s.counter_id, c.mode, NULL::boolean, s.member_id, s.hour_start, s.good, s.defects, 0, true
+  FROM station_entries s JOIN counters c ON c.id = s.counter_id
+  WHERE s.removed_at IS NULL AND s.counter_id IN (SELECT counter_id FROM scoped_batches)
+  ${since ? `AND s.hour_start >= ${since}` : ''}
 `
 }
 

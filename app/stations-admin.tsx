@@ -75,7 +75,7 @@ export function StationsAdmin({ owner }: { owner: boolean }) {
     <h2>Станции постов · черновик</h2>
     {owner && <button type="button" className="secondary" disabled={busy} onClick={() => void toggle(false)}>Выключить станции постов</button>}
     <p className="edit-hint">Общий компьютер без Telegram, например в чистой зоне. Ответственные раз в час вносят, сколько сделано,
-      и при необходимости причину просадки. Эти записи пока не входят в общую сводку.</p>
+      и при необходимости причину просадки. Записи входят в «Цех», сводку и рассылку как выпуск счётчика поста.</p>
     <form className="card form" onSubmit={event => {
       event.preventDefault()
       const form = event.currentTarget

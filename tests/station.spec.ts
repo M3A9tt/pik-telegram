@@ -110,6 +110,18 @@ test('таблица станций по ссылке: открывает адм
   })
   expect(saved.status(), await saved.text()).toBe(201)
 
+  // Запись станции — тот же выпуск в мини-приложении: сводка счётчика и «Цех» по позиции.
+  const from = new Date(Date.now() - 2 * 3_600_000).toISOString(), to = new Date(Date.now() + 60_000).toISOString()
+  const summary = await (await request.get(`/api/summary?counter=${counter.id}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)).json()
+  expect(summary.good).toBe(64)
+  expect(summary.defects).toBe(3)
+  const workshop = await (await request.get(`/api/summary/workshop?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)).json()
+  expect(workshop.counters.find((item: { id: string }) => item.id === counter.id)).toMatchObject({ good: 64, defects: 3 })
+  const blanks = workshop.zones.find((zone: { id: string }) => zone.id === 'blanks')
+  expect(blanks.station).toBe(true)
+  expect(blanks.stationAt).toBeTruthy()
+  expect(blanks.good).toBeGreaterThanOrEqual(64)
+
   // Пока администратор не открыл доступ, ссылки нет.
   await request.delete('/api/stations/board', { data: {} })
   expect((await (await request.get('/api/stations/board')).json()).link).toBeNull()

@@ -4,7 +4,7 @@ import { HttpError } from './db'
 import type { Member } from './types'
 
 // Станция поста — черновик: общий компьютер без Telegram, на котором ответственные
-// раз в час вносят, сколько сделано. Записи лежат в station_entries и в общую сводку не входят.
+// раз в час вносят, сколько сделано. Записи лежат в station_entries и входят в сводку через count-contributions.ts.
 
 export const stationCookie = 'pik_station'
 export const stationCookieAge = 400 * 24 * 60 * 60
