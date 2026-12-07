@@ -760,6 +760,8 @@ button.profile-row { min-height: 52px; }
 .lunch-report details { border-top: 1px solid var(--line); padding-top: 8px; }
 .lunch-report summary { font-weight: 700; cursor: pointer; }
 .lunch-report ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 2px; }
+/* Во весь экран Telegram рисует свои кнопки поверх приложения: шапка опускается под них (переменные задаёт telegram-web-app.js). */
+.header { padding-top: calc(12px + max(env(safe-area-inset-top), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px)); }
 
 /* ——— Нижняя панель: значок в жёлтой «капсуле», подпись под ним, белая полка с чёрной кромкой ——— */
 .dock { background: var(--surface) !important; box-shadow: inset 0 var(--stroke) var(--line) !important; }

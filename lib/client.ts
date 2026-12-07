@@ -7,11 +7,7 @@ declare global {
     TelegramWebviewProxy?: { postEvent: (event: string, data: string) => void }
     Telegram?: { WebApp?: {
       initData: string
-      platform?: string
       colorScheme?: 'light' | 'dark'
-      isVersionAtLeast?: (version: string) => boolean
-      isFullscreen?: boolean
-      requestFullscreen?: () => void
       disableVerticalSwipes?: () => void
       addToHomeScreen?: () => void
       checkHomeScreenStatus?: (callback: (status: HomeScreenStatus) => void) => void
@@ -19,6 +15,11 @@ declare global {
       offEvent?: (event: string, handler: () => void) => void
       ready: () => void
       expand: () => void
+      platform?: string
+      isFullscreen?: boolean
+      isVersionAtLeast?: (version: string) => boolean
+      requestFullscreen?: () => void
+      exitFullscreen?: () => void
       openLink?: (url: string, options?: { try_instant_view?: boolean }) => void
       enableClosingConfirmation?: () => void
       disableClosingConfirmation?: () => void
@@ -50,7 +51,8 @@ export function notifyTelegramReady(initData: string) {
     if (webApp) {
       webApp.ready()
       webApp.expand()
-      enterAppMode(webApp)
+      keepOpenOnSwipe(webApp)
+      startFullscreen()
     } else if (initData) {
       window.TelegramWebviewProxy?.postEvent('web_app_ready', JSON.stringify(''))
     }
@@ -65,14 +67,44 @@ export function telegramPhoneApp(webApp = window.Telegram?.WebApp) {
   return phone && webApp?.isVersionAtLeast?.('8.0') ? webApp : undefined
 }
 
-/** На телефоне «Пик» открывается на весь экран, а случайный свайп вниз при прокрутке не сворачивает его. */
-function enterAppMode(webApp: TelegramWebApp) {
+/** На телефоне случайный свайп вниз при прокрутке больше не сворачивает «Пик». */
+function keepOpenOnSwipe(webApp: TelegramWebApp) {
+  try { telegramPhoneApp(webApp)?.disableVerticalSwipes?.() } catch { /* необязательно */ }
+}
+
+// Полноэкранный режим Telegram (Bot API 8.0+). На компьютере и на телефоне «Пик» сразу разворачивается
+// во весь экран (на телефоне пропадает шапка Telegram), пока человек сам не выключит это в профиле.
+const fullscreenPlatforms = new Set(['tdesktop', 'macos', 'weba', 'webk', 'web', 'unigram', 'android', 'ios'])
+const fullscreenKey = 'pik-fullscreen'
+
+export function fullscreenSupported() {
+  const webApp = window.Telegram?.WebApp
+  return Boolean(webApp?.requestFullscreen && webApp.isVersionAtLeast?.('8.0'))
+}
+
+export function fullscreenPreferred() {
+  const saved = localStorage.getItem(fullscreenKey)
+  if (saved) return saved === 'on'
+  return fullscreenPlatforms.has(window.Telegram?.WebApp?.platform ?? '')
+}
+
+export function setFullscreen(on: boolean) {
+  const webApp = window.Telegram?.WebApp
+  if (!webApp || !fullscreenSupported()) return
+  localStorage.setItem(fullscreenKey, on ? 'on' : 'off')
   try {
-    const phone = telegramPhoneApp(webApp)
-    if (!phone) return
-    phone.disableVerticalSwipes?.()
-    if (!phone.isFullscreen) phone.requestFullscreen?.()
-  } catch { /* Полный экран — удобство, без него «Пик» работает как раньше. */ }
+    if (on && !webApp.isFullscreen) webApp.requestFullscreen?.()
+    if (!on && webApp.isFullscreen) webApp.exitFullscreen?.()
+  } catch { /* Старый Telegram просто останется в обычном окне. */ }
+}
+
+function startFullscreen() {
+  if (!fullscreenSupported() || !fullscreenPreferred()) return
+  const webApp = window.Telegram!.WebApp!
+  const request = () => { try { if (!webApp.isFullscreen && fullscreenPreferred()) webApp.requestFullscreen?.() } catch { /* необязательно */ } }
+  request()
+  // Если Telegram ждёт действия человека, развернёмся по первому нажатию.
+  window.addEventListener('pointerdown', request, { once: true })
 }
 
 export class ApiError extends Error {
