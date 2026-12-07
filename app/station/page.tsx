@@ -9,7 +9,7 @@ import './station.css'
 // Станция поста (черновик). Общий компьютер без Telegram: раз в час ответственный вносит,
 // сколько сделано, и при необходимости коротко пишет причину просадки.
 
-type Board = { station: Station; counters: { id: string; name: string }[]; entries: StationEntry[] }
+type Board = { station: Station; counters: { id: string; name: string; zoneId?: string | null }[]; entries: StationEntry[]; zones?: { id: string; name: string }[] }
 
 const hourMs = 60 * 60 * 1000
 
@@ -44,6 +44,9 @@ export default function StationPage() {
   const [tab, setTab] = useState<'entry' | 'table'>('entry')
   const [number, setNumber] = useState('')
   const [person, setPerson] = useState<{ number: string; name?: string; missing?: boolean }>()
+  const [adding, setAdding] = useState(false)
+  const [newName, setNewName] = useState('')
+  const [newZone, setNewZone] = useState('')
   const lastActivity = useRef(Date.now())
 
   const load = useCallback(async () => {
@@ -177,6 +180,35 @@ export default function StationPage() {
     }
   }
 
+  async function addCounter() {
+    const name = newName.trim()
+    if (busy) return
+    if (!known) {
+      setError(number ? 'Такого номера нет. Проверьте свой номер.' : 'Сначала введите свой номер.')
+      numberInput.current?.focus()
+      return
+    }
+    if (!name) { setError('Введите название счётчика.'); return }
+    const zoneId = board?.station.zoneId ?? newZone
+    if (!zoneId) { setError('Выберите место, где вы работаете.'); return }
+    setBusy(true)
+    setError('')
+    try {
+      const result = await api<Board & { counter: { id: string; name: string } }>('station/counters', 'POST', { number: Number(number), name, zoneId })
+      setBoard(result)
+      setCounterId(result.counter.id)
+      setAdding(false)
+      setNewName('')
+      lastActivity.current = Date.now()
+      setNotice(`Новый счётчик «${result.counter.name}» открыт. Можно записывать.`)
+      goodInput.current?.focus()
+    } catch (problem) {
+      setError(text(problem))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function remove(entry: StationEntry) {
     setBusy(true)
     setError('')
@@ -230,7 +262,7 @@ export default function StationPage() {
     </main> : <main className="station-main">
       <form className="station-card station-form" onSubmit={submit} aria-label="Почасовой ввод">
         <h1>Сколько сделано за час</h1>
-        {counters.length === 0 && <p>У позиции этой станции пока нет счётчиков. Попросите администратора создать их и указать позицию.</p>}
+        {counters.length === 0 && <p>У позиции этой станции пока нет счётчиков. Введите свой номер и нажмите «+ Новый счётчик».</p>}
         <div className="station-person">
           <label>Ваш номер
             <input ref={numberInput} type="number" inputMode="numeric" min={1} autoFocus autoComplete="off" placeholder="Номер с обедов, например 42"
@@ -243,7 +275,25 @@ export default function StationPage() {
         <div className="station-tiles" role="radiogroup" aria-label="Что считаем">
           {counters.map(counter => <button key={counter.id} type="button" role="radio" aria-checked={selected?.id === counter.id}
             onClick={() => { setCounterId(counter.id); goodInput.current?.focus() }}>{counter.name}</button>)}
+          {!adding && <button type="button" className="station-add" onClick={() => { setAdding(true); setError(''); lastActivity.current = Date.now() }}>+ Новый счётчик</button>}
         </div>
+        {adding && <div className="station-new">
+          <label>Название нового счётчика
+            <input autoFocus maxLength={80} autoComplete="off" placeholder="Например: Рамка 120" value={newName}
+              onChange={event => { setNewName(event.target.value); lastActivity.current = Date.now() }}
+              onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void addCounter() } }} />
+          </label>
+          {board?.station.zoneId
+            ? <p className="station-place">Место: <b>{board.station.zoneName}</b></p>
+            : <label>Где вы работаете
+              <select value={newZone} onChange={event => { setNewZone(event.target.value); lastActivity.current = Date.now() }}>
+                <option value="">Выберите место</option>
+                {(board?.zones ?? []).map(zone => <option key={zone.id} value={zone.id}>{zone.name}</option>)}
+              </select>
+            </label>}
+          <button type="button" className="station-primary" disabled={busy} onClick={() => void addCounter()}>Создать</button>
+          <button type="button" onClick={() => { setAdding(false); setNewName('') }}>Отмена</button>
+        </div>}
         <label>Час
           <select value={chosenHour} onChange={event => setHour(Number(event.target.value))}>
             {hours.map(start => <option key={start} value={start}>{hourLabel(start)}{start === hours[0] ? ' (сейчас)' : ''}</option>)}

@@ -70,11 +70,43 @@ test('станция поста: привязка по коду, почасов�
   expect(report.entries.some((entry: { counterName: string; good: number; note: string; memberNumber: number }) =>
     entry.counterName === counterName && entry.good === 120 && entry.note === 'стоял пресс 40 мин' && entry.memberNumber === admin.station_number)).toBeTruthy()
 
+  // Новый счётчик прямо со станции: по номеру сотрудника, сразу в позицию станции.
+  const fresh = `Рамка ${randomUUID().slice(0, 6)}`
+  await page.getByRole('button', { name: '+ Новый счётчик' }).click()
+  await page.getByLabel('Название нового счётчика').fill(fresh)
+  await page.getByRole('button', { name: 'Создать' }).click()
+  await expect(page.getByRole('status')).toContainText(`Новый счётчик «${fresh}» открыт`)
+  await expect(page.getByRole('radio', { name: fresh })).toHaveAttribute('aria-checked', 'true')
+  // Станция видит только счётчики своей позиции, значит новый лёг в «blanks».
+  expect((await (await station.request.get('/api/station')).json()).counters.some((item: { name: string }) => item.name === fresh)).toBeTruthy()
+  expect((await station.request.post('/api/station/counters', { data: { number: admin.station_number, name: fresh.toUpperCase() } })).status()).toBe(409)
+  expect((await station.request.post('/api/station/counters', { data: { number: 9999999, name: 'Чужой' } })).status()).toBe(400)
+  expect((await browser.newContext().then(other => other.request.post('/api/station/counters', { data: { number: admin.station_number, name: 'Без станции' } }))).status()).toBe(401)
+
+  // Станция «весь цех» спрашивает место сотрудника.
+  const wide = await (await request.post('/api/stations', { data: { name: 'ПК мастера', zoneId: null } })).json()
+  const wideCode = (await (await request.post(`/api/stations/${wide.id}/code`, { data: {} })).json()).code
+  const widePage = await (await browser.newContext()).newPage()
+  await widePage.goto(`/station?code=${wideCode}`)
+  await widePage.getByLabel('Ваш номер').fill(String(admin.station_number))
+  await expect(widePage.getByRole('button', { name: 'Не я' })).toBeVisible()
+  await widePage.getByRole('button', { name: '+ Новый счётчик' }).click()
+  await widePage.getByLabel('Название нового счётчика').fill(`${fresh} БК`)
+  await widePage.getByRole('button', { name: 'Создать' }).click()
+  await expect(widePage.locator('.station-error')).toContainText('Выберите место')
+  await widePage.getByLabel('Где вы работаете').selectOption({ label: 'Большой конвейер' })
+  await widePage.getByRole('button', { name: 'Создать' }).click()
+  await expect(widePage.getByRole('status')).toContainText(`Новый счётчик «${fresh} БК» открыт`)
+  const wideBoard = await (await widePage.context().request.get('/api/station')).json()
+  expect(wideBoard.counters.find((item: { name: string }) => item.name === `${fresh} БК`).zoneId).toBe('big')
+  await widePage.context().close()
+  expect((await request.delete(`/api/stations/${wide.id}`, { data: {} })).ok()).toBeTruthy()
+
   // Код одноразовый, а будущие часы не принимаются.
   expect((await browser.newContext().then(other => other.request.post('/api/station/pair', { data: { code: pairing.code } }))).status()).toBe(400)
   const board = await (await station.request.get('/api/station')).json()
   const future = await station.request.post('/api/station/entries', {
-    data: { id: randomUUID(), number: admin.station_number, counterId: board.counters[0].id, hourStart: Date.now() + 3 * 60 * 60 * 1000, good: 5, defects: 0, note: '' },
+    data: { id: randomUUID(), number: admin.station_number, counterId: board.counters.find((item: { name: string; id: string }) => item.name === counterName).id, hourStart: Date.now() + 3 * 60 * 60 * 1000, good: 5, defects: 0, note: '' },
   })
   expect(future.status()).toBe(400)
 

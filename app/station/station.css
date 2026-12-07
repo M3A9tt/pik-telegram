@@ -37,3 +37,11 @@
 .station-person { margin-bottom: 4px; }
 .station-who { display: flex; align-items: center; gap: 14px; margin: -8px 0 16px; font-size: 22px; color: var(--good); }
 .station-who button { padding: 6px 14px; font-size: 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink); }
+.station-tiles .station-add { background: transparent; border-style: dashed; color: var(--ink); font-weight: 700; }
+.station-new { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: -4px 0 16px; }
+.station-new label { flex: 1 1 40%; min-width: 220px; margin: 0; }
+.station-new button { min-height: 56px; padding: 0 20px; }
+.station-new button:not(.station-primary) { border: var(--stroke) solid var(--line); border-radius: var(--radius-md); background: var(--surface-2); color: var(--ink); font-weight: 700; }
+.station-new .station-primary { width: auto; min-height: 56px; font-size: 18px; }
+.station-new label:has(select) { flex: 1 1 40%; }
+.station-place { margin: 0; min-height: 56px; display: flex; align-items: center; font-size: 18px; }
