@@ -839,7 +839,12 @@ nav button[aria-current]:active .nav-icon { background: var(--accent); filter: b
   .icon-button, .workshop .workshop-back, .serial-search button { width: 52px; height: 52px; }
   input, select { min-height: 48px; }
 }
-.lunch-pick ul { list-style: none; padding-left: 0; gap: 8px; }
-.lunch-pick li { display: grid; gap: 4px; }
-.lunch-pick li small { color: var(--muted); }
-.lunch-pick select { width: 100%; min-height: 44px; }
+/* Карточки-формы в настройках без собственных отступов прилипали к рамке. */
+.card.form { padding: 14px; }
+.lunch-report > p { margin: 0; }
+.lunch-pick ul { list-style: none; padding-left: 0; gap: 0; }
+.lunch-pick li { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line-soft, #e4e1d8); }
+.lunch-pick li:first-child { border-top: 0; }
+.lunch-pick li > span { font-weight: 700; }
+.lunch-pick li small { color: var(--muted); font-weight: 500; }
+.lunch-pick select { width: 100%; min-height: 44px; font-size: 15px; padding: 6px 10px; }

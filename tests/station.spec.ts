@@ -244,6 +244,11 @@ test('номера с обедов: чат обедов как есть, све�
   const preferred = await (await request.post('/api/stations/numbers', { data: { text: chat.replace('Номеркин (4242)', 'Номеркин (1042)') + '\nНомеркин (42)' } })).json()
   expect(preferred.matched.find((item: { name: string }) => item.name === 'Номеркин Олег').number).toBe(1042)
   expect(preferred.invalid).toEqual([])
+  // Номер первым тоже читается: «4243: Обедова Анна», «4242 Номеркин». Количество еды («2 Котлеты») — нет.
+  const reversed = await (await request.post('/api/stations/numbers', { data: { text: '4243: Обедова Анна\n4242 Номеркин\n2 Котлеты' } })).json()
+  expect(reversed.matched.map((item: { name: string; number: number }) => [item.name, item.number]).sort())
+    .toEqual([['Номеркин Олег', 4242], ['Обедова Анна', 4243]])
+  expect(reversed.missing).toEqual([])
   const check = await (await request.post('/api/stations/numbers', { data: { text: chat } })).json()
   expect(check.applied).toBe(false)
   expect(check.matched.map((item: { name: string; number: number }) => [item.name, item.number]).sort())

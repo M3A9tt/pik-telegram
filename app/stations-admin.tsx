@@ -202,7 +202,7 @@ function LunchNumbers({ onSaved }: { onSaved: () => Promise<void> | void }) {
       <textarea rows={6} value={text} onChange={event => { setText(event.target.value); setResult(undefined); setPicks({}) }}
         placeholder={'Вставьте чат заказа обедов целиком, например:\nИванов (42) гречка, котлета 390р\nПетров 1015 плов'} />
     </label>
-    <p className="edit-hint">«Пик» возьмёт строки, где сначала фамилия, потом номер: «Иванов (42)», «Петров 1015», «Сидоров №84», «98. Смирнова». Еда и цены не мешают.</p>
+    <p className="edit-hint">«Пик» возьмёт строки с фамилией и номером в любом порядке: «Иванов (42)», «Петров 1015», «Сидоров №84», «98. Смирнова», «1013: Зеленин Иван». Еда и цены не мешают.</p>
     <label className="check"><input type="checkbox" checked={onlyOurs} onChange={event => { setOnlyOurs(event.target.checked); setResult(undefined) }} />
       Только наши номера (1000–1099)</label>
     <button type="button" className="secondary" disabled={busy || !text.trim()} onClick={() => void check(false)}>Проверить</button>
