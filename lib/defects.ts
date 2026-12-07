@@ -4,7 +4,7 @@ import { editItemSerial } from './item-serials'
 import type { DefectReport, DefectTicket, DefectTicketEdit, DefectValues, Member } from './types'
 import { manager } from './types'
 
-type Filters = { counter?: string; defectBatch?: string; actor?: string; from?: string; to?: string; offset: number; repairZone?: string }
+type Filters = { counter?: string; defectBatch?: string; actor?: string; from?: string; to?: string; offset: number; repairZone?: string; allDefects?: boolean }
 type Queryable = Pick<PoolClient, 'query'>
 export type Ticket = { number: string; unit: number }
 
@@ -40,7 +40,7 @@ export async function resolveTicket(db: Queryable, code: string): Promise<Ticket
   return ticket
 }
 
-async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, db: Queryable = database()) {
+async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, db: Queryable = database(), limit = 30) {
   const result = await db.query<DefectReport>(`
     WITH sources AS (
       SELECT e.id,e.defect_number,e.item_id AS source_id,e.actor,e.recorded_at AS at,
@@ -52,7 +52,7 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
       FROM count_corrections c JOIN count_correction_entries e ON e.correction_id=c.id AND e.source_id=c.id
       WHERE e.defects_delta > 0 AND c.defect_number IS NOT NULL AND ($1::bigint IS NULL OR c.defect_number=$1)
     ), reports AS (
-      SELECT d.*,m.name AS "memberName",c.name AS "counterName",b.number,b.label,b.mode,
+      SELECT d.*,m.name AS "memberName",c.name AS "counterName",c.id AS "counterId",c.zone_id AS "zoneId",b.number,b.label,b.mode,
         b.deleted_at IS NOT NULL AS "batchDeleted", spans.units
       FROM sources d JOIN batches b ON b.id=d.batch_id JOIN counters c ON c.id=b.counter_id JOIN members m ON m.id=d.actor
       CROSS JOIN LATERAL (
@@ -86,11 +86,11 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
     ), page AS (
       SELECT ranked.*,position::int AS unit
       FROM ranked CROSS JOIN LATERAL generate_series(
-        lower(units)+GREATEST(0,$8::bigint-skipped), LEAST(upper(units)-1,lower(units)+$8::bigint+30-skipped)
+        lower(units)+GREATEST(0,$8::bigint-skipped), LEAST(upper(units)-1,lower(units)+$8::bigint+$13::bigint-skipped)
       ) AS position
-      WHERE skipped < $8::bigint+31 AND skipped+upper(units)-lower(units) > $8::bigint
+      WHERE skipped < $8::bigint+$13::bigint+1 AND skipped+upper(units)-lower(units) > $8::bigint
     )
-    SELECT page.id,page.at,"memberName","counterName",page.number,label,mode,"batchDeleted",COALESCE(serials.serial,page.serial) AS serial,
+    SELECT page.id,page.at,"memberName","counterName","counterId","zoneId",page.number,label,mode,"batchDeleted",COALESCE(serials.serial,page.serial) AS serial,
       COALESCE(latest.subject,page.subject) AS subject,COALESCE(latest.detail,page.detail) AS detail,
       COALESCE(work.status IN ('good','scrapped'),latest.closed,false) AS closed,COALESCE(latest.revision,0) AS revision,
       COALESCE(work.status,'new') AS status,
@@ -124,13 +124,17 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
     LEFT JOIN members assignee ON assignee.id=work.assignee
     ORDER BY page.at DESC,page.id DESC,page.unit
   `, [ticket?.number ?? null, ticket?.unit ?? 0, viewer.role !== 'viewer',
-    filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset, manager(viewer.role), viewer.id, filters.defectBatch ?? null, filters.repairZone ?? null])
+    filters.counter ?? null, filters.actor ?? null, filters.from ?? null, filters.to ?? null, filters.offset, manager(viewer.role), viewer.id, filters.defectBatch ?? null, filters.repairZone ?? null, limit])
   return result.rows
 }
 
+export const DEFECT_REPORT_MAX = 2000
+
 export async function defectSummary(viewer: Member, filters: Filters) {
-  const reports = await defectReports(viewer, filters)
-  return { defectReports: reports.slice(0, 30), defectMore: reports.length > 30 }
+  // «Весь период»: отдаём до 2000 записей разом — фильтры и разбивку по причинам считает экран.
+  const limit = filters.allDefects ? DEFECT_REPORT_MAX : 30
+  const reports = await defectReports(viewer, filters, undefined, database(), limit)
+  return { defectReports: reports.slice(0, limit), defectMore: reports.length > limit }
 }
 
 export async function findReport(db: Queryable, viewer: Member, ticket: Ticket) {

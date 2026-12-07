@@ -1,4 +1,4 @@
-import type { ZoneKind } from '../lib/types'
+import type { Zone, ZoneKind } from '../lib/types'
 
 /** Знак «Пик»: штрихкод, последний штрих которого превращается в галочку — «пикнул, учтено». */
 export function PikMark({ size = 22 }: { size?: number }) {
@@ -52,4 +52,62 @@ export function RatioBar({ good, defects, unit = 'шт' }: { good: number; defec
     <div className="ratio-bar"><span className="ratio-good" style={{ width: `${100 - share}%` }} />{defects > 0 && <span className="ratio-defect" style={{ width: `${share}%` }} />}</div>
     <div className="ratio-legend" aria-hidden="true"><span>годные {(100 - share).toLocaleString('ru-RU')} %</span>{defects > 0 && <span className="ratio-legend-defect">брак {share.toLocaleString('ru-RU')} %</span>}</div>
   </div>
+}
+
+/** Значок позиции цеха: чёрная плитка, жёлтые линии. Вместо кодов «ШЛ», «БК»: картинка, понятная без подписи.
+ *  Конвейер — лента с буквой-«грузом»: у большого крупная «Б», у малого маленькая «м». Ремонт — ключ и та же буква. */
+type Glyph = 'wind' | 'blanks' | 'big' | 'small' | 'test' | 'box' | 'repair-big' | 'repair-small' | 'letter'
+function glyphOf(zone: Pick<Zone, 'kind' | 'name' | 'code'>): { glyph: Glyph; letter: string } {
+  const name = zone.name.toLowerCase()
+  const size = /больш/.test(name) || /^б/i.test(zone.code) ? 'big' : /мал/.test(name) || /^м/i.test(zone.code) ? 'small' : undefined
+  const letter = (zone.name.trim()[0] ?? zone.code[0] ?? '?').toUpperCase()
+  switch (zone.kind) {
+    case 'intake': return { glyph: 'wind', letter }
+    case 'blanks': return { glyph: 'blanks', letter: 'З' }
+    case 'test': return { glyph: 'test', letter }
+    case 'packing': return { glyph: 'box', letter }
+    case 'repair': return { glyph: size === 'small' ? 'repair-small' : size === 'big' ? 'repair-big' : 'letter', letter }
+    case 'output': case 'pretest': return { glyph: size ?? 'letter', letter }
+    default: return { glyph: 'letter', letter }
+  }
+}
+const Y = 'var(--accent, #ffd23f)'
+const wrench = 'M23.5 8.5a6 6 0 0 0-7.6 7.6L8 24l3 3 7.9-7.9a6 6 0 0 0 7.6-7.6l-3.4 3.4-3-3z'
+const belt = <><rect x="5" y="27" width="30" height="7" rx="3.5" fill="none" stroke={Y} strokeWidth="2" />
+  <circle cx="11" cy="30.5" r="1.4" fill={Y} /><circle cx="20" cy="30.5" r="1.4" fill={Y} /><circle cx="29" cy="30.5" r="1.4" fill={Y} /></>
+const text = (value: string, size: number, x: number, y: number) =>
+  <text x={x} y={y} textAnchor="middle" fontFamily="'Golos Text', system-ui, sans-serif" fontWeight={800} fontSize={size} fill={Y}>{value}</text>
+const lines = (d: string, width = 2.2) => <path d={d} fill="none" stroke={Y} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" />
+
+export function ZoneBadge({ zone, size = 28, className }: { zone: Pick<Zone, 'kind' | 'name' | 'code'>; size?: number; className?: string }) {
+  const { glyph, letter } = glyphOf(zone)
+  const body = {
+    wind: <g transform="translate(5 5) scale(1.25)">{lines('M12.8 19.6A2 2 0 1 0 14 16H2M17.5 8a2.5 2.5 0 1 1 2 4H2M9.8 4.4A2 2 0 1 1 11 8H2')}</g>,
+    blanks: <><rect x="7" y="7" width="26" height="26" rx="3" fill="none" stroke={Y} strokeWidth="2" strokeDasharray="4 3" />{text('З', 22, 20, 28)}</>,
+    big: <>{belt}{text('Б', 22, 20, 24)}</>,
+    small: <>{belt}{text('м', 13, 20, 24)}</>,
+    test: <>{lines('M9.5 8h21A2.5 2.5 0 0 1 33 10.5v13a2.5 2.5 0 0 1-2.5 2.5h-21A2.5 2.5 0 0 1 7 23.5v-13A2.5 2.5 0 0 1 9.5 8z')}{lines('M14 17l4 4 8-8', 2.6)}{lines('M16 32h8M20 26v6')}</>,
+    box: <>{lines('M9 18h22v14H9z')}{lines('M9 18l-3-6h12l2 6M31 18l3-6H22l-2 6')}{lines('M17 18v6h6v-6')}</>,
+    'repair-big': <>{lines(wrench)}{text('Б', 15, 30, 34)}</>,
+    'repair-small': <>{lines(wrench)}{text('м', 11, 30, 33)}</>,
+    letter: zone.kind === 'repair' ? <>{lines(wrench)}{text(letter, 13, 30, 34)}</> : text(letter, 20, 20, 27),
+  }[glyph]
+  return <svg className={'zone-badge' + (className ? ' ' + className : '')} width={size} height={size} viewBox="0 0 40 40" aria-hidden="true">
+    <title>{zone.name}</title><rect x="1" y="1" width="38" height="38" rx="9" fill="#121212" />{body}</svg>
+}
+
+export type ReportKind = 'batches' | 'shifts' | 'defects' | 'serials' | 'pallets' | 'edits' | 'search'
+const reportPaths: Record<ReportKind, string> = {
+  batches: 'M20 8 8 14l12 6 12-6zM8 20l12 6 12-6M8 26l12 6 12-6',
+  shifts: 'M32 20a12 12 0 1 1-24 0 12 12 0 0 1 24 0zM20 13v7l5 3',
+  defects: 'M20 7 33 31H7zM20 16v7M20 27v.5',
+  serials: 'M9 11v18M13 11v18M18 11v18M21 11v18M26 11v18M31 11v18',
+  pallets: 'M11 9h18v15H11zM20 9v6M6 27h28M8 27v5M20 27v5M32 27v5M6 32h28',
+  edits: 'M26 8l6 6-15 15H11v-6zM23 11l6 6M9 33h22',
+  search: 'M27 18a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM24.5 24.5 32 32',
+}
+/** Значок отчёта — в том же стиле, что значки позиций. */
+export function ReportBadge({ kind, size = 36 }: { kind: ReportKind; size?: number }) {
+  return <svg className="zone-badge" width={size} height={size} viewBox="0 0 40 40" aria-hidden="true">
+    <rect x="1" y="1" width="38" height="38" rx="9" fill="#121212" />{lines(reportPaths[kind], kind === 'serials' ? 2 : 2.2)}</svg>
 }

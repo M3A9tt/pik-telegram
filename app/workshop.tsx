@@ -1,9 +1,9 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowLeft, BellRing, ChevronDown, Send } from 'lucide-react'
+import { BellRing, ChevronDown, Send } from 'lucide-react'
 import { api, message } from '../lib/client'
-import { nudgeAnswers, nudgeTexts, type Counter, type Nudge, type NudgeKind, type WorkshopReport, type WorkshopTotals, type Zone, type ZoneStats } from '../lib/types'
+import { nudgeAnswers, nudgeTexts, type Counter, type Nudge, type NudgeKind, type ProfileView, type WorkshopReport, type WorkshopTotals, type Zone, type ZoneStats } from '../lib/types'
 import { useZones, workZones, ZoneCode, zoneVerb } from './zones'
 import { Attendance, type AttendanceRow } from './attendance'
 import { RollCallPanel } from './roll-call'
@@ -27,6 +27,7 @@ const plural = (n: number, one: string, few: string, many: string) =>
 const QUIET_MIN = 20
 const LONG_BREAK_MIN = 45
 const DEFECT_SHARE = 5
+const CALM = 'Всё идёт ровно'
 
 const moscowDay = (at: number) => new Date(at + 3 * 3_600_000).toISOString().slice(0, 10)
 const deviceZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone } catch { return undefined } }
@@ -248,9 +249,57 @@ function PeopleDots({ people }: { people: Person[] }) {
     <i key={person.id} className={'dot-' + stateTone[person.state]} title={person.name} />)}</span>
 }
 
-function PersonRow({ person, now, onCall, showZone = true }: { person: Person; now: number; onCall?: (person: Person) => void; showZone?: boolean }) {
+const hhmm = (at: string | number) => new Date(at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+
+/** Коротко о дне человека: полоса смены (работа и обед) и что сделано по счётчикам. */
+function PersonDay({ person, onOpenProfile, onOpenDefects }: {
+  person: Person; onOpenProfile?: (id: string) => void; onOpenDefects?: (people?: string[]) => void
+}) {
+  const [day, setDay] = useState<ProfileView>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    const params = new URLSearchParams({ offset: '0' })
+    const tz = deviceZone()
+    if (tz) params.set('tz', tz)
+    void api<ProfileView>(`profiles/${person.id}?${params}`)
+      .then(result => { if (active) setDay(result) })
+      .catch(problem => { if (active) setError(message(problem)) })
+    return () => { active = false }
+  }, [person.id])
+  const shift = day?.shift && (!day.shift.endedAt || new Date(day.shift.endedAt).toDateString() === new Date().toDateString()) ? day.shift : null
+  const start = shift ? Date.parse(shift.startedAt) : 0
+  const end = shift ? (shift.endedAt ? Date.parse(shift.endedAt) : Date.now()) : 0
+  const span = Math.max(1, end - start)
+  const pos = (at: number) => `${Math.max(0, Math.min(100, (at - start) / span * 100))}%`
+  return <div className="person-day">
+    {error ? <p className="person-day-note">{error}</p> : !day ? <p className="person-day-note">Загружаем…</p> : <>
+      {shift ? <div className="person-day-line">
+        <span className="day-bar" role="img" aria-label={`Смена с ${hhmm(start)}${shift.breaks.length ? ', обеды: ' + shift.breaks.map(item => hhmm(item.startedAt) + '–' + (item.endedAt ? hhmm(item.endedAt) : 'сейчас')).join(', ') : ''}`}>
+          {shift.breaks.map(item => <i key={item.startedAt} className="day-break"
+            style={{ left: pos(Date.parse(item.startedAt)), width: `calc(${pos(item.endedAt ? Date.parse(item.endedAt) : end)} - ${pos(Date.parse(item.startedAt))})` }} />)}
+        </span>
+        <small><span>{hhmm(start)}</span><span>{shift.endedAt ? hhmm(end) : 'сейчас'}</span></small>
+      </div> : <p className="person-day-note">Сегодня смены не было</p>}
+      {day.day.counters.length > 0 && <ul className="person-day-items">{day.day.counters.map(item => <li key={item.id}>
+        <span>{item.name}</span><b>{number(item.good)}</b>{item.defects > 0 && <small>брак {item.defects}</small>}
+      </li>)}</ul>}
+      <div className="person-day-actions">
+        {onOpenProfile && <button type="button" className="secondary" onClick={() => onOpenProfile(person.id)}>Профиль</button>}
+        {onOpenDefects && day.day.defects + day.day.setsDefects > 0 && <button type="button" className="secondary" onClick={() => onOpenDefects([person.id])}>Брак: {person.name}</button>}
+      </div>
+    </>}
+  </div>
+}
+
+function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpenDefects }: {
+  person: Person; now: number; onCall?: (person: Person) => void; showZone?: boolean
+  onOpenProfile?: (id: string) => void; onOpenDefects?: (people?: string[]) => void
+}) {
+  const [open, setOpen] = useState(false)
   const note = person.state === 'help' ? undefined : nudgeNote(person.nudge, now)
-  return <li className={'person tone-' + stateTone[person.state]}>
+  const expandable = Boolean(onOpenProfile)
+  const main = <>
     <Lamp tone={stateTone[person.state]} />
     <span className="person-main">
       <span className="person-name"><b>{person.name}</b>{showZone && <ZoneCode zone={person.zone} small />}</span>
@@ -258,8 +307,12 @@ function PersonRow({ person, now, onCall, showZone = true }: { person: Person; n
     </span>
     {(person.good > 0 || person.defects > 0) && <span className="person-out"><b>{number(person.good)}</b><small className="person-good">{plural(person.good, 'годная', 'годных', 'годных')}</small>
       {person.defects > 0 && <small>брак {person.defects}</small>}</span>}
+  </>
+  return <li className={'person tone-' + stateTone[person.state] + (open ? ' open' : '')}>
+    {expandable ? <button type="button" className="person-head" aria-expanded={open} onClick={() => setOpen(!open)}>{main}</button> : main}
     {onCall && !person.self && person.state !== 'absent' && <button type="button" className={'icon-button person-call' + (attention(person) ? ' urgent' : '')} aria-label={`Позвать: ${person.name}`}
       onClick={() => onCall(person)}><BellRing size={18} /></button>}
+    {open && <PersonDay person={person} onOpenProfile={onOpenProfile} onOpenDefects={onOpenDefects} />}
   </li>
 }
 
@@ -271,7 +324,9 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
   const value = stats ? stats.good + stats.setsGood : 0
   const intake = zone.kind === 'intake'
   const own = new Set(counters.filter(counter => counter.zone_id === zone.id).map(counter => counter.id))
-  const received = intake ? report.counters.filter(item => own.has(item.id) && item.good + item.setsGood > 0) : []
+  // Что именно сделано на позиции: изделие и количество, а не одно число.
+  const made = report.counters.filter(item => own.has(item.id) && item.good + item.setsGood + item.defects + item.setsDefects > 0)
+    .sort((a, b) => b.good + b.setsGood - a.good - a.setsGood)
   const working = people.filter(person => person.working || person.state === 'quiet')
   return <article className={'andon-row tone-' + lamp.tone + (open ? ' open' : '')} aria-label={zone.name}>
     <button type="button" className="andon-head" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -285,12 +340,13 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
       <PeopleDots people={people} />
       {!intake && stats?.hourly && <Sparkline values={stats.hourly} from={hourRange[0]} to={hourRange[1]} />}
       {lamp.defects > 0 && <span className="andon-defects">брак {lamp.defects}{lamp.tone !== 'warn' && lamp.share >= 1 ? ` (${lamp.share.toLocaleString('ru-RU')} %)` : ''}
-        {repair ? ` → ${repair.code}` : ''}{stats && (stats.repaired || stats.scrapped) ? `, вернули ${stats.repaired}` : ''}{stats?.scrapped ? `, списано ${stats.scrapped}` : ''}</span>}
+        {repair ? ` → ${repair.name}` : ''}{stats && (stats.repaired || stats.scrapped) ? `, вернули ${stats.repaired}` : ''}{stats?.scrapped ? `, списано ${stats.scrapped}` : ''}</span>}
       {repair && repairStats && repairStats.people > 0 && <span className="andon-repair"><ZoneCode zone={repair} small /> в ремонте {repairStats.people}</span>}
     </div>
+    {made.length > 0 && <ul className="andon-items">{made.map(item => <li key={item.id}><span>{item.name}</span>
+      <b>{number(item.good + item.setsGood)}</b>{item.defects + item.setsDefects > 0 ? <small>брак {item.defects + item.setsDefects}</small> : <small />}</li>)}</ul>}
     {open && <div className="andon-detail">
-      {intake && (received.length ? <ul className="andon-intake">{received.map(item => <li key={item.id}><span>{item.name}</span><b>{number(item.good + item.setsGood)}</b></li>)}</ul>
-        : <p>{own.size ? 'За период ничего не принято.' : 'Нет счётчиков приёмки: создайте счётчик на позиции «Шлюз» для каждого вида поставки.'}</p>)}
+      {intake && !own.size && <p>Нет счётчиков приёмки: создайте счётчик на позиции «Шлюз».</p>}
       {people.length ? <ul className="people-list">{people.map(person => <PersonRow key={person.id} person={person} now={now} onCall={onCall} showZone={false} />)}</ul>
         : <p>{live ? 'Сейчас на позиции никого нет.' : 'Кто стоял на позиции, видно только за сегодня.'}</p>}
       {onCallAll && working.length > 1 && <button type="button" className="secondary andon-call-all" onClick={() => onCallAll(working)}>
@@ -397,8 +453,8 @@ const filters: { key: Filter; label: string; test: (person: Person) => boolean }
   { key: 'out', label: 'Не на смене', test: person => ['no-shift', 'off', 'absent', 'unknown'].includes(person.state) },
 ]
 
-export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me }: {
-  counters: Counter[]; onBack: () => void; onOpenDefects?: () => void; canMark?: boolean; me?: string
+export function Workshop({ counters, onOpenDefects, onOpenProfile, canMark = false, me }: {
+  counters: Counter[]; onOpenDefects?: (people?: string[]) => void; onOpenProfile?: (id: string) => void; canMark?: boolean; me?: string
 }) {
   const [counter, setCounter] = useState('')
   const [period, setPeriod] = useState('today')
@@ -407,10 +463,6 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
   const [base, setBase] = useState<{ key: string; hourly: number[]; label: string }>()
   const [rows, setRows] = useState<AttendanceRow[]>()
   const [error, setError] = useState('')
-  const [subscription, setSubscription] = useState<Subscription>()
-  const [subscriptionError, setSubscriptionError] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [sample, setSample] = useState('')
   const [compose, setCompose] = useState<Compose>()
   const [sentNote, setSentNote] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
@@ -459,31 +511,6 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
     return () => { active = false }
   }, [counter, period])
 
-  useEffect(() => {
-    let active = true
-    void api<Subscription>('workshop/subscription')
-      .then(result => { if (active) setSubscription(result) })
-      .catch(problem => { if (active) setSubscriptionError(message(problem)) })
-    return () => { active = false }
-  }, [])
-
-  async function changeSubscription(enabled: boolean) {
-    setSaving(true)
-    setSubscriptionError('')
-    try { setSubscription(await api<Subscription>('workshop/subscription', 'POST', { enabled })) }
-    catch (problem) { setSubscriptionError(message(problem)) }
-    finally { setSaving(false) }
-  }
-
-  async function sendSample() {
-    setSaving(true)
-    setSubscriptionError('')
-    setSample('')
-    try { await api('workshop/sample', 'POST', {}); setSample('Отправили вам в Telegram: итог переклички и сводку цеха.') }
-    catch (problem) { setSubscriptionError(message(problem)) }
-    finally { setSaving(false) }
-  }
-
   const now = report?.at ?? Date.now()
   const all = workZones(zones)
   const routeZones = all.filter(zone => zone.kind !== 'repair')
@@ -495,8 +522,7 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
 
   const header = <>
     <div className="workshop-title">
-      <button type="button" className="workshop-back" aria-label="Назад к сводке" onClick={onBack}><ArrowLeft size={20} /></button>
-      <h1>Сводка цеха</h1>{report && <small>обновлено в {time(report.at)}</small>}
+      <h1>Цех</h1>{report && <small>обновлено в {time(report.at)}</small>}
     </div>
     <div className="filters card workshop-filters">
       <label><span className="sr-only">Период</span><Select value={period} onChange={event => { setError(''); setPeriod(event.target.value) }}>
@@ -509,21 +535,7 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
     {error && <p className="form-error" role="alert">{error} <button type="button" className="link-button" onClick={() => setRevision(n => n + 1)}>Повторить</button></p>}
   </>
 
-  const footer = <section className="card workshop-panel workshop-subscription">
-    <h2>Сводки в Telegram</h2>
-    <p>Будни, 11:00, 13:00, 16:00 и 18:00. За интервал и с начала дня.</p>
-    {subscription?.bot && <a className="link-button" href={`https://t.me/${subscription.bot}`} target="_blank" rel="noreferrer">Открыть чат бота и нажать «Старт»</a>}
-    {subscription && <button type="button" className={subscription.enabled ? 'secondary' : 'primary'} disabled={saving}
-      onClick={() => void changeSubscription(!subscription.enabled)}>
-      {subscription.enabled ? 'Отключить рассылку' : 'Подключить рассылку'}
-    </button>}
-    {subscription && <button type="button" className="secondary" disabled={saving} onClick={() => void sendSample()}>Прислать мне пример</button>}
-    {sample && <p role="status">{sample}</p>}
-    {subscription?.lastDelivery === 'blocked' && <p>Telegram не принял последнее сообщение. Проверьте, что бот запущен и разблокирован.</p>}
-    {subscriptionError && <p className="form-error" role="alert">{subscriptionError}</p>}
-  </section>
-
-  if (!data) return <section className="workshop">{header}{!error && <p role="status">Загружаем выпуск цеха…</p>}{footer}</section>
+  if (!data) return <section className="workshop">{header}{!error && <p role="status">Загружаем…</p>}</section>
 
   // ——— Расчёты для табло ———
   const stats = new Map(data.zones?.map(item => [item.id, item]))
@@ -555,7 +567,7 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
   const signals: Signal[] = []
   if (live && !counter) {
     for (const person of people.filter(item => item.state === 'help')) signals.push({ key: 'help' + person.id, tone: 'alarm',
-      title: <><b>{person.name}</b> просит помощи</>, detail: person.zone ? `${person.zone.code} · ${person.zone.name}` : undefined,
+      title: <><b>{person.name}</b> просит помощи</>, detail: person.zone?.name,
       action: call && { label: 'Позвать', run: () => setCompose({ ids: [person.id], names: [person.name], kind: 'come' }) } })
     const quietZones = new Set<string>()
     for (const zone of routeZones) {
@@ -572,14 +584,14 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
     for (const person of people.filter(item => item.state === 'quiet' && !(item.zone && quietZones.has(item.zone.id)))) {
       const asked = person.nudge && !person.nudge.answer && Date.parse(person.nudge.sentAt) > now - 30 * 60_000
       signals.push({ key: 'pq' + person.id, tone: 'warn', title: <><b>{person.name}</b>: пиков нет {person.quietMin} мин</>,
-        detail: asked ? `Спросили в ${time(person.nudge!.sentAt)}, ждём ответа` : person.zone ? `${person.zone.code} · ${person.zone.name}` : undefined,
+        detail: asked ? `Спросили в ${time(person.nudge!.sentAt)}, ждём ответа` : person.zone?.name,
         action: call && { label: asked ? 'Ещё раз' : 'Спросить', run: () => call(person) } })
     }
     for (const zone of routeZones) {
       const lamp = lamps.get(zone.id)!
       if (lamp.defects >= 3 && lamp.share >= DEFECT_SHARE) signals.push({ key: 'defect' + zone.id, tone: 'warn',
         title: <><b>{zone.name}</b>: брак {lamp.share.toLocaleString('ru-RU')} %</>, detail: `${lamp.defects} из ${number(Math.round(lamp.defects / lamp.share * 100))} шт. за сегодня`,
-        action: onOpenDefects && { label: 'Отчёт о браке', run: onOpenDefects } })
+        action: onOpenDefects && { label: 'Брак', run: () => onOpenDefects() } })
     }
     const late = people.filter(person => person.state === 'long-break')
     if (late.length) signals.push({ key: 'break', tone: 'warn',
@@ -597,13 +609,18 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
   const verdict = !live ? { tone: 'run' as Tone, text: period === 'yesterday' ? 'Итоги вчерашнего дня' : 'Итоги за 7 дней' }
     : !data.active.length ? { tone: 'off' as Tone, text: 'Открытых смен нет' }
     : signals.length ? { tone: (alarms ? 'alarm' : 'warn') as Tone, text: `Требует внимания: ${signals.length}` }
-    : { tone: 'run' as Tone, text: 'Всё идёт ровно' }
-  const calm = live && !counter && !signals.length && data.active.length > 0
+    : { tone: 'run' as Tone, text: CALM }
 
   const readyZones = routeZones.filter(zone => zone.kind === 'output' || zone.kind === 'test')
   const zoneValue = (zone: Zone) => (stats.get(zone.id)?.good ?? 0) + (stats.get(zone.id)?.setsGood ?? 0)
   const zoneReady = readyZones.reduce((sum, zone) => sum + zoneValue(zone), 0)
   const packed = routeZones.filter(zone => zone.kind === 'packing').reduce((sum, zone) => sum + zoneValue(zone), 0)
+  // Одно «Готово»: конечные изделия, если их отметили; иначе — позиции выпуска (конвейер и тест). Не ноль из-за пустой настройки.
+  const byFinal = Boolean(counter) || Boolean(data.finalNames?.length)
+  const allDefects = data.counters.reduce((sum, item) => sum + item.defects + item.setsDefects, 0)
+  const heroReady = byFinal ? ready : zoneReady
+  const heroDefects = byFinal ? defects : allDefects
+  const heroMade = byFinal ? made : heroReady + allDefects
   const hourRange: [number, number] = [Math.max(0, Math.floor(chartFrom)), Math.min(24, Math.ceil(chartTo))]
   const shown = people.filter(filters.find(item => item.key === filter)!.test)
   const periodWord = period === 'today' ? 'сегодня' : period === 'yesterday' ? 'вчера' : 'за 7 дней'
@@ -613,21 +630,21 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
 
     <section className={'card pulse tone-' + verdict.tone} aria-label="Выпуск за период">
       {/* Полоса-сигнал на всю ширину: цвет — состояние цеха, под ним — почему так. */}
-      <div className="pulse-verdict"><Lamp tone={verdict.tone} /><p><b>{verdict.text}</b>
-        {calm && <small>Все позиции считают, обеды в норме, брак ниже {DEFECT_SHARE} %</small>}</p></div>
+      {verdict.text !== CALM && <div className="pulse-verdict"><Lamp tone={verdict.tone} /><p><b>{verdict.text}</b></p></div>}
       <div className="pulse-figure">
         <span className="pulse-label">Готово {periodWord}</span>
-        <b className="pulse-number">{number(ready)}</b>
+        <b className="pulse-number">{number(heroReady)}</b>
         {delta !== undefined && <span className={'pulse-delta ' + (delta >= 0 ? 'up' : 'down')}>
           {delta === 0 ? `Столько же, сколько ${baseline!.label} к ${time(now)}`
             : `На ${number(Math.abs(delta))} ${delta > 0 ? 'больше' : 'меньше'}, чем ${baseline!.label} к ${time(now)}`}</span>}
         {projection !== undefined && <span className="pulse-projection">К {time(dayEnd)} будет около {number(projection)}, если темп как {baseline!.label}</span>}
       </div>
       <dl className="pulse-strip">
-        <div className={defects && percent(defects, made) >= DEFECT_SHARE ? 'hot' : ''}><dt>Брак</dt><dd>{number(defects)}<small>{percent(defects, made).toLocaleString('ru-RU')} %</small></dd></div>
+        <div className={heroDefects && percent(heroDefects, heroMade) >= DEFECT_SHARE ? 'hot' : ''}><dt>Брак</dt><dd>{number(heroDefects)}<small>{percent(heroDefects, heroMade).toLocaleString('ru-RU')} %</small></dd></div>
         {Boolean(totals.setsGood || totals.setsDefects) && <div><dt>Комплекты</dt><dd>{number(totals.setsGood)}<small>брак {totals.setsDefects}</small></dd></div>}
         {live && <div><dt>На смене</dt><dd>{onShift.length}{present !== undefined && <small>из {present}</small>}</dd></div>}
         {live && <div><dt>На обеде</dt><dd>{resting.length}{resting.some(person => person.state === 'long-break') && <small>есть дольше {LONG_BREAK_MIN} мин</small>}</dd></div>}
+        {!counter && packed > 0 && heroReady > packed && <div><dt>Ждут упаковки</dt><dd>{number(heroReady - packed)}</dd></div>}
         {(!live || totals.closed > 0) && <div><dt>Партий</dt><dd>{number(totals.closed)}</dd></div>}
       </dl>
     </section>
@@ -658,10 +675,6 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
             repair={repair} repairStats={repair && stats.get(repair.id)} report={data} counters={counters} now={now} live={live}
             hourRange={hourRange} onCall={call} onCallAll={callAll && (group => callAll(group, 'quiet'))} />
         })}
-        <p className="andon-total">
-          <span>Готово <b>{number(zoneReady)}</b>{readyZones.length > 1 && <small>{readyZones.map(zone => `${zone.code} ${number(zoneValue(zone))}`).join(' + ')}</small>}</span>
-          <span>Упаковано <b>{number(packed)}</b><small>{!packed ? 'упаковку пока не считали' : zoneReady > packed ? `ждут упаковки ${number(zoneReady - packed)}` : 'всё упаковано'}</small></span>
-        </p>
       </div>
     </section>}
 
@@ -676,24 +689,68 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
             className={item.key === 'attention' ? 'chip-attention' : ''} onClick={() => setFilter(item.key)}>{item.label} <span>{count}</span></button>
         })}
       </div>}
-      {people.length ? <ul className="card people-list">{shown.map(person => <PersonRow key={person.id} person={person} now={now} onCall={live ? call : undefined} />)}</ul>
+      {people.length ? <ul className="card people-list">{shown.map(person => <PersonRow key={person.id} person={person} now={now} onCall={live ? call : undefined}
+        onOpenProfile={canMark ? onOpenProfile : undefined} onOpenDefects={onOpenDefects} />)}</ul>
         : <p className="card empty">{live ? 'Сегодня никто не начинал смену.' : 'За период никто не считал.'}</p>}
     </section>
 
-    <section className="breakdown" aria-label="Разбор">
+    {(counter || !routeZones.length) && <section className="breakdown" aria-label="По счётчикам">
       <h2>По счётчикам</h2>
-      {!counter && data.finalNames && <p className="breakdown-note">{data.finalNames.length ? `В «Готово» идут конечные изделия: ${data.finalNames.join(', ')}. Остальные счётчики промежуточные.`
-        : 'Конечные изделия не отмечены: администратор отмечает их в настройках счётчика.'}</p>}
       <CounterTable counters={data.counters} />
-      <Counting report={data} />
-    </section>
+    </section>}
+    {canMark && <details className="card workshop-counting"><summary>Как считали: нажатиями или вручную</summary><Counting report={data} /></details>}
 
-    {footer}
     {compose && <ComposeDialog compose={compose} onClose={() => setCompose(undefined)} onSent={(nudges, sent) => {
       setSentNote(sent ? `Позвали: ${compose.names.join(', ')}. Ответ появится в строке человека.`
         : 'Эту просьбу уже отправили меньше 3 минут назад. Ждём ответа.')
       setCompose(undefined)
       setReport(current => current && { ...current, data: { ...current.data, nudges } })
     }} />}
+  </section>
+}
+
+/** Рассылка сводок цеха в Telegram: подключается в профиле, а не на табло. */
+export function WorkshopSubscription() {
+  const [subscription, setSubscription] = useState<Subscription>()
+  const [subscriptionError, setSubscriptionError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [sample, setSample] = useState('')
+  useEffect(() => {
+    let active = true
+    void api<Subscription>('workshop/subscription')
+      .then(result => { if (active) setSubscription(result) })
+      .catch(problem => { if (active) setSubscriptionError(message(problem)) })
+    return () => { active = false }
+  }, [])
+
+  async function changeSubscription(enabled: boolean) {
+    setSaving(true)
+    setSubscriptionError('')
+    try { setSubscription(await api<Subscription>('workshop/subscription', 'POST', { enabled })) }
+    catch (problem) { setSubscriptionError(message(problem)) }
+    finally { setSaving(false) }
+  }
+
+  async function sendSample() {
+    setSaving(true)
+    setSubscriptionError('')
+    setSample('')
+    try { await api('workshop/sample', 'POST', {}); setSample('Отправили вам в Telegram: итог переклички и сводку цеха.') }
+    catch (problem) { setSubscriptionError(message(problem)) }
+    finally { setSaving(false) }
+  }
+
+  return <section className="card workshop-panel workshop-subscription">
+    <h2>Сводки в Telegram</h2>
+    <p>Будни, 11:00, 13:00, 16:00 и 18:00. За интервал и с начала дня.</p>
+    {subscription?.bot && <a className="link-button" href={`https://t.me/${subscription.bot}`} target="_blank" rel="noreferrer">Открыть чат бота и нажать «Старт»</a>}
+    {subscription && <button type="button" className={subscription.enabled ? 'secondary' : 'primary'} disabled={saving}
+      onClick={() => void changeSubscription(!subscription.enabled)}>
+      {subscription.enabled ? 'Отключить рассылку' : 'Подключить рассылку'}
+    </button>}
+    {subscription && <button type="button" className="secondary" disabled={saving} onClick={() => void sendSample()}>Прислать мне пример</button>}
+    {sample && <p role="status">{sample}</p>}
+    {subscription?.lastDelivery === 'blocked' && <p>Telegram не принял последнее сообщение. Проверьте, что бот запущен и разблокирован.</p>}
+    {subscriptionError && <p className="form-error" role="alert">{subscriptionError}</p>}
   </section>
 }

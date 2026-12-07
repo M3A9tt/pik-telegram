@@ -6,7 +6,7 @@ import { clockMinutes, duration, moscowAt, moscowDay, moscowMinutes, moscowWeekd
 import { counterModes, type Lunch, type Correction, type CorrectionReport, type CountValues, type Shift, type ShiftKind, type ShiftReport, type ShiftSchedule, type ShiftState } from '../lib/types'
 import { Dialog } from './dialog'
 import { useZones, workZones, ZoneCode } from './zones'
-import { ShiftArt, ZoneIcon } from './art'
+import { ShiftArt } from './art'
 
 const time = (date: string) => new Date(date).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
 const dateTime = (date: string) => new Date(date).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
@@ -103,7 +103,7 @@ export function ShiftPanel({ state, clock, error, pending, onMark, onExtend, onM
     {moving && <Dialog title="Где вы сейчас?" onClose={() => setMoving(false)}>
       <div className="zone-choices">{zones.map(item => <button key={item.id} className={item.id === last?.zoneId ? 'zone-choice current' : 'zone-choice'}
         aria-pressed={item.id === last?.zoneId} onClick={() => { setMoving(false); void onMove(item.id) }}>
-        <ZoneIcon kind={item.kind} size={22} /><ZoneCode zone={item} /><span>{item.name}</span></button>)}</div>
+        <ZoneCode zone={item} /><span>{item.name}</span></button>)}</div>
     </Dialog>}
     {ending && plannedEnd !== undefined && <div className="shift-ending" role="status">
       <AlarmClock size={18} aria-hidden />

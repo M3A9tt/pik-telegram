@@ -119,7 +119,7 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .summary-switch button { background: var(--surface-2); color: var(--ink); }
 .summary-switch button[aria-pressed=true] { background: var(--ink); color: var(--bg); box-shadow: none; }
 .filters { background: var(--surface); }
-.defect-status { background: var(--defect-bg); color: var(--defect); }
+.defect-status { background: var(--defect-bg); color: var(--defect-strong); }
 .defect-status.defect-good { background: var(--good-bg); color: var(--good); }
 .batch-warnings span, .batch-warnings button { background: var(--defect-bg); color: var(--ink); }
 .defect-selection { background: var(--surface-2); }
@@ -903,3 +903,77 @@ label .select-trigger { margin-top: 2px; }
 .select-option.current { background: var(--accent); color: var(--on-accent); font-weight: 800; }
 .select-option:disabled { color: var(--muted); cursor: default; }
 .select-option:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+
+/* ——— Значки позиций: чёрная плитка, жёлтые линии (вместо кодов «ШЛ», «БК») ——— */
+.zone-badge { display: block; flex: none; border-radius: 22%; }
+.zone-choice .zone-badge { width: 32px; height: 32px; }
+
+/* Шапка: фото из Telegram или буква */
+.operator > .header-avatar { width: 34px; height: 34px; border-radius: 999px; overflow: hidden; background: var(--ink); color: var(--accent); font-weight: 800; box-shadow: 0 0 0 2px var(--accent); }
+.header-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* Отчёты: список вместо кнопок */
+.reports h1, .report-title { font-size: 26px; letter-spacing: -.025em; margin: 2px 0 12px; }
+.reports-search { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 10px 12px; background: var(--surface); border: var(--stroke) solid var(--line); border-radius: 12px; color: var(--muted); font-weight: 600; text-align: left; }
+.reports-group h2 { font-size: 13px; font-weight: 700; color: var(--muted); margin: 16px 2px 6px; }
+.reports-list { padding: 0; overflow: hidden; }
+.reports-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 10px 12px; background: none; border: 0; border-radius: 0; color: var(--ink); text-align: left; }
+.reports-row + .reports-row { border-top: 1.5px solid var(--line-soft); }
+.reports-row b { display: block; font-size: 15.5px; font-weight: 800; }
+.reports-row small { display: block; color: var(--muted); font-size: 13px; }
+.reports-row svg:last-child { color: var(--muted); }
+.report-back { display: inline-flex; align-items: center; gap: 6px; padding: 6px 0; }
+.report-switch { display: inline-flex; gap: 4px; padding: 3px; margin-bottom: 12px; border-radius: 999px; background: var(--surface-2); }
+.report-switch button { min-height: 40px; padding: 6px 16px; border: 0; border-radius: 999px; background: none; color: var(--muted); font-weight: 700; }
+.report-switch button[aria-pressed="true"] { background: var(--accent); color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
+
+/* Брак: фильтры-чипы, разбивка, лист фильтров */
+.defect-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
+.filter-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 6px 4px 12px; border-radius: 999px; background: var(--ink); color: var(--accent); font-weight: 700; font-size: 13.5px; }
+.filter-chip button { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 999px; background: #2c2c2c; color: #fff; }
+.filter-chip.filter-add { padding: 4px 12px; background: var(--surface); color: var(--ink); border: 2px dashed var(--ink); }
+.defect-split { padding: 12px; }
+.defect-split-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.defect-split-total { font: 800 36px/1 var(--font-display); color: var(--defect); }
+.defect-split-head > span { font-weight: 700; font-size: 14px; line-height: 1.2; }
+.defect-split-head > span small { display: block; color: var(--muted); font-weight: 600; font-size: 12.5px; }
+.defect-split-switch { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+.defect-split-switch button { min-height: 36px; padding: 4px 10px; border: 0; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-weight: 700; font-size: 13px; }
+.defect-split-switch button[aria-pressed="true"] { background: var(--ink); color: var(--accent); }
+.defect-bars { list-style: none; margin: 0; padding: 0; }
+.defect-bars li { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; padding: 5px 0; font-size: 14px; font-weight: 600; }
+.defect-bars b { font-weight: 800; text-align: right; }
+.defect-bars i { grid-column: 1 / -1; height: 7px; border-radius: 99px; background: var(--defect); }
+.defect-list-title { font-size: 15px; margin: 16px 2px 8px; }
+.defect-list-title small { color: var(--muted); font-weight: 600; }
+.filter-sheet { display: grid; gap: 4px; }
+.filter-group { margin: 0; padding: 8px 0; border: 0; border-top: 1.5px solid var(--line-soft); }
+.filter-group:first-child { border-top: 0; }
+.filter-group legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.filter-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.filter-option { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 4px 12px; border: 0; border-radius: 999px; background: var(--surface-2); color: var(--ink); font-weight: 700; font-size: 14px; }
+.filter-option[aria-pressed="true"] { background: var(--accent); box-shadow: inset 0 0 0 2px var(--ink); }
+.filter-dates { display: flex; gap: 8px; }
+.filter-dates label { flex: 1; display: grid; gap: 4px; font-size: 13px; color: var(--muted); font-weight: 700; }
+.filter-apply { width: 100%; margin-top: 8px; }
+
+/* Цех: что сделано на позиции, день человека */
+.andon-items { list-style: none; margin: -4px 0 0; padding: 0 44px 10px 42px; }
+.andon-items li { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: baseline; padding: 3px 0; font-size: 14.5px; }
+.andon-items b { font-weight: 800; text-align: right; }
+.andon-items small { color: var(--defect-strong); font-weight: 700; }
+.person.open { background: var(--surface-2); box-shadow: -8px 0 0 var(--surface-2), 8px 0 0 var(--surface-2); }
+.person-head { grid-column: 1 / 4; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; min-height: 48px; }
+.person-day { grid-column: 1 / -1; padding: 0 0 6px 20px; }
+.person-day-note { margin: 0; font-size: 13.5px; }
+.day-bar { position: relative; display: block; height: 10px; border-radius: 99px; background: var(--ink); overflow: hidden; }
+.day-break { position: absolute; top: 0; bottom: 0; background: var(--accent); }
+.person-day-line small { display: flex; justify-content: space-between; margin-top: 3px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.person-day-items { list-style: none; margin: 8px 0 0; padding: 0; }
+.person-day-items li { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: baseline; padding: 2px 0; font-size: 14px; }
+.person-day-items small { color: var(--defect-strong); font-weight: 700; }
+.person-day-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.workshop-counting > summary { cursor: pointer; padding: 12px; font-weight: 700; min-height: 48px; }
+.defect-split .defect-split-total { font: 800 36px/1 var(--font-display); color: var(--defect-strong); }
+.person-day-actions button { min-height: 44px; background: var(--surface); border: 2px solid var(--line); }
+.defect-chips .link-button { min-height: 36px; padding: 4px 6px; }

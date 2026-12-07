@@ -4,7 +4,7 @@ import { defectSummary } from './defects'
 import type { Member, Summary } from './types'
 
 export async function summary(filters: {
-  counter?: string; defectBatch?: string; actor?: string; from?: string; to?: string; offset: number; detail?: 'defects' | 'corrections'; repairZone?: string
+  counter?: string; defectBatch?: string; actor?: string; from?: string; to?: string; offset: number; detail?: 'defects' | 'corrections'; repairZone?: string; allDefects?: boolean
 }, viewer: Member): Promise<Omit<Summary, 'shifts'>> {
   const { counter, actor, from, to, offset } = filters
   const [result, reports] = await Promise.all([database().query<{ data: Omit<Summary, 'shifts' | 'defectReports' | 'defectMore'> }>(`

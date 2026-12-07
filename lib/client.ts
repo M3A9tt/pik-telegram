@@ -7,6 +7,7 @@ declare global {
     TelegramWebviewProxy?: { postEvent: (event: string, data: string) => void }
     Telegram?: { WebApp?: {
       initData: string
+      initDataUnsafe?: { user?: { id?: number; first_name?: string; photo_url?: string } }
       colorScheme?: 'light' | 'dark'
       disableVerticalSwipes?: () => void
       addToHomeScreen?: () => void

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { api, message } from '../lib/client'
-import { ZoneIcon } from './art'
+import { ZoneBadge } from './art'
 import { zoneKinds, type Zone, type ZoneKind } from '../lib/types'
 import { Select } from './select'
 
@@ -40,7 +40,7 @@ export function workZones(zones: Zone[] | undefined) {
 
 export function ZoneCode({ zone, small }: { zone?: Zone; small?: boolean }) {
   if (!zone) return null
-  return <span className={'zone-code' + (zone.kind === 'repair' ? ' zone-repair' : '') + (small ? ' zone-small' : '')} title={zone.name}>{zone.code}</span>
+  return <ZoneBadge zone={zone} size={small ? 22 : 28} />
 }
 
 export const zoneVerb: Record<ZoneKind, string> = {
@@ -78,7 +78,7 @@ export function ZonesAdmin() {
     <div className="zone-fields">
       <label>Брак уходит в<Select name="repairZone" defaultValue={zone?.repairZone ?? ''}>
         <option value="">Общий список брака</option>
-        {repairs.filter(item => item.id !== zone?.id).map(item => <option key={item.id} value={item.id}>{item.code} · {item.name}</option>)}
+        {repairs.filter(item => item.id !== zone?.id).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </Select></label>
       <label>Порядок<input name="position" type="number" min={0} max={10000} defaultValue={zone?.position ?? (zones.at(-1)?.position ?? 0) + 10} /></label>
     </div>
@@ -88,7 +88,7 @@ export function ZonesAdmin() {
     <p>В «Готово» идут «Выпуск» и «Тест».</p>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="list">{zones.map(zone => <details className="card zone-row" key={zone.id}>
-      <summary><ZoneIcon kind={zone.kind} size={20} /><ZoneCode zone={zone} /><span><b>{zone.name}</b><small>{zoneKinds[zone.kind]}{zone.archived ? ' · скрыта' : ''}</small></span></summary>
+      <summary><ZoneCode zone={zone} /><span><b>{zone.name}</b><small>{zoneKinds[zone.kind]}{zone.archived ? ' · скрыта' : ''}</small></span></summary>
       <form className="form" onSubmit={event => { event.preventDefault(); void save(event.currentTarget, zone) }}>
         {fields(zone)}
         <label className="check"><input type="checkbox" name="archived" defaultChecked={zone.archived} /> Скрыть позицию</label>
