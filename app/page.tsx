@@ -20,6 +20,7 @@ import { useZones } from './zones'
 import { PikMark, RatioBar } from './art'
 import { Tour, tourSeen } from './tour'
 import { browserPath } from '../lib/site'
+import { rememberSession } from '../lib/session-token'
 
 type Tab = 'count' | 'summary' | 'team' | 'profile'
 type Bootstrap = { user: Member; counters: Counter[] } | JoinForm
@@ -113,10 +114,17 @@ export default function Home() {
     try {
       notifyTelegramReady(initData)
       if (initData) {
-        const result = await api<{ name: string }>('auth', 'POST', { initData })
-        if (attempt !== connectAttempt.current) return
-        setName(result.name)
-        identityVerified = true
+        try {
+          const result = await api<{ name: string; token?: string }>('auth', 'POST', { initData })
+          if (attempt !== connectAttempt.current) return
+          rememberSession(result.token)
+          setName(result.name)
+          identityVerified = true
+        } catch (error) {
+          // Telegram не подтвердил данные запуска (например, приложение давно открыто). Если вход на этом устройстве
+          // уже есть, работаем дальше; если нет — ответ bootstrap ниже покажет, как открыть «Пик» заново.
+          if (!(error instanceof ApiError) || error.status !== 401) throw error
+        }
       }
       const member = await refresh()
       if (attempt === connectAttempt.current && member?.role === 'viewer') setTab('summary')

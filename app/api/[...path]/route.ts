@@ -2,7 +2,7 @@ import type { PoolClient } from 'pg'
 import { randomBytes } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
-import { session, setSession, telegramIdentity } from '../../../lib/auth'
+import { session, sessionToken, setSession, telegramIdentity } from '../../../lib/auth'
 import { createCounters, fillBatches, once } from '../../../lib/bulk'
 import { correctCount, countHistory } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, recordUnits, transaction, undoTap } from '../../../lib/db'
@@ -137,13 +137,19 @@ async function handle(request: NextRequest, context: Context) {
 
     if (route === 'auth' && method === 'POST') {
       const { initData } = z.object({ initData: z.string().min(1).max(8192) }).parse(await body(request))
-      const identity = telegramIdentity(initData)
-      if (!identity) return telegramSignInRequired()
+      let identity = telegramIdentity(initData)
+      if (!identity) {
+        // Данные запуска старше суток, но человек уже вошёл с этого устройства под тем же аккаунтом: продлеваем вход.
+        const current = session(request)
+        const stale = current && telegramIdentity(initData, Number.POSITIVE_INFINITY)
+        if (!stale || stale.id !== current.id) return telegramSignInRequired()
+        identity = stale
+      }
       if (identity.id === process.env.PIK_ADMIN_TELEGRAM_ID) {
         await database().query(`INSERT INTO members (id,name,job,role) VALUES ($1,$2,'Администратор','admin')
           ON CONFLICT (id) DO NOTHING`, [identity.id, identity.name])
       }
-      const response = json({ name: identity.name })
+      const response = json({ name: identity.name, token: sessionToken(identity) })
       setSession(response, identity)
       return response
     }
