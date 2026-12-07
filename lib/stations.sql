@@ -65,3 +65,17 @@ CREATE TABLE IF NOT EXISTS station_board_links (
   revoked_at timestamptz
 );
 CREATE UNIQUE INDEX IF NOT EXISTS station_board_links_active ON station_board_links ((true)) WHERE revoked_at IS NULL;
+
+-- 2026-12-07: номер с обедов работает на станции и у тех, кого нет в «Пике» (нет Telegram).
+-- Список обедов сохраняется целиком: номер → фамилия. Если номер есть у сотрудника «Пика», он главнее.
+CREATE TABLE IF NOT EXISTS station_people (
+  number integer PRIMARY KEY CHECK (number > 0),
+  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
+  saved_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE station_entries ADD COLUMN IF NOT EXISTS person_number integer;
+ALTER TABLE station_entries ADD COLUMN IF NOT EXISTS person_name text;
+-- Откуда номер: чат обедов, администратор вручную или сам человек на станции при первом вводе.
+ALTER TABLE station_people ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'chat';
+ALTER TABLE station_people DROP CONSTRAINT IF EXISTS station_people_source_check;
+ALTER TABLE station_people ADD CONSTRAINT station_people_source_check CHECK (source IN ('chat', 'admin', 'station'));

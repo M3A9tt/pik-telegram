@@ -64,7 +64,7 @@ test('станция поста: привязка по коду, почасов�
   const admin = members.find((person: { id: string }) => person.id === '900100')
   expect(admin.station_number).toBe(1099)
   await page.getByLabel('Ваш номер').fill('9999999')
-  await expect(page.getByText('Номер не найден')).toBeVisible()
+  await expect(page.getByText('Номер 9999999 здесь впервые')).toBeVisible()
   await page.getByLabel('Ваш номер').fill(String(admin.station_number))
   await expect(page.getByRole('button', { name: 'Не я' })).toBeVisible()
   await page.getByRole('radio', { name: counterName }).click()
@@ -274,6 +274,28 @@ test('номера с обедов: чат обедов как есть, све�
   const numbers = members.map((person: { station_number: number | null }) => person.station_number).filter((value: number | null) => value !== null)
   expect(new Set(numbers).size).toBe(numbers.length)
 
+  // Людей без «Пика» (нет Telegram) станция узнаёт по номеру из того же списка обедов.
+  expect(saved.numbers).toBe(4)
+  const stationId = (await (await request.post('/api/stations', { data: { name: 'ПК обедов', zoneId: 'blanks' } })).json()).id
+  const code = (await (await request.post(`/api/stations/${stationId}/code`, { data: {} })).json()).code
+  const station = await browser.newContext()
+  expect((await station.request.post('/api/station/pair', { data: { code } })).ok()).toBeTruthy()
+  expect(await (await station.request.get('/api/station/people/4244')).json()).toEqual({ name: 'Отсутствующий' })
+  expect(await (await station.request.get('/api/station/people/4242')).json()).toEqual({ name: 'Номеркин Олег' })
+  const counterName = `Обеденный ${randomUUID().slice(0, 6)}`
+  const made = await station.request.post('/api/station/counters', { data: { number: 4244, name: counterName } })
+  expect(made.status(), await made.text()).toBe(201)
+  const counterId = (await made.json()).counter.id
+  const entryId = randomUUID()
+  const entry = await station.request.post('/api/station/entries', { data: {
+    id: entryId, number: 4244, counterId, hourStart: Date.now() - 3_600_000, good: 7, defects: 0, note: '' } })
+  expect(entry.status(), await entry.text()).toBe(201)
+  expect((await entry.json()).entries.find((item: { id: string }) => item.id === entryId))
+    .toMatchObject({ memberName: 'Отсутствующий', memberNumber: 4244 })
+  expect((await station.request.delete(`/api/station/entries/${entryId}?number=4242`)).status()).toBe(409)
+  expect((await station.request.delete(`/api/station/entries/${entryId}?number=4244`)).ok()).toBeTruthy()
+  await station.close()
+
   // Зашёл под именем из Telegram без фамилии: администратор выбирает его вручную у строки обедов.
   expect(saved.pending).toEqual([{ line: 'Отсутствующий — 4244', number: 4244 }, { line: 'Неизвестная — 98', number: 98 }])
   const vanya = saved.unlisted.find((person: { name: string }) => person.name === 'Ваня Т')
@@ -284,4 +306,66 @@ test('номера с обедов: чат обедов как есть, све�
   // В следующий раз узнаётся по своему номеру, без ручного выбора.
   const again = await (await request.post('/api/stations/numbers', { data: { text: chat } })).json()
   expect(again.matched.find((item: { number: number }) => item.number === 4244)?.name).toBe('Ваня Т')
+
+  // Чат, скопированный из Telegram: заголовки «Имя, [дата время]», голый номер с блюдом, заказ за коллегу,
+  // блюдо с большой буквы, разные разделители, инициалы и отчество, номер пункта списка.
+  const telegramChat = [
+    'Пробов Иван, [07.12.2026 9:15]', '1061 плов', 'Пробов Иван, [07.12.2026 9:16]', '1061 Плов с курицей',
+    'Соседов Пётр, [07.12.2026 9:20]', '1062 суп, компот 250р', '1063 Заказов борщ',
+    '[07.12.2026 10:01] Экспортова Мария: 1064 гречка',
+    'Дефисов - 1065', 'Двоеточиев: 1066', 'Инициалов И.С. 1067', 'Отчествов Пётр Ильич 1068', '1. Пунктов 1069', 'гречка 2', '2 Котлеты',
+  ].join('\n')
+  const parsed = await (await request.post('/api/stations/numbers', { data: { text: telegramChat, onlyOurs: true } })).json()
+  expect(parsed.invalid).toEqual([])
+  expect(parsed.missing.slice().sort()).toEqual(['Пробов Иван — 1061', 'Соседов Пётр — 1062', 'Заказов — 1063', 'Экспортова Мария — 1064',
+    'Дефисов — 1065', 'Двоеточиев — 1066', 'Инициалов — 1067', 'Отчествов Пётр — 1068', 'Пунктов — 1069'].sort())
+
+  // У номера два имени: побеждает то, что чаще; поровну — на проверку, номер не угадывается.
+  const disputed = await (await request.post('/api/stations/numbers', { data: { text: 'Частов 1070\nЧастов (1070)\nРедков 1070\nПервый 1071\nВторой 1071', onlyOurs: true } })).json()
+  expect(disputed.missing).toEqual(['Частов — 1070'])
+  expect(disputed.invalid).toEqual(['1071: Первый или Второй'])
+
+})
+
+test('номер с обедов на станции: первый ввод запоминает фамилию, список номеров у администратора', async ({ browser, request }) => {
+  expect((await request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  expect((await request.patch('/api/stations/feature', { data: { enabled: true } })).ok()).toBeTruthy()
+  const counterName = `Первый ввод ${randomUUID().slice(0, 6)}`
+  expect((await request.post('/api/counters', { data: { name: counterName, target: null, mode: 'piece', zoneId: 'blanks' } })).ok()).toBeTruthy()
+  const { id: stationId } = await (await request.post('/api/stations', { data: { name: 'ПК первого ввода', zoneId: 'blanks' } })).json()
+  const { code } = await (await request.post(`/api/stations/${stationId}/code`, { data: {} })).json()
+  const station = await browser.newContext()
+  const page = await station.newPage()
+  await page.goto(`/station?code=${code}`)
+
+  // Незнакомый номер: станция спрашивает фамилию один раз и сразу пускает к записи.
+  await page.getByLabel('Ваш номер').fill('1077')
+  await page.getByRole('radio', { name: counterName }).click()
+  await page.getByLabel('Годных').fill('5')
+  await page.getByLabel('Брак').press('Enter')
+  await expect(page.getByText('Номер ещё не знаком станции: впишите фамилию')).toBeVisible()
+  await page.getByLabel(/Номер 1077 здесь впервые/).fill('Первовводов Иван')
+  await page.getByRole('button', { name: 'Запомнить' }).click()
+  await expect(page.getByText('Первовводов Иван', { exact: true })).toBeVisible()
+  await page.getByLabel('Годных').fill('5')
+  await page.getByLabel('Брак').press('Enter')
+  await expect(page.getByRole('status')).toContainText(`Записано: Первовводов Иван · ${counterName}`)
+  // Занятый номер так не перезаписать.
+  expect((await station.request.post('/api/station/people', { data: { number: 1077, name: 'Чужой Человек' } })).status()).toBe(409)
+
+  // Администратор видит номер, правит фамилию, добавляет и удаляет номера.
+  let list = await (await request.get('/api/stations/people')).json()
+  expect(list.find((item: { number: number }) => item.number === 1077)).toMatchObject({ name: 'Первовводов Иван', source: 'station', inPik: false })
+  list = await (await request.post('/api/stations/people', { data: { number: 1077, name: 'Первовводов Иван Петрович' } })).json()
+  expect(list.find((item: { number: number }) => item.number === 1077)).toMatchObject({ name: 'Первовводов Иван Петрович', source: 'admin' })
+  expect((await station.request.get('/api/station/people/1077')).ok()).toBeTruthy()
+  const removed = await request.delete('/api/stations/people/1077', { data: {} })
+  list = await removed.json()
+  expect(removed.ok(), JSON.stringify(list)).toBeTruthy()
+  expect(list.some((item: { number: number }) => item.number === 1077)).toBe(false)
+  expect((await station.request.get('/api/station/people/1077')).status()).toBe(404)
+  // Номер сотрудника «Пика» через список вручную не перебить.
+  await giveNumber('900100', 1098)
+  expect((await request.post('/api/stations/people', { data: { number: 1098, name: 'Кто-то' } })).status()).toBe(409)
+  await station.close()
 })

@@ -46,6 +46,7 @@ export default function StationPage() {
   const [number, setNumber] = useState('')
   const [person, setPerson] = useState<{ number: string; name?: string; missing?: boolean }>()
   const [adding, setAdding] = useState(false)
+  const [surname, setSurname] = useState('')
   const [newName, setNewName] = useState('')
   const [newZone, setNewZone] = useState('')
   const lastActivity = useRef(Date.now())
@@ -139,6 +140,23 @@ export default function StationPage() {
 
   const known = person && person.number === number && person.name ? person.name : undefined
 
+  // Нажали «Записать» раньше, чем пришло имя, или проверка номера сорвалась из-за сети: проверяем ещё раз сейчас.
+  async function confirmPerson(empty: string) {
+    if (known) return true
+    if (!/^\d+$/.test(number)) { setError(empty); numberInput.current?.focus(); return false }
+    try {
+      const found = await api<{ name: string }>(`station/people/${number}`)
+      setPerson({ number, name: found.name })
+      return true
+    } catch (problem) {
+      const missing = problem instanceof ApiError && problem.status === 404
+      setPerson({ number, missing })
+      setError(missing ? 'Номер ещё не знаком станции: впишите фамилию и нажмите «Запомнить».' : text(problem))
+      if (!missing) numberInput.current?.focus()
+      return false
+    }
+  }
+
   const counters = board?.counters ?? []
   const selected = counters.find(counter => counter.id === counterId) ?? (counters.length === 1 ? counters[0] : undefined)
   const hours = useMemo(() => todayHours(now), [now])
@@ -154,11 +172,6 @@ export default function StationPage() {
     const good = Number(values.get('good') || 0)
     const defects = Number(values.get('defects') || 0)
     const note = String(values.get('note') ?? '').trim()
-    if (!known) {
-      setError(number ? 'Такого номера нет. Проверьте свой номер.' : 'Введите свой номер.')
-      numberInput.current?.focus()
-      return
-    }
     if (good + defects === 0 && !note) {
       setError('Укажите количество или причину.')
       return
@@ -166,6 +179,7 @@ export default function StationPage() {
     setBusy(true)
     setError('')
     try {
+      if (!await confirmPerson('Введите свой номер.')) return
       const result = await api<Board & { person: string }>('station/entries', 'POST', {
         id: crypto.randomUUID(), number: Number(number), counterId: selected.id, hourStart: chosenHour, good, defects, note,
       })
@@ -181,20 +195,35 @@ export default function StationPage() {
     }
   }
 
+  // Первый ввод номера с обедов: станция запоминает его с фамилией, дальше узнаёт сама.
+  async function claim() {
+    const name = surname.trim()
+    if (busy || !name) return
+    setBusy(true)
+    setError('')
+    try {
+      const found = await api<{ name: string }>('station/people', 'POST', { number: Number(number), name })
+      setPerson({ number, name: found.name })
+      setSurname('')
+      lastActivity.current = Date.now()
+      goodInput.current?.focus()
+    } catch (problem) {
+      setError(text(problem))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function addCounter() {
     const name = newName.trim()
     if (busy) return
-    if (!known) {
-      setError(number ? 'Такого номера нет. Проверьте свой номер.' : 'Сначала введите свой номер.')
-      numberInput.current?.focus()
-      return
-    }
     if (!name) { setError('Введите название счётчика.'); return }
     const zoneId = board?.station.zoneId ?? newZone
     if (!zoneId) { setError('Выберите место, где вы работаете.'); return }
     setBusy(true)
     setError('')
     try {
+      if (!await confirmPerson('Сначала введите свой номер.')) return
       const result = await api<Board & { counter: { id: string; name: string } }>('station/counters', 'POST', { number: Number(number), name, zoneId })
       setBoard(result)
       setCounterId(result.counter.id)
@@ -271,8 +300,15 @@ export default function StationPage() {
           </label>
           {known && <p className="station-who" aria-live="polite"><b>{known}</b>
             <button type="button" onClick={() => { setNumber(''); setNotice(''); numberInput.current?.focus() }}>Не я</button></p>}
-          {number && person?.number === number && person.missing && <p className="station-error" aria-live="polite">Номер не найден</p>}
         </div>
+        {number && person?.number === number && person.missing && <div className="station-claim" role="group" aria-label="Новый номер">
+          <label>Номер {number} здесь впервые. Ваша фамилия и имя
+            <input maxLength={80} autoComplete="off" placeholder="Например: Зеленин Иван" value={surname}
+              onChange={event => { setSurname(event.target.value); lastActivity.current = Date.now() }}
+              onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void claim() } }} />
+          </label>
+          <button type="button" disabled={busy || surname.trim().length < 2} onClick={() => void claim()}>Запомнить</button>
+        </div>}
         <div className="station-tiles" role="radiogroup" aria-label="Что считаем">
           {counters.map(counter => <button key={counter.id} type="button" role="radio" aria-checked={selected?.id === counter.id}
             onClick={() => { setCounterId(counter.id); goodInput.current?.focus() }}>{counter.name}</button>)}
