@@ -179,8 +179,8 @@ const fold = (value: string) => value.toLocaleLowerCase('ru-RU').replaceAll('ё'
 const word = '[А-ЯЁ][А-ЯЁа-яё-]+'
 /** «Фамилия (42)», «Фамилия 42», «Фамилия Имя 42:», «Фамилия №84», «Фамилия(1036)» — фамилия в начале строки, сразу за ней номер. */
 const nameFirst = new RegExp(`^(${word})(?:\\s+(${word}))?\\s*(?:\\((\\d{1,7})\\)|№\\s*(\\d{1,7})|(\\d{1,7})(?![\\d.,]|\\s*(?:р|₽|руб|шт|x|х)))`)
-/** «98. Авдеева» — номер первым. */
-const numberFirst = new RegExp(`^(\\d{1,7})\\.\\s*(${word})`)
+/** «98. Авдеева», «1013: Зеленин Иван», «1013 — Зеленин», «1013 Зеленин» — номер первым. */
+const numberFirst = new RegExp(`^(\\d{1,7})(\\s*[.:)–—-]\\s*|\\s+)(${word})(?:\\s+(${word}))?`)
 
 /**
  * Разбирает текст чата обедов как есть: из каждой строки, которая начинается с фамилии и номера, берёт пару «фамилия — номер».
@@ -195,7 +195,8 @@ export function lunchNumbers(text: string) {
     const a = line.match(nameFirst)
     if (a) { name = [a[1], a[2]].filter(Boolean).join(' '); number = Number(a[3] ?? a[4] ?? a[5]) }
     const b = !a && line.match(numberFirst)
-    if (b) { name = b[2]; number = Number(b[1]) }
+    // Без знака после номера («2 Котлеты») — только четырёхзначные номера, чтобы не брать количество еды.
+    if (b && (b[2].trim() || Number(b[1]) >= 1000)) { name = [b[3], b[4]].filter(Boolean).join(' '); number = Number(b[1]) }
     if (!name || !number || number < 1) continue
     const key = `${fold(name)}|${number}`
     if (!found.has(key)) found.set(key, { line: line.slice(0, 120), name, number })

@@ -18,6 +18,7 @@ import { NudgePrompt, RollCallPrompt } from './roll-call'
 import { startTelemetry, track } from '../lib/telemetry'
 import { ShiftPanel } from './shifts'
 import { useZones } from './zones'
+import { CounterPicker } from './counter-picker'
 import { PikMark, RatioBar } from './art'
 import { Tour, tourSeen } from './tour'
 import { browserPath } from '../lib/site'
@@ -424,6 +425,12 @@ export default function Home() {
     void drain()
   }
 
+  async function moveShift(zoneId: string) {
+    shiftVersion.current++
+    try { setShift(await api<ShiftState>('shift/zone', 'POST', { zoneId })) }
+    catch (error) { notify({ text: message(error), tone: 'error' }) }
+  }
+
   async function extendShift(minutes: number) {
     shiftVersion.current++
     try {
@@ -676,17 +683,10 @@ export default function Home() {
           {user.role !== 'viewer' && <NudgePrompt nudge={shift?.nudge} />}
           {!tour && <HomeScreenHint />}
           <ShiftPanel state={shiftView} clock={clock}
-            error={shiftError} pending={shiftPending} onMark={markShift} onExtend={extendShift}
+            error={shiftError} pending={shiftPending} onMark={markShift} onExtend={extendShift} onMove={moveShift}
             suggestedZone={selected?.zone_id} />
           {selected ? <div className="counter-select">
-            <label><span className="sr-only">Счётчик</span><Layers3 size={19} /><select value={selected.id} onChange={event => selectCounter(event.target.value)}>
-              {myZone && counters.some(item => item.zone_id === myZone.id)
-                ? <><optgroup label={`Моя позиция · ${myZone.code}`}>{counters.filter(item => item.zone_id === myZone.id)
-                    .map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</optgroup>
-                  <optgroup label="Другие">{counters.filter(item => item.zone_id !== myZone.id)
-                    .map(item => <option key={item.id} value={item.id}>{zoneCodes.get(item.zone_id ?? '') ? `${zoneCodes.get(item.zone_id!)} · ` : ''}{item.name}</option>)}</optgroup></>
-                : counters.map(item => <option key={item.id} value={item.id}>{zoneCodes.get(item.zone_id ?? '') ? `${zoneCodes.get(item.zone_id!)} · ` : ''}{item.name}</option>)}
-            </select><ChevronDown size={16} /></label>
+            <CounterPicker counters={counters} selected={selected} zones={zones} myZone={myZone} onSelect={selectCounter} />
             {mayConfigure && <button className="icon-button" aria-label="Настройки счётчика" onClick={() => setModal({ edit: selected })}><Settings2 size={20} /></button>}
             {batch && <button className="count-actions-button" aria-label="Действия" onClick={() => setModal('countActions')}>
               <MoreHorizontal size={20} /><span>Действия</span>

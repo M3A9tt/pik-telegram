@@ -180,7 +180,7 @@ export default function BoardPage() {
         </table>
       </div>}
 
-      <p className="board-foot">Итог часа вносят на станции поста. Это пилотные данные, не официальный учёт. Время московское.</p>
+      <p className="board-foot">Время московское.</p>
     </main>
   </div>
 }

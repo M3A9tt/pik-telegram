@@ -8,6 +8,7 @@ import type { BoardLink } from '../lib/station-board'
 import type { NumberImport } from '../lib/stations'
 import { useZones, workZones } from './zones'
 import { StationTable } from './station-table'
+import { Select } from './select'
 
 // Станции постов (черновик): общий компьютер без Telegram для почасового ввода.
 
@@ -61,7 +62,7 @@ export function StationsAdmin({ owner }: { owner: boolean }) {
   if (!enabled) return <>
     <h2>Станции постов</h2>
     <div className="card form">
-      <p className="edit-hint">Выключено. Пока станции выключены, страница станции не работает, а личные номера не видны сотрудникам.
+      <p className="edit-hint">Станции выключены.
         Станция — общий компьютер без Telegram (например, в чистой зоне), где раз в час вносят, сколько сделано.</p>
       {owner ? <button className="primary" disabled={busy} onClick={() => void toggle(true)}>Включить станции постов</button>
         : <p className="edit-hint">Включить их может владелец.</p>}
@@ -72,8 +73,7 @@ export function StationsAdmin({ owner }: { owner: boolean }) {
   return <>
     <h2>Станции постов · черновик</h2>
     {owner && <button type="button" className="secondary" disabled={busy} onClick={() => void toggle(false)}>Выключить станции постов</button>}
-    <p className="edit-hint">Общий компьютер без Telegram, например в чистой зоне. Ответственные раз в час вносят, сколько сделано,
-      и при необходимости причину просадки. Записи входят в «Цех», сводку и рассылку как выпуск счётчика поста.</p>
+    <p className="edit-hint">Общий ПК без Telegram. Раз в час вносят выпуск и причину простоя.</p>
     <form className="card form" onSubmit={event => {
       event.preventDefault()
       const form = event.currentTarget
@@ -85,10 +85,10 @@ export function StationsAdmin({ owner }: { owner: boolean }) {
       })
     }}>
       <label>Название станции<input name="name" required maxLength={60} placeholder="Например: ПК в чистой зоне" /></label>
-      <label>Позиция<select name="zoneId" defaultValue="">
+      <label>Позиция<Select name="zoneId" defaultValue="">
         <option value="">Все счётчики</option>
         {workZones(zones).map(zone => <option key={zone.id} value={zone.id}>{zone.name}</option>)}
-      </select></label>
+      </Select></label>
       <button className="primary" disabled={busy}><Plus size={17} /> Добавить станцию</button>
     </form>
     {pairing && <div className="card form invite-result">
@@ -112,7 +112,7 @@ export function StationsAdmin({ owner }: { owner: boolean }) {
     <div className="card form"><StationTable entries={entries} showStation /></div>
     <BoardShare />
     <h2>Номера сотрудников для станции</h2>
-    <p className="edit-hint">Номер вводится при каждой записи на станции вместо входа. Номера берутся только из чата обедов. Сотрудник видит свой номер в профиле, а вы — в «Команде» рядом с именем.</p>
+    <p className="edit-hint">На станции вводят номер из чата обедов.</p>
     <LunchNumbers onSaved={load} />
   </>
 }
@@ -146,8 +146,7 @@ function BoardShare() {
 
   return <section aria-label="Таблица по ссылке">
     <h2>Таблица по ссылке</h2>
-    <p className="edit-hint">Почасовую таблицу всех станций можно открыть по ссылке, без Telegram: для начальника, на экран в цехе
-      или в общий чат. По ссылке видны часы, количество, брак и причины просадки. Имён и номеров сотрудников там нет.</p>
+    <p className="edit-hint">Таблица всех станций без Telegram, без имён.</p>
     {link === undefined && !error && <p className="edit-hint">Загрузка…</p>}
     {link === null && <div className="card form board-share">
       <p>Сейчас таблица видна только на станциях и здесь.</p>
@@ -202,7 +201,7 @@ function LunchNumbers({ onSaved }: { onSaved: () => Promise<void> | void }) {
       <textarea rows={6} value={text} onChange={event => { setText(event.target.value); setResult(undefined); setPicks({}) }}
         placeholder={'Вставьте чат заказа обедов целиком, например:\nИванов (42) гречка, котлета 390р\nПетров 1015 плов'} />
     </label>
-    <p className="edit-hint">«Пик» возьмёт строки, где сначала фамилия, потом номер: «Иванов (42)», «Петров 1015», «Сидоров №84», «98. Смирнова». Еда и цены не мешают.</p>
+    <p className="edit-hint">Фамилия и номер в любом порядке. Еда и цены не мешают.</p>
     <label className="check"><input type="checkbox" checked={onlyOurs} onChange={event => { setOnlyOurs(event.target.checked); setResult(undefined) }} />
       Только наши номера (1000–1099)</label>
     <button type="button" className="secondary" disabled={busy || !text.trim()} onClick={() => void check(false)}>Проверить</button>
@@ -214,11 +213,11 @@ function LunchNumbers({ onSaved }: { onSaved: () => Promise<void> | void }) {
       {!result.applied && result.matched.length > 0 &&
         <button type="button" className="primary" disabled={busy} onClick={() => void check(true)}>Сохранить номера</button>}
       {!result.applied && result.pending.length > 0 && <details open className="lunch-pick"><summary>Не узнал по фамилии: {result.pending.length}</summary>
-        <p className="edit-hint">Если человек уже зашёл в «Пик» под другим именем, выберите его. В следующий раз «Пик» узнает его по номеру.</p>
+        <p className="edit-hint">Выберите, кто это. Дальше узнается по номеру.</p>
         <ul>{result.pending.map(item => {
           const similar = result.ambiguous.find(entry => entry.line === item.line)
           return <li key={item.line}><span>{item.line}{similar ? <small> · похожи: {similar.names.join(', ')}</small> : null}</span>
-            <select aria-label={'Кто это: ' + item.line} value={picks[item.number] ?? ''} disabled={busy} onChange={event => {
+            <Select aria-label={'Кто это: ' + item.line} value={picks[item.number] ?? ''} disabled={busy} onChange={event => {
               const next = { ...picks, [item.number]: event.target.value }
               setPicks(next)
               void check(false, next)
@@ -226,7 +225,7 @@ function LunchNumbers({ onSaved }: { onSaved: () => Promise<void> | void }) {
               <option value="">— нет в «Пике» —</option>
               {result.unlisted.slice().sort((a, b) => a.name.localeCompare(b.name, 'ru')).map(person =>
                 <option key={person.id} value={person.id}>{person.name}{person.job ? ` · ${person.job}` : ''}</option>)}
-            </select></li>
+            </Select></li>
         })}</ul></details>}
       {result.unlisted.length > 0 && <details open><summary>Есть в «Пике», нет в обедах: {result.unlisted.length}</summary>
         <ul>{result.unlisted.map(person => <li key={person.name + person.job}>{person.name}{person.job ? ` · ${person.job}` : ''}</li>)}</ul></details>}

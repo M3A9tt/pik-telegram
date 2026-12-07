@@ -5,6 +5,7 @@ import { ArrowLeft, ChevronRight, Package, Plus, RotateCw } from 'lucide-react'
 import { api, ApiError, message } from '../lib/client'
 import type { Counter, Pallet, PalletMember, PalletSet } from '../lib/types'
 import { Dialog } from './dialog'
+import { Select } from './select'
 
 const time = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' })
 const states = { good: 'Годно', defect: 'Брак', removed: 'Снят с учёта' }
@@ -105,13 +106,13 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
       <h1>{heading}</h1>
     </header>
     {!activePallet && <div className="pallet-toolbar">
-      <select aria-label="Счётчик палетов" value={counter} disabled={busy} onChange={event => {
+      <Select aria-label="Счётчик палетов" value={counter} disabled={busy} onChange={event => {
         setCounter(event.target.value); setSelection(new Set()); setPages([]); setError('')
       }}>
         {!creating && <option value="">Все счётчики</option>}
         {creating && !available.length && <option value="">Нет счётчиков комплектов</option>}
         {(creating ? available : counters).map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
-      </select>
+      </Select>
       {!creating && canCreate && available.length > 0 && <button type="button" className="primary" onClick={() => {
         setCounter(available.find(item => item.id===counter)?.id ?? available[0].id)
         setCreating(true); setPages([]); setError(''); setNotice('')

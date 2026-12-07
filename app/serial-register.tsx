@@ -8,6 +8,7 @@ import { NoteDialog } from './notes'
 import { BarcodeScanner } from './scanner'
 import { lastSerialDigits } from './serial'
 import { repairStatuses, type Counter, type SerialRegisterEntry } from '../lib/types'
+import { Select } from './select'
 
 type Result = { entries: SerialRegisterEntry[]; more: boolean }
 const labels = { ...repairStatuses, good: 'Годно', new: 'Брак', defect: 'Брак' }
@@ -65,17 +66,17 @@ export function SerialRegister({ counters, initialCounter, initialShift, latestS
       setRevision(value => value + 1)
     }}>
       <div className="serial-register-filters">
-        <select aria-label="Счётчик" value={counter} onChange={event => { setCounter(event.target.value); setOffset(0) }}>
+        <Select aria-label="Счётчик" value={counter} onChange={event => { setCounter(event.target.value); setOffset(0) }}>
           <option value="">Все счётчики</option>
           {counters.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
-        </select>
-        <select aria-label="Период" value={shift ? 'shift' : 'all'} onChange={event => {
+        </Select>
+        <Select aria-label="Период" value={shift ? 'shift' : 'all'} onChange={event => {
           setShift(event.target.value === 'shift' ? latestShift ?? initialShift ?? '' : '')
           setOffset(0)
         }}>
           <option value="all">За всё время</option>
           <option value="shift" disabled={!latestShift && !initialShift}>За смену</option>
-        </select>
+        </Select>
       </div>
       <div className="serial-search">
         <input id="serial-register-input" aria-label="Серийный номер" type="search" enterKeyHint="search" value={query}

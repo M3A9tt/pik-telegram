@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../lib/client'
 import type { DefectDetails, DefectGroup } from '../lib/types'
+import { Select } from './select'
 
 const blank = { subject: '', detail: '' }
 
@@ -116,12 +117,12 @@ export function DefectGroupsFields({ counter, entry }: { counter: string; entry:
 export function CorrectionReason() {
   const [reason, setReason] = useState('')
   return <div className="defect-picker">
-    <label>Причина правки<select name="reasonChoice" value={reason} required onChange={event => setReason(event.target.value)}>
+    <label>Причина правки<Select name="reasonChoice" value={reason} required onChange={event => setReason(event.target.value)}>
       <option value="">Выберите причину</option>
       {['Сверка фактического количества', 'Двойная запись', 'Ошибочный счётчик', 'Начинаем заново'].map(text =>
         <option key={text}>{text}</option>)}
       <option value="custom">Своя причина</option>
-    </select></label>
+    </Select></label>
     {reason === 'custom' && <label>Пояснение<input name="reason" minLength={3} maxLength={300} required /></label>}
   </div>
 }

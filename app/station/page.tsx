@@ -5,6 +5,7 @@ import { api, ApiError } from '../../lib/client'
 import type { Station, StationEntry } from '../../lib/stations'
 import { hourLabel, StationTable } from '../station-table'
 import './station.css'
+import { Select } from '../select'
 
 // Станция поста (черновик). Общий компьютер без Telegram: раз в час ответственный вносит,
 // сколько сделано, и при необходимости коротко пишет причину просадки.
@@ -231,7 +232,7 @@ export default function StationPage() {
     <header className="station-header"><b>Пик</b><span>Станция поста</span></header>
     <form className="station-card station-pair" onSubmit={event => { event.preventDefault(); void pair(code) }}>
       <h1>Привязка компьютера</h1>
-      <p>Администратор создаёт станцию в «Команде → Станции постов» и даёт код из 8 символов. Код действует 15 минут.</p>
+      <p>Код из 8 символов даёт администратор. Действует 15 минут.</p>
       <label>Код привязки
         <input value={code} onChange={event => setCode(event.target.value)} autoFocus autoComplete="off" maxLength={20} placeholder="ABCD2345" />
       </label>
@@ -262,7 +263,7 @@ export default function StationPage() {
     </main> : <main className="station-main">
       <form className="station-card station-form" onSubmit={submit} aria-label="Почасовой ввод">
         <h1>Сколько сделано за час</h1>
-        {counters.length === 0 && <p>У позиции этой станции пока нет счётчиков. Введите свой номер и нажмите «+ Новый счётчик».</p>}
+        {counters.length === 0 && <p>Счётчиков нет. Введите номер и нажмите «+ Новый счётчик».</p>}
         <div className="station-person">
           <label>Ваш номер
             <input ref={numberInput} type="number" inputMode="numeric" min={1} autoFocus autoComplete="off" placeholder="Номер с обедов, например 42"
@@ -286,18 +287,18 @@ export default function StationPage() {
           {board?.station.zoneId
             ? <p className="station-place">Место: <b>{board.station.zoneName}</b></p>
             : <label>Где вы работаете
-              <select value={newZone} onChange={event => { setNewZone(event.target.value); lastActivity.current = Date.now() }}>
+              <Select value={newZone} onChange={event => { setNewZone(event.target.value); lastActivity.current = Date.now() }}>
                 <option value="">Выберите место</option>
                 {(board?.zones ?? []).map(zone => <option key={zone.id} value={zone.id}>{zone.name}</option>)}
-              </select>
+              </Select>
             </label>}
           <button type="button" className="station-primary" disabled={busy} onClick={() => void addCounter()}>Создать</button>
           <button type="button" onClick={() => { setAdding(false); setNewName('') }}>Отмена</button>
         </div>}
         <label>Час
-          <select value={chosenHour} onChange={event => setHour(Number(event.target.value))}>
+          <Select value={chosenHour} onChange={event => setHour(Number(event.target.value))}>
             {hours.map(start => <option key={start} value={start}>{hourLabel(start)}{start === hours[0] ? ' (сейчас)' : ''}</option>)}
-          </select>
+          </Select>
         </label>
         <div className="station-numbers">
           <label>Годных<input ref={goodInput} name="good" type="number" inputMode="numeric" min={0} max={100000} placeholder="0" /></label>

@@ -16,6 +16,7 @@ import { CountHistory, ShiftHistory, ShiftScheduleForm } from './shifts'
 import { useZones, workZones, ZonesAdmin } from './zones'
 import { StationsAdmin } from './stations-admin'
 import { RatioBar } from './art'
+import { Select } from './select'
 
 type Person = Pick<Member, 'id' | 'name' | 'job'>
 
@@ -142,10 +143,10 @@ export function BatchFillEditor({ counter, edit, paused, onClose, onSaved }: {
         onSaved(result.state, result.closed)
       })
     }}>
-      <label>Что сделать<select value={close ? 'close' : 'fill'} onChange={event => setClose(event.target.value === 'close')}>
+      <label>Что сделать<Select value={close ? 'close' : 'fill'} onChange={event => setClose(event.target.value === 'close')}>
         <option value="fill">Заполнить текущую партию</option>
         <option value="close" disabled={paused}>Заполнить и закрыть партии</option>
-      </select></label>
+      </Select></label>
       {close && <>
         <label>Количество партий<input name="count" type="number" inputMode="numeric" min={1} max={20} defaultValue={2} required /></label>
         <small>Первая в списке — текущая партия. После закрытия откроется новая.</small>
@@ -191,13 +192,13 @@ export function CounterEditor({ edit, onClose, onSaved }: {
       {!edit && <label className="check"><input type="checkbox" checked={bulk} onChange={event => setBulk(event.target.checked)} /> Создать несколько счётчиков</label>}
       {bulk ? <label>Названия счётчиков<textarea name="names" rows={4} maxLength={2025} placeholder="Одно название на строку" required /></label>
         : <label>Название счётчика<input name="name" maxLength={80} defaultValue={edit?.name} required /></label>}
-      {!edit && <label>Режим подсчёта<select value={mode} onChange={event => setMode(event.target.value as CounterMode)}>
+      {!edit && <label>Режим подсчёта<Select value={mode} onChange={event => setMode(event.target.value as CounterMode)}>
         <option value="batch">По партиям</option><option value="piece">Поштучно</option><option value="set">Комплектами</option>
-      </select></label>}
-      {zones.length > 0 && !bulk && <label>Позиция<select name="zoneId" defaultValue={edit?.zone_id ?? ''}>
+      </Select></label>}
+      {zones.length > 0 && !bulk && <label>Позиция<Select name="zoneId" defaultValue={edit?.zone_id ?? ''}>
         <option value="">Без позиции</option>
         {zones.map(zone => <option key={zone.id} value={zone.id}>{zone.code} · {zone.name}</option>)}
-      </select></label>}
+      </Select></label>}
       {byBatch && <label>{edit ? 'Норма для следующих партий' : 'Всего штук в партии'}<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit?.target ?? 100} required /></label>}
       {!bulk && <label className="check"><input type="checkbox" name="finalProduct" defaultChecked={edit?.final_product} />
         Конечное изделие — входит в общий выпуск цеха</label>}
@@ -261,9 +262,9 @@ export function CountEditor({ edit, onClose, onSaved, advanced = true, mayConfig
         <p className="edit-hint">Партия и её количество исчезнут из сводки.{!edit.closed && ' Откроется новая партия с нуля.'}</p>
         <label className="check"><input type="checkbox" name="confirmDelete" required />Подтверждаю удаление партии</label>
       </> : <>
-        {advanced && !edit.closed && <label>Тип подсчёта<select value={mode} onChange={event => setMode(event.target.value as CounterMode)}>
+        {advanced && !edit.closed && <label>Тип подсчёта<Select value={mode} onChange={event => setMode(event.target.value as CounterMode)}>
           {Object.entries(counterModes).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
-        </select></label>}
+        </Select></label>}
         {advanced && mode === 'batch' && <>
           <label>Название партии<input name="label" defaultValue={edit.values.label} maxLength={80} /></label>
           <label>Норма партии<input name="target" type="number" inputMode="numeric" min={1} max={1_000_000} defaultValue={edit.values.target ?? 100} required /></label>
@@ -608,19 +609,19 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
       <button className="secondary" aria-pressed={view === 'items'} onClick={() => setView('items')}>Поиск изделия</button>
     </div>
     {view !== 'items' && <div className="filters card">
-      <label>Счётчик<select aria-label="Счётчик" value={counter} onChange={event => { setCounter(event.target.value); setDefectBatch(undefined); setOffset(0) }}>
+      <label>Счётчик<Select aria-label="Счётчик" value={counter} onChange={event => { setCounter(event.target.value); setDefectBatch(undefined); setOffset(0) }}>
         <option value="">Все счётчики</option>{counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select></label>
-      {view === 'defects' && repairZones.length > 0 && <label>Очередь ремонта<select aria-label="Очередь ремонта" value={repairZone}
+      </Select></label>
+      {view === 'defects' && repairZones.length > 0 && <label>Очередь ремонта<Select aria-label="Очередь ремонта" value={repairZone}
         onChange={event => { setRepairZone(event.target.value); setOffset(0) }}>
         <option value="">Весь брак</option>{repairZones.map(zone => <option key={zone.id} value={zone.id}>{zone.code} · ждут ремонта</option>)}
-      </select></label>}
-      <label>Сотрудник<select aria-label="Сотрудник" value={actor} onChange={event => { setActor(event.target.value); setOffset(0) }}>
+      </Select></label>}
+      <label>Сотрудник<Select aria-label="Сотрудник" value={actor} onChange={event => { setActor(event.target.value); setOffset(0) }}>
         <option value="">Вся команда</option>{people.map(person => <option key={person.id} value={person.id}>{person.name} · {person.job}</option>)}
-      </select></label>
-      <label>Период<select value={period} onChange={event => { setPeriod(event.target.value); setOffset(0) }}>
+      </Select></label>
+      <label>Период<Select value={period} onChange={event => { setPeriod(event.target.value); setOffset(0) }}>
         <option value="all">Всё время</option><option value="day">Последние 24 часа</option><option value="today">Сегодня</option><option value="week">Последние 7 дней</option><option value="custom">Выбрать даты</option>
-      </select></label>
+      </Select></label>
       {period === 'custom' && <><label>С даты<input type="date" value={from} onChange={event => { setFrom(event.target.value); setOffset(0) }} /></label>
         <label>По дату<input type="date" value={to} onChange={event => { setTo(event.target.value); setOffset(0) }} /></label></>}
     </div>}
@@ -807,11 +808,11 @@ export function Team({ user, onOpenProfile, onRequests }: {
     </>}
 
     {view === 'settings' && <div className="list team-settings">
-      <SettingsEntry icon={<MapPin size={21} />} title="Позиции цеха" text="Что считается на каждом участке и куда уходит брак" onClick={() => setView('zones')} />
+      <SettingsEntry icon={<MapPin size={21} />} title="Позиции цеха" text="Участки и куда уходит брак" onClick={() => setView('zones')} />
       <SettingsEntry icon={<Clock size={21} />} title="Рабочий день"
         text={schedule ? `${schedule.starts}–${schedule.ends}${schedule.lunchStarts ? ` · обед ${schedule.lunchStarts}–${schedule.lunchEnds}` : ''}` : 'Начало, конец и обед'}
         onClick={() => setView('schedule')} />
-      {access && <SettingsEntry icon={<MonitorSmartphone size={21} />} title="Станции постов" text="Общий ПК на посту, таблица по ссылке, номера из чата обедов" onClick={() => setView('stations')} />}
+      {access && <SettingsEntry icon={<MonitorSmartphone size={21} />} title="Станции постов" text="ПК на посту и номера с обедов" onClick={() => setView('stations')} />}
     </div>}
     {view === 'zones' && <>{back}<ZonesAdmin /></>}
     {view === 'schedule' && <>{back}<ShiftScheduleForm schedule={schedule} onSave={async value => {
@@ -863,7 +864,7 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
       setUrl((await api<{ url: string }>('invites', 'POST', { kind: 'mass' })).url)
       setCopied(false)
     })}>
-      <p className="edit-hint">Отправьте ссылку в рабочий чат. Человек откроет её в Telegram и оставит заявку. Роль вы выберете, когда одобрите заявку, поэтому пересланная ссылка прав не даёт.</p>
+      <p className="edit-hint">Человек оставит заявку, роль выберете при одобрении.</p>
       {url && <div className="invite-result">
         <label>Ссылка · 7 дней<input readOnly value={url} onFocus={event => event.target.select()} /></label>
         <button type="button" className="primary" onClick={() => {
@@ -912,11 +913,11 @@ function ApplicationReview({ user, application, onClose, onSaved }: {
     }}>
       <label>Имя в команде<input name="name" defaultValue={application.name} required maxLength={80} /></label>
       <label>Должность<input name="job" defaultValue={application.job} required maxLength={80} /></label>
-      <label>Роль сотрудника<select name="role" defaultValue="" required>
+      <label>Роль сотрудника<Select name="role" defaultValue="" required>
         <option value="" disabled>Выберите роль</option>
         {Object.entries(roles).filter(([key]) => key !== 'admin' || user.is_owner).map(([key, label]) =>
           <option key={key} value={key}>{label}</option>)}
-      </select></label>
+      </Select></label>
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <button className="primary" disabled={form.busy}>Одобрить заявку</button>
       <button className="secondary" value="reject" formNoValidate disabled={form.busy}>Отклонить</button>
@@ -944,9 +945,9 @@ function MemberEditor({ user, member, onClose, onSaved }: { user: Member; member
     }}>
       <label>Имя<input name="name" defaultValue={member.name} required maxLength={80} /></label>
       <label>Должность<input name="job" defaultValue={member.job} required maxLength={80} /></label>
-      <label>Роль<select name="role" value={selectedRole} onChange={event => setSelectedRole(event.target.value as Role)} disabled={self}>
+      <label>Роль<Select name="role" value={selectedRole} onChange={event => setSelectedRole(event.target.value as Role)} disabled={self}>
         {(Object.keys(roles) as Role[]).filter(role => role !== 'admin' || user.is_owner || self).map(role => <option key={role} value={role}>{roles[role]}</option>)}
-      </select></label>
+      </Select></label>
       <label className="check"><input type="checkbox" name="active" defaultChecked={member.active} disabled={self} /> Доступ к команде</label>
       {selectedRole === 'operator' && <>
         <label className="check"><input type="checkbox" checked={temporaryPermission} onChange={event => setTemporaryPermission(event.target.checked)} /> Расширенные права на партии</label>

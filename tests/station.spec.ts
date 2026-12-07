@@ -1,7 +1,16 @@
 import { createHmac, randomUUID } from 'node:crypto'
-import { test, expect } from '@playwright/test'
+import { test, expect, type Locator } from '@playwright/test'
 import { Pool } from 'pg'
 import { token } from '../playwright.config'
+
+/** Поле выбора «Пика»: кнопка открывает лист, в нём пункт по значению или по тексту. */
+async function choose(target: Locator, option: string | { label: string }) {
+  await target.click()
+  const list = target.page().getByRole('listbox').last()
+  await (typeof option === 'string' ? list.locator(`[data-value="${option}"]`) : list.getByRole('option', { name: option.label, exact: true })).click()
+  await expect(list).toHaveCount(0)
+}
+
 
 /** Номера станции дают только из чата обедов; в тестах администратору ставим свой номер напрямую. */
 async function giveNumber(id: string, number: number) {
@@ -106,7 +115,7 @@ test('станция поста: привязка по коду, почасов�
   await widePage.getByLabel('Название нового счётчика').fill(`${fresh} БК`)
   await widePage.getByRole('button', { name: 'Создать' }).click()
   await expect(widePage.locator('.station-error')).toContainText('Выберите место')
-  await widePage.getByLabel('Где вы работаете').selectOption({ label: 'Большой конвейер' })
+  await choose(widePage.getByLabel('Где вы работаете'), { label: 'Большой конвейер' })
   await widePage.getByRole('button', { name: 'Создать' }).click()
   await expect(widePage.getByRole('status')).toContainText(`Новый счётчик «${fresh} БК» открыт`)
   const wideBoard = await (await widePage.context().request.get('/api/station')).json()
@@ -244,6 +253,11 @@ test('номера с обедов: чат обедов как есть, све�
   const preferred = await (await request.post('/api/stations/numbers', { data: { text: chat.replace('Номеркин (4242)', 'Номеркин (1042)') + '\nНомеркин (42)' } })).json()
   expect(preferred.matched.find((item: { name: string }) => item.name === 'Номеркин Олег').number).toBe(1042)
   expect(preferred.invalid).toEqual([])
+  // Номер первым тоже читается: «4243: Обедова Анна», «4242 Номеркин». Количество еды («2 Котлеты») — нет.
+  const reversed = await (await request.post('/api/stations/numbers', { data: { text: '4243: Обедова Анна\n4242 Номеркин\n2 Котлеты' } })).json()
+  expect(reversed.matched.map((item: { name: string; number: number }) => [item.name, item.number]).sort())
+    .toEqual([['Номеркин Олег', 4242], ['Обедова Анна', 4243]])
+  expect(reversed.missing).toEqual([])
   const check = await (await request.post('/api/stations/numbers', { data: { text: chat } })).json()
   expect(check.applied).toBe(false)
   expect(check.matched.map((item: { name: string; number: number }) => [item.name, item.number]).sort())

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { api, message } from '../lib/client'
 import { ZoneIcon } from './art'
 import { zoneKinds, type Zone, type ZoneKind } from '../lib/types'
+import { Select } from './select'
 
 let cache: Promise<Zone[]> | undefined
 const listeners = new Set<(zones: Zone[]) => void>()
@@ -71,20 +72,20 @@ export function ZonesAdmin() {
       <label>Код<input name="code" maxLength={6} required defaultValue={zone?.code} /></label>
       <label>Название<input name="name" maxLength={60} required defaultValue={zone?.name} /></label>
     </div>
-    <label>Что считается здесь<select name="kind" defaultValue={zone?.kind ?? 'other'}>
+    <label>Что считается здесь<Select name="kind" defaultValue={zone?.kind ?? 'other'}>
       {Object.entries(zoneKinds).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
-    </select></label>
+    </Select></label>
     <div className="zone-fields">
-      <label>Брак уходит в<select name="repairZone" defaultValue={zone?.repairZone ?? ''}>
+      <label>Брак уходит в<Select name="repairZone" defaultValue={zone?.repairZone ?? ''}>
         <option value="">Общий список брака</option>
         {repairs.filter(item => item.id !== zone?.id).map(item => <option key={item.id} value={item.id}>{item.code} · {item.name}</option>)}
-      </select></label>
+      </Select></label>
       <label>Порядок<input name="position" type="number" min={0} max={10000} defaultValue={zone?.position ?? (zones.at(-1)?.position ?? 0) + 10} /></label>
     </div>
   </>
   return <section className="zones-admin">
     <h2>Позиции цеха</h2>
-    <p>В итог цеха «Готово» идут позиции с типом «Выпуск» и «Тест». «Сборка — уходит на тест» в итог не входит, чтобы панели не считались дважды.</p>
+    <p>В «Готово» идут «Выпуск» и «Тест».</p>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="list">{zones.map(zone => <details className="card zone-row" key={zone.id}>
       <summary><ZoneIcon kind={zone.kind} size={20} /><ZoneCode zone={zone} /><span><b>{zone.name}</b><small>{zoneKinds[zone.kind]}{zone.archived ? ' · скрыта' : ''}</small></span></summary>

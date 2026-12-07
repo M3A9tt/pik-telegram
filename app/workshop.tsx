@@ -8,6 +8,7 @@ import { useZones, workZones, ZoneCode, zoneVerb } from './zones'
 import { Attendance, type AttendanceRow } from './attendance'
 import { RollCallPanel } from './roll-call'
 import { Dialog } from './dialog'
+import { Select } from './select'
 
 type Subscription = { enabled: boolean; bot?: string; lastDelivery?: string }
 type Report = WorkshopReport
@@ -498,12 +499,12 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
       <h1>Сводка цеха</h1>{report && <small>обновлено в {time(report.at)}</small>}
     </div>
     <div className="filters card workshop-filters">
-      <label><span className="sr-only">Период</span><select value={period} onChange={event => { setError(''); setPeriod(event.target.value) }}>
+      <label><span className="sr-only">Период</span><Select value={period} onChange={event => { setError(''); setPeriod(event.target.value) }}>
         <option value="today">Сегодня</option><option value="yesterday">Вчера</option><option value="week">Последние 7 дней</option>
-      </select></label>
-      <label><span className="sr-only">Счётчик</span><select value={counter} onChange={event => { setError(''); setCounter(event.target.value) }}>
+      </Select></label>
+      <label><span className="sr-only">Счётчик</span><Select value={counter} onChange={event => { setError(''); setCounter(event.target.value) }}>
         <option value="">Весь цех</option>{counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select></label>
+      </Select></label>
     </div>
     {error && <p className="form-error" role="alert">{error} <button type="button" className="link-button" onClick={() => setRevision(n => n + 1)}>Повторить</button></p>}
   </>
