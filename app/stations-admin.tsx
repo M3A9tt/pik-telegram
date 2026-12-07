@@ -186,6 +186,7 @@ function BoardShare() {
 /** Номера с обедов: вставить чат обедов как есть, проверить, кого «Пик» узнал, и сохранить номера. */
 function LunchNumbers({ onSaved }: { onSaved: () => Promise<void> | void }) {
   const [text, setText] = useState('')
+  const [onlyOurs, setOnlyOurs] = useState(true)
   const [result, setResult] = useState<NumberImport>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -195,7 +196,7 @@ function LunchNumbers({ onSaved }: { onSaved: () => Promise<void> | void }) {
     setBusy(true)
     setError('')
     try {
-      const next = await api<NumberImport>('stations/numbers', 'POST', { text, apply })
+      const next = await api<NumberImport>('stations/numbers', 'POST', { text, apply, onlyOurs })
       setResult(next)
       if (apply) await onSaved()
     } catch (problem) { setError(message(problem)) } finally { setBusy(false) }
@@ -208,11 +209,14 @@ function LunchNumbers({ onSaved }: { onSaved: () => Promise<void> | void }) {
         placeholder={'Вставьте чат заказа обедов целиком, например:\nИванов (42) гречка, котлета 390р\nПетров 1015 плов'} />
     </label>
     <p className="edit-hint">«Пик» возьмёт строки, где сначала фамилия, потом номер: «Иванов (42)», «Петров 1015», «Сидоров №84», «98. Смирнова». Еда и цены не мешают.</p>
+    <label className="check"><input type="checkbox" checked={onlyOurs} onChange={event => { setOnlyOurs(event.target.checked); setResult(undefined) }} />
+      Только наши номера (1000–1099)</label>
     <button type="button" className="secondary" disabled={busy || !text.trim()} onClick={() => void check(false)}>Проверить</button>
     {result && <div className="lunch-report">
       {result.applied
         ? <p role="status"><b>Сохранено: {result.matched.length}.</b> Теперь на станции вводят номер с обедов.</p>
-        : <p><b>Нашлось в «Пике»: {result.matched.length}</b>{changes ? `, номер изменится у ${changes}` : ''}.</p>}
+        : <p><b>Нашлось в «Пике»: {result.matched.length}</b>{changes ? `, номер изменится у ${changes}` : ''}.
+          {result.skipped ? ` Не из 1000–1099, пропущено: ${result.skipped}.` : ''}</p>}
       {!result.applied && result.matched.length > 0 &&
         <button type="button" className="primary" disabled={busy} onClick={() => void check(true)}>Сохранить номера</button>}
       {result.missing.length > 0 && <details open><summary>Нет в «Пике»: {result.missing.length}</summary>

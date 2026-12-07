@@ -191,6 +191,14 @@ test('номера с обедов: чат обедов как есть, све�
     'Анна:', 'Обедова 4243', 'Пирожок с зеленью и яйцом (330)', '530р',
     'Кто-то:', 'Отсутствующий (4244): плов', '98. Неизвестная. Соте из овощей',
   ].join('\n')
+  // «Только наши» (1000–1099): двузначные номера соседних отделов не берутся.
+  const ours = await (await request.post('/api/stations/numbers', { data: { text: chat + '\nНомеркин (42)', onlyOurs: true } })).json()
+  expect(ours.matched).toEqual([])
+  expect(ours.skipped).toBe(5)
+  // Без фильтра у фамилии с двумя номерами берётся свой, 10xx: спора нет.
+  const preferred = await (await request.post('/api/stations/numbers', { data: { text: chat.replace('Номеркин (4242)', 'Номеркин (1042)') + '\nНомеркин (42)' } })).json()
+  expect(preferred.matched.find((item: { name: string }) => item.name === 'Номеркин Олег').number).toBe(1042)
+  expect(preferred.invalid).toEqual([])
   const check = await (await request.post('/api/stations/numbers', { data: { text: chat } })).json()
   expect(check.applied).toBe(false)
   expect(check.matched.map((item: { name: string; number: number }) => [item.name, item.number]).sort())

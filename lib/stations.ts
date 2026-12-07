@@ -165,6 +165,8 @@ export type NumberImport = {
   invalid: string[]
   /** Действующие сотрудники «Пика», которых нет в списке обедов. */
   unlisted: { name: string; job: string; number: number | null }[]
+  /** Номера из чата, отброшенные как чужие (не 1000–1099). */
+  skipped: number
   applied: boolean
 }
 
@@ -202,12 +204,18 @@ export function lunchNumbers(text: string) {
  * Сотрудник ищется по фамилии (и имени, если оно есть рядом) среди слов его имени в «Пике».
  * С apply=false только сверка; с apply=true номера сохраняются, а прежний владелец номера получает новый свободный.
  */
-export async function importStationNumbers(db: PoolClient, text: string, apply: boolean): Promise<NumberImport> {
+const ours = (number: number) => number >= 1000 && number <= 1099
+
+export async function importStationNumbers(db: PoolClient, text: string, apply: boolean, onlyOurs = false): Promise<NumberImport> {
   const people = (await db.query<{ id: string; name: string; job: string; number: number | null }>(
     'SELECT id, name, job, station_number AS number FROM members WHERE active ORDER BY name, id')).rows
   const words = new Map(people.map(person => [person.id, fold(person.name).split(' ')]))
-  const result: NumberImport = { matched: [], missing: [], ambiguous: [], invalid: [], unlisted: [], applied: false }
-  const pairs = lunchNumbers(text)
+  const result: NumberImport = { matched: [], missing: [], ambiguous: [], invalid: [], unlisted: [], applied: false, skipped: 0 }
+  // Свои — номера 1000–1099. С onlyOurs остальные отбрасываются; без него у фамилии с несколькими номерами берётся свой.
+  const all = lunchNumbers(text)
+  const ourSurnames = new Set(all.filter(pair => ours(pair.number)).map(pair => fold(pair.name).split(' ')[0]))
+  const pairs = all.filter(pair => ours(pair.number) || (!onlyOurs && !ourSurnames.has(fold(pair.name).split(' ')[0])))
+  result.skipped = all.length - pairs.length
   // Один номер у разных фамилий или одна фамилия с разными номерами — не угадываем, показываем строкой для проверки.
   const byNumber = new Map<number, Set<string>>(), bySurname = new Map<string, Set<number>>()
   for (const pair of pairs) {
