@@ -1,11 +1,16 @@
 import type { Action, CountState, DuplicateItem, Member, ShiftAction, ShiftBreak, ShiftState } from './types'
 
+export type HomeScreenStatus = 'unsupported' | 'unknown' | 'added' | 'missed'
+
 declare global {
   interface Window {
     TelegramWebviewProxy?: { postEvent: (event: string, data: string) => void }
     Telegram?: { WebApp?: {
       initData: string
       colorScheme?: 'light' | 'dark'
+      disableVerticalSwipes?: () => void
+      addToHomeScreen?: () => void
+      checkHomeScreenStatus?: (callback: (status: HomeScreenStatus) => void) => void
       onEvent?: (event: string, handler: () => void) => void
       offEvent?: (event: string, handler: () => void) => void
       ready: () => void
@@ -46,6 +51,7 @@ export function notifyTelegramReady(initData: string) {
     if (webApp) {
       webApp.ready()
       webApp.expand()
+      keepOpenOnSwipe(webApp)
       startFullscreen()
     } else if (initData) {
       window.TelegramWebviewProxy?.postEvent('web_app_ready', JSON.stringify(''))
@@ -53,9 +59,22 @@ export function notifyTelegramReady(initData: string) {
   } catch { /* Native interface signals are optional for sign-in. */ }
 }
 
-// Полноэкранный режим Telegram (Bot API 8.0+). На компьютере «Пик» сразу разворачивается во весь экран,
-// пока человек сам не выключит это в профиле. На телефоне приложение и так на весь экран.
-const desktopPlatforms = new Set(['tdesktop', 'macos', 'weba', 'webk', 'web', 'unigram'])
+type TelegramWebApp = NonNullable<NonNullable<Window['Telegram']>['WebApp']>
+
+/** Телефон с Telegram, который умеет Mini Apps 2.0 (полный экран, значок на главном экране). */
+export function telegramPhoneApp(webApp = window.Telegram?.WebApp) {
+  const phone = webApp?.platform === 'android' || webApp?.platform === 'ios'
+  return phone && webApp?.isVersionAtLeast?.('8.0') ? webApp : undefined
+}
+
+/** На телефоне случайный свайп вниз при прокрутке больше не сворачивает «Пик». */
+function keepOpenOnSwipe(webApp: TelegramWebApp) {
+  try { telegramPhoneApp(webApp)?.disableVerticalSwipes?.() } catch { /* необязательно */ }
+}
+
+// Полноэкранный режим Telegram (Bot API 8.0+). На компьютере и на телефоне «Пик» сразу разворачивается
+// во весь экран (на телефоне пропадает шапка Telegram), пока человек сам не выключит это в профиле.
+const fullscreenPlatforms = new Set(['tdesktop', 'macos', 'weba', 'webk', 'web', 'unigram', 'android', 'ios'])
 const fullscreenKey = 'pik-fullscreen'
 
 export function fullscreenSupported() {
@@ -66,7 +85,7 @@ export function fullscreenSupported() {
 export function fullscreenPreferred() {
   const saved = localStorage.getItem(fullscreenKey)
   if (saved) return saved === 'on'
-  return desktopPlatforms.has(window.Telegram?.WebApp?.platform ?? '')
+  return fullscreenPlatforms.has(window.Telegram?.WebApp?.platform ?? '')
 }
 
 export function setFullscreen(on: boolean) {

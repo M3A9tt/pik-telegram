@@ -3,6 +3,7 @@
 import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, BarChart3, Barcode, ChevronDown, ChevronRight, CircleAlert, Clock3, ExternalLink, Layers3, MoreHorizontal, Package, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
+import { HomeScreenHint } from './home-screen'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
 import { manager } from '../lib/types'
 import type { Batch, BatchClosure, CountEdit, CountState, Counter, CounterTotals, DefectDetails, DuplicateItem, JoinForm, JoinRequest, Kind, Lunch, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
@@ -671,6 +672,7 @@ export default function Home() {
           <h1 className="sr-only">Подсчёт</h1>
           {user.role !== 'viewer' && <RollCallPrompt call={shift?.rollCall} />}
           {user.role !== 'viewer' && <NudgePrompt nudge={shift?.nudge} />}
+          {!tour && <HomeScreenHint />}
           <ShiftPanel state={shiftView} clock={clock}
             error={shiftError} pending={shiftPending} onMark={markShift} onExtend={extendShift}
             suggestedZone={selected?.zone_id} />

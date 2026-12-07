@@ -3414,3 +3414,29 @@ test('на компьютере «Пик» в Telegram открывается в
   await page.mouse.click(5, 300)
   expect(await page.evaluate(() => (window as unknown as { fullscreenCalls: string[] }).fullscreenCalls)).toEqual([])
 })
+
+test('на телефоне «Пик» во весь экран, свайп не сворачивает, подсказка добавляет значок', async ({ page }) => {
+  await page.route('https://telegram.org/**', route => route.abort())
+  await page.addInitScript(initData => {
+    const calls: string[] = []
+    const app = {
+      initData, platform: 'ios', isFullscreen: false, ready() {}, expand() {}, onEvent() {}, offEvent() {},
+      isVersionAtLeast: (version: string) => Number(version) <= 8,
+      requestFullscreen() { calls.push('on'); app.isFullscreen = true },
+      disableVerticalSwipes() { calls.push('swipes') },
+      checkHomeScreenStatus(callback: (status: string) => void) { callback('missed') },
+      addToHomeScreen() { calls.push('home') },
+    }
+    ;(window as unknown as { Telegram: unknown }).Telegram = { WebApp: app }
+    ;(window as unknown as { appCalls: string[] }).appCalls = calls
+  }, telegram(900100))
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: 'Открыть мой профиль' })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => (window as unknown as { appCalls: string[] }).appCalls)).toEqual(['swipes', 'on'])
+  await page.getByRole('button', { name: 'Добавить значок' }).click()
+  await expect(page.getByRole('button', { name: 'Добавить значок' })).toHaveCount(0)
+  expect(await page.evaluate(() => (window as unknown as { appCalls: string[] }).appCalls)).toContain('home')
+  await page.getByRole('button', { name: 'Открыть мой профиль' }).click()
+  await expect(page.getByRole('button', { name: 'Добавить значок на главный экран' })).toBeVisible()
+  await expect(page.getByRole('switch', { name: /Во весь экран/ })).toHaveAttribute('aria-checked', 'true')
+})

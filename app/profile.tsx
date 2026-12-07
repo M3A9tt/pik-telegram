@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowLeft, ChevronRight } from 'lucide-react'
 import { api, duration, fullscreenPreferred, fullscreenSupported, message, setFullscreen } from '../lib/client'
+import { HomeScreenRow } from './home-screen'
 import { roles, type ProfileActivity, type ProfileView, type RepairStatus, type Shift } from '../lib/types'
 
 const activityTitle: Record<ProfileActivity['kind'], string> = {
@@ -175,6 +176,7 @@ export function Profile({ id, own, onBack, onTour, onJournal, rejected = 0, acti
       </div>
 
       {own && <div className="card profile-rows profile-settings">
+        <HomeScreenRow />
         {onJournal && <button type="button" className="profile-row" onClick={onJournal}>
           <b>Несохранённые действия</b><span className={rejected ? 'profile-warn' : 'profile-ok'}>{rejected ? `новых: ${rejected}` : 'новых нет'}</span>
         </button>}
