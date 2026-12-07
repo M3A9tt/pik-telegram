@@ -12,7 +12,7 @@ export function NoteDialog({ item, before, onClose, onSaved }: {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  return <Dialog title="Замечание к изделию" onClose={() => { if (!busy) onClose() }}>
+  return <Dialog title="Замечание к изделию" onClose={onClose} locked={busy}>
     <form className="form" onSubmit={event => {
       event.preventDefault()
       if (!text.trim() || busy) return
