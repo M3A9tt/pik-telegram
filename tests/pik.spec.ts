@@ -99,6 +99,10 @@ async function fillReason(scope: Locator, reason: string) {
   await scope.getByLabel('Пояснение').fill(reason)
 }
 
+async function moveTo(page: Page, zoneId: string) {
+  expect((await page.request.post('/api/shift/zone', { data: { zoneId } })).ok()).toBeTruthy()
+}
+
 /** Строка сотрудника в «Команде» открывает профиль, правка — кнопкой «Изменить» в профиле. */
 async function editMember(page: Page, name: string) {
   const back = page.getByRole('button', { name: 'Назад' })
@@ -2470,6 +2474,17 @@ test('позиции цеха: смена на позиции, переход, �
   expect((await page.request.post(`/api/counters/${loose.id}/actions`, {
     data: { id: randomUUID(), batchId: looseState.batch.id, kind: 'unit', tappedAt: Date.now() } })).ok()).toBeTruthy()
   expect((await (await page.request.get('/api/shift')).json() as ShiftState).last?.zoneId).toBe('big')
+
+  // Отметка брака тоже переводит смену: на тесте часто только бракуют.
+  const tested: Counter = await (await page.request.post('/api/counters', { data: { name: 'Проверка ТС ' + actor, mode: 'piece', target: null, zoneId: 'test' } })).json()
+  const testState: CountState = await (await page.request.get('/api/counters/' + tested.id)).json()
+  const unitId = randomUUID()
+  expect((await page.request.post(`/api/counters/${tested.id}/actions`, {
+    data: { id: unitId, batchId: testState.batch.id, kind: 'unit', tappedAt: Date.now() } })).ok()).toBeTruthy()
+  await moveTo(page, 'big')
+  expect((await page.request.post(`/api/counters/${tested.id}/actions`, {
+    data: { id: randomUUID(), batchId: testState.batch.id, kind: 'defect', itemId: unitId, tappedAt: Date.now(), report: { subject: 'Плата', detail: 'Не проходит тест' } } })).ok()).toBeTruthy()
+  expect((await (await page.request.get('/api/shift')).json() as ShiftState).last?.zoneId).toBe('test')
 
   const state: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
   for (let index = 0; index < 3; index++) {

@@ -273,7 +273,7 @@ export default function Home() {
             if (state.defectCode) setRecentDefect({ counter: target, code: state.defectCode })
             setStates(current => ({ ...current, [target]: state }))
             const zone = zoneFollow.current.counters.get(target)
-            if (entry.kind === 'unit' && zone && zoneFollow.current.shiftZone !== undefined && zoneFollow.current.shiftZone !== zone) {
+            if (entry.kind !== 'close' && zone && zoneFollow.current.shiftZone !== undefined && zoneFollow.current.shiftZone !== zone) {
               zoneFollow.current.shiftZone = zone
               void api<ShiftState>('shift').then(setShift).catch(() => {})
             }

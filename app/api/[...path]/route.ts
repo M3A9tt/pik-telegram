@@ -638,7 +638,8 @@ async function handle(request: NextRequest, context: Context) {
       const defectCode = await transaction(async client => {
         const operator = allow(await member(client, identity.id, true), 'operator')
         const code = await record(client, counter, operator, input)
-        if (input.kind === 'unit') await followCounterZone(client, operator.id, counter)
+        // Позиция идёт за изделием и от «+1», и от отметки брака: на тесте люди часто только бракуют.
+        if (input.kind !== 'close') await followCounterZone(client, operator.id, counter)
         return code
       })
       return json({ ...await countState(db, counter, user), defectCode })
