@@ -401,6 +401,7 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
   const [subscription, setSubscription] = useState<Subscription>()
   const [subscriptionError, setSubscriptionError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [sample, setSample] = useState('')
   const [compose, setCompose] = useState<Compose>()
   const [sentNote, setSentNote] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
@@ -465,6 +466,15 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
     finally { setSaving(false) }
   }
 
+  async function sendSample() {
+    setSaving(true)
+    setSubscriptionError('')
+    setSample('')
+    try { await api('workshop/sample', 'POST', {}); setSample('Отправили вам в Telegram: итог переклички и сводку цеха.') }
+    catch (problem) { setSubscriptionError(message(problem)) }
+    finally { setSaving(false) }
+  }
+
   const now = report?.at ?? Date.now()
   const all = workZones(zones)
   const routeZones = all.filter(zone => zone.kind !== 'repair')
@@ -498,6 +508,8 @@ export function Workshop({ counters, onBack, onOpenDefects, canMark = false, me 
       onClick={() => void changeSubscription(!subscription.enabled)}>
       {subscription.enabled ? 'Отключить рассылку' : 'Подключить рассылку'}
     </button>}
+    {subscription && <button type="button" className="secondary" disabled={saving} onClick={() => void sendSample()}>Прислать мне пример</button>}
+    {sample && <p role="status">{sample}</p>}
     {subscription?.lastDelivery === 'blocked' && <p>Telegram не принял последнее сообщение. Проверьте, что бот запущен и разблокирован.</p>}
     {subscriptionError && <p className="form-error" role="alert">{subscriptionError}</p>}
   </section>
