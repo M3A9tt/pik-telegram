@@ -2488,6 +2488,12 @@ test('позиции цеха: смена на позиции, переход, �
     data: { id: randomUUID(), batchId: testState.batch.id, kind: 'defect', itemId: unitId, tappedAt: Date.now(), report: { subject: 'Плата', detail: 'Не проходит тест' } } })).ok()).toBeTruthy()
   expect((await (await page.request.get('/api/shift')).json() as ShiftState).last?.zoneId).toBe('test')
 
+  // Позицию можно поменять и вручную во время смены.
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Сменить позицию' }).click()
+  await page.getByRole('dialog', { name: 'Где вы сейчас?' }).getByRole('button', { name: /Большой конвейер/ }).click()
+  await expect.poll(async () => ((await (await page.request.get('/api/shift')).json()) as ShiftState).last?.zoneId).toBe('big')
+
   const state: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
   for (let index = 0; index < 3; index++) {
     expect((await page.request.post(`/api/counters/${counter.id}/actions`, {

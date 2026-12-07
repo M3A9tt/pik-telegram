@@ -84,7 +84,7 @@ export function ZonesAdmin() {
   </>
   return <section className="zones-admin">
     <h2>Позиции цеха</h2>
-    <p>В итог цеха «Готово» идут позиции с типом «Выпуск» и «Тест». «Сборка — уходит на тест» в итог не входит, чтобы панели не считались дважды.</p>
+    <p>В «Готово» идут «Выпуск» и «Тест».</p>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="list">{zones.map(zone => <details className="card zone-row" key={zone.id}>
       <summary><ZoneIcon kind={zone.kind} size={20} /><ZoneCode zone={zone} /><span><b>{zone.name}</b><small>{zoneKinds[zone.kind]}{zone.archived ? ' · скрыта' : ''}</small></span></summary>

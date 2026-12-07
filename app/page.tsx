@@ -424,6 +424,12 @@ export default function Home() {
     void drain()
   }
 
+  async function moveShift(zoneId: string) {
+    shiftVersion.current++
+    try { setShift(await api<ShiftState>('shift/zone', 'POST', { zoneId })) }
+    catch (error) { notify({ text: message(error), tone: 'error' }) }
+  }
+
   async function extendShift(minutes: number) {
     shiftVersion.current++
     try {
@@ -676,7 +682,7 @@ export default function Home() {
           {user.role !== 'viewer' && <NudgePrompt nudge={shift?.nudge} />}
           {!tour && <HomeScreenHint />}
           <ShiftPanel state={shiftView} clock={clock}
-            error={shiftError} pending={shiftPending} onMark={markShift} onExtend={extendShift}
+            error={shiftError} pending={shiftPending} onMark={markShift} onExtend={extendShift} onMove={moveShift}
             suggestedZone={selected?.zone_id} />
           {selected ? <div className="counter-select">
             <label><span className="sr-only">Счётчик</span><Layers3 size={19} /><select value={selected.id} onChange={event => selectCounter(event.target.value)}>

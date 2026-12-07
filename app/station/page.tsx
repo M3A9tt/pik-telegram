@@ -231,7 +231,7 @@ export default function StationPage() {
     <header className="station-header"><b>Пик</b><span>Станция поста</span></header>
     <form className="station-card station-pair" onSubmit={event => { event.preventDefault(); void pair(code) }}>
       <h1>Привязка компьютера</h1>
-      <p>Администратор создаёт станцию в «Команде → Станции постов» и даёт код из 8 символов. Код действует 15 минут.</p>
+      <p>Код из 8 символов даёт администратор. Действует 15 минут.</p>
       <label>Код привязки
         <input value={code} onChange={event => setCode(event.target.value)} autoFocus autoComplete="off" maxLength={20} placeholder="ABCD2345" />
       </label>
@@ -262,7 +262,7 @@ export default function StationPage() {
     </main> : <main className="station-main">
       <form className="station-card station-form" onSubmit={submit} aria-label="Почасовой ввод">
         <h1>Сколько сделано за час</h1>
-        {counters.length === 0 && <p>У позиции этой станции пока нет счётчиков. Введите свой номер и нажмите «+ Новый счётчик».</p>}
+        {counters.length === 0 && <p>Счётчиков нет. Введите номер и нажмите «+ Новый счётчик».</p>}
         <div className="station-person">
           <label>Ваш номер
             <input ref={numberInput} type="number" inputMode="numeric" min={1} autoFocus autoComplete="off" placeholder="Номер с обедов, например 42"

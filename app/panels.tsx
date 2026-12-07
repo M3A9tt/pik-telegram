@@ -807,11 +807,11 @@ export function Team({ user, onOpenProfile, onRequests }: {
     </>}
 
     {view === 'settings' && <div className="list team-settings">
-      <SettingsEntry icon={<MapPin size={21} />} title="Позиции цеха" text="Что считается на каждом участке и куда уходит брак" onClick={() => setView('zones')} />
+      <SettingsEntry icon={<MapPin size={21} />} title="Позиции цеха" text="Участки и куда уходит брак" onClick={() => setView('zones')} />
       <SettingsEntry icon={<Clock size={21} />} title="Рабочий день"
         text={schedule ? `${schedule.starts}–${schedule.ends}${schedule.lunchStarts ? ` · обед ${schedule.lunchStarts}–${schedule.lunchEnds}` : ''}` : 'Начало, конец и обед'}
         onClick={() => setView('schedule')} />
-      {access && <SettingsEntry icon={<MonitorSmartphone size={21} />} title="Станции постов" text="Общий ПК на посту, таблица по ссылке, номера из чата обедов" onClick={() => setView('stations')} />}
+      {access && <SettingsEntry icon={<MonitorSmartphone size={21} />} title="Станции постов" text="ПК на посту и номера с обедов" onClick={() => setView('stations')} />}
     </div>}
     {view === 'zones' && <>{back}<ZonesAdmin /></>}
     {view === 'schedule' && <>{back}<ShiftScheduleForm schedule={schedule} onSave={async value => {
@@ -863,7 +863,7 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
       setUrl((await api<{ url: string }>('invites', 'POST', { kind: 'mass' })).url)
       setCopied(false)
     })}>
-      <p className="edit-hint">Отправьте ссылку в рабочий чат. Человек откроет её в Telegram и оставит заявку. Роль вы выберете, когда одобрите заявку, поэтому пересланная ссылка прав не даёт.</p>
+      <p className="edit-hint">Человек оставит заявку, роль выберете при одобрении.</p>
       {url && <div className="invite-result">
         <label>Ссылка · 7 дней<input readOnly value={url} onFocus={event => event.target.select()} /></label>
         <button type="button" className="primary" onClick={() => {
