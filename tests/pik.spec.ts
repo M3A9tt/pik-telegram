@@ -863,9 +863,9 @@ test('администратор входит из iframe Telegram Web при б
     await page.goto(`http://127.0.0.1:${address.port}`)
     expect((await auth).status()).toBe(200)
     const embedded = page.frameLocator('iframe')
-    await expect(embedded.getByText(/Telegram подтвердил аккаунт, но браузер не сохранил вход/)).toBeVisible()
-    await embedded.getByRole('button', { name: 'Повторить' }).click()
+    // Раньше здесь была ошибка «браузер не сохранил вход» и кнопка «Повторить»: теперь вход идёт заголовком сразу.
     await expect(embedded.getByRole('button', { name: 'Команда', exact: true })).toBeVisible()
+    await expect(embedded.getByText(/Telegram подтвердил аккаунт, но браузер не сохранил вход/)).toHaveCount(0)
     await page.goto(new URL('/', app).href)
     await expect(page.getByRole('link', { name: 'Открыть в Telegram' })).toBeVisible()
   } finally {

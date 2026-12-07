@@ -2,6 +2,13 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server.js'
 
 const sessionAge = 7 * 24 * 60 * 60
+/**
+ * Сколько живут подписанные данные запуска Telegram. Telegram выдаёт их при открытии мини-приложения и не обновляет,
+ * пока оно открыто: свёрнутое на полсмены приложение, «Обновить страницу» или перезапуск WebView телефоном
+ * приходят со старыми данными. Раньше был час, и такие люди упирались в «Откройте «Пик» из чата с ботом».
+ * Сутки — обычный срок проверки initData в библиотеках Telegram; подпись бота при этом проверяется всегда.
+ */
+export const launchDataAge = 24 * 60 * 60
 const embeddedSessionCookie = '__Host-pik_web_session'
 export const browserSessionCookie = 'pik_session'
 
@@ -11,7 +18,7 @@ export function matches(a: string, b: string) {
   return left.length === right.length && timingSafeEqual(left, right)
 }
 
-export function telegramIdentity(initData: string) {
+export function telegramIdentity(initData: string, maxAge = launchDataAge) {
   const botToken = process.env.TELEGRAM_BOT_TOKEN
   if (!botToken || !initData || initData.length > 8192) return null
   const fields = new URLSearchParams(initData)
@@ -23,7 +30,7 @@ export function telegramIdentity(initData: string) {
   const secret = createHmac('sha256', 'WebAppData').update(botToken).digest()
   const expected = createHmac('sha256', secret).update(data).digest('hex')
   const age = Math.floor(Date.now() / 1000) - Number(fields.get('auth_date'))
-  if (!hash || !matches(hash, expected) || !Number.isFinite(age) || age < -60 || age > 3600) return null
+  if (!hash || !matches(hash, expected) || !Number.isFinite(age) || age < -300 || age > maxAge) return null
   try {
     const user = JSON.parse(fields.get('user') ?? 'null')
     if (!Number.isSafeInteger(user?.id) || user.id < 1) return null
@@ -40,9 +47,13 @@ function sign(payload: string) {
   return createHmac('sha256', secret).update(payload).digest('base64url')
 }
 
-export function setSession(response: NextResponse, identity: { id: string; invite: string | null; name: string }, embedded = true) {
+export function sessionToken(identity: { id: string; invite: string | null; name?: string }) {
   const payload = Buffer.from(JSON.stringify({ ...identity, exp: Date.now() + sessionAge * 1000 })).toString('base64url')
-  const value = `${payload}.${sign(payload)}`
+  return `${payload}.${sign(payload)}`
+}
+
+export function setSession(response: NextResponse, identity: { id: string; invite: string | null; name: string }, embedded = true) {
+  const value = sessionToken(identity)
   const options = { httpOnly: true, path: '/', maxAge: sessionAge }
   response.cookies.set(browserSessionCookie, value, {
     ...options, secure: process.env.PIK_LOCAL_HTTP !== '1', sameSite: 'lax',
@@ -53,8 +64,14 @@ export function setSession(response: NextResponse, identity: { id: string; invit
   })
 }
 
+/**
+ * Мини-приложение присылает вход ещё и заголовком: часть встроенных браузеров (Telegram Web в Safari, WebView на iPhone,
+ * Telegram Desktop на Mac) не хранит или не отправляет cookie, и человек после подтверждённого входа видел «Откройте «Пик»».
+ */
 export function session(request: NextRequest) {
-  return readSession(request.cookies.get(browserSessionCookie)?.value) ??
+  const bearer = /^Bearer ([\w-]+\.[\w-]+)$/.exec(request.headers.get('authorization') ?? '')?.[1]
+  return readSession(bearer) ??
+    readSession(request.cookies.get(browserSessionCookie)?.value) ??
     readSession(request.cookies.get(embeddedSessionCookie)?.value)
 }
 

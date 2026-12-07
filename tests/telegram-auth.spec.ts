@@ -1,0 +1,75 @@
+import { createHmac } from 'node:crypto'
+import { test, expect, type Page } from '@playwright/test'
+import { token } from '../playwright.config'
+
+function telegram(id: number, ageSeconds = 0) {
+  const values = new URLSearchParams({
+    auth_date: String(Math.floor(Date.now() / 1000) - ageSeconds),
+    user: JSON.stringify({ id, first_name: 'Тест' }),
+  })
+  values.sort()
+  const secret = createHmac('sha256', 'WebAppData').update(token).digest()
+  values.set('hash', createHmac('sha256', secret)
+    .update([...values].map(([key, value]) => `${key}=${value}`).join('\n')).digest('hex'))
+  return values.toString()
+}
+
+async function openWithoutCookies(page: Page, initData: string) {
+  await page.route('https://telegram.org/**', route => route.abort())
+  // Встроенный браузер Telegram, который не сохраняет cookie: убираем Set-Cookie из ответа входа.
+  await page.route('**/api/auth', async route => {
+    const response = await route.fetch()
+    const headers = { ...response.headers() }
+    delete headers['set-cookie']
+    await route.fulfill({ response, headers })
+  })
+  await page.addInitScript(data => {
+    window.Telegram = { WebApp: { initData: data, ready() {}, expand() {} } }
+  }, initData)
+  await page.goto('/')
+}
+
+test('вход принимает данные запуска, открытые несколько часов назад', async ({ request }) => {
+  expect((await request.post('/api/auth', { data: { initData: telegram(900100, 3 * 3600) } })).status()).toBe(200)
+})
+
+test('данные запуска старше суток продлевают только уже существующий вход того же человека', async ({ playwright }) => {
+  const fresh = await playwright.request.newContext({ baseURL: 'http://localhost:4387' })
+  expect((await fresh.post('/api/auth', { data: { initData: telegram(900100, 2 * 86400) } })).status()).toBe(401)
+  expect((await fresh.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  expect((await fresh.post('/api/auth', { data: { initData: telegram(900100, 2 * 86400) } })).status()).toBe(200)
+  expect((await fresh.post('/api/auth', { data: { initData: telegram(900199, 2 * 86400) } })).status()).toBe(401)
+  await fresh.dispose()
+})
+
+test('вход работает заголовком, если браузер не хранит cookie', async ({ playwright }) => {
+  const signIn = await playwright.request.newContext({ baseURL: 'http://localhost:4387' })
+  const { token: session } = await (await signIn.post('/api/auth', { data: { initData: telegram(900100) } })).json()
+  expect(typeof session).toBe('string')
+  await signIn.dispose()
+  const bare = await playwright.request.newContext({ baseURL: 'http://localhost:4387' })
+  expect((await bare.get('/api/bootstrap')).status()).toBe(401)
+  const boot = await bare.get('/api/bootstrap', { headers: { Authorization: 'Bearer ' + session } })
+  expect(boot.status()).toBe(200)
+  expect((await boot.json()).user.id).toBe('900100')
+  expect((await bare.get('/api/bootstrap', { headers: { Authorization: 'Bearer ' + session.slice(0, -2) + 'xx' } })).status()).toBe(401)
+  await bare.dispose()
+})
+
+test('мини-приложение открывается, когда Telegram не сохраняет cookie', async ({ page }) => {
+  await openWithoutCookies(page, telegram(900100))
+  await expect(page.getByRole('button', { name: 'Открыть мой профиль' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Откройте «Пик»' })).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Открыть мой профиль' })).toBeVisible()
+})
+
+test('давно открытое приложение со старыми данными запуска продолжает работать', async ({ page, context }) => {
+  expect((await context.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  await page.route('https://telegram.org/**', route => route.abort())
+  await page.addInitScript(data => {
+    window.Telegram = { WebApp: { initData: data, ready() {}, expand() {} } }
+  }, telegram(900100, 3 * 86400))
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: 'Открыть мой профиль' })).toBeVisible()
+})
