@@ -1,11 +1,11 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Clipboard, ExternalLink, Plus } from 'lucide-react'
+import { Clipboard, ExternalLink, Plus, Trash2 } from 'lucide-react'
 import { api, message } from '../lib/client'
 import type { StationEntry, StationSummary } from '../lib/stations'
 import type { BoardLink } from '../lib/station-board'
-import type { NumberImport } from '../lib/stations'
+import type { NumberImport, StationNumber } from '../lib/stations'
 import { useZones, workZones } from './zones'
 import { StationTable } from './station-table'
 import { Select } from './select'
@@ -111,9 +111,8 @@ export function StationsAdmin({ owner }: { owner: boolean }) {
     <h2>Почасовой ввод сегодня</h2>
     <div className="card form"><StationTable entries={entries} showStation /></div>
     <BoardShare />
-    <h2>Номера сотрудников для станции</h2>
-    <p className="edit-hint">На станции вводят номер из чата обедов.</p>
-    <LunchNumbers onSaved={load} />
+    <h2>Номера для станции</h2>
+    <StationNumbers />
   </>
 }
 
@@ -171,6 +170,69 @@ function BoardShare() {
     </div>}
     {error && <p className="form-error" role="alert">{error}</p>}
   </section>
+}
+
+// Подпись только там, где она что-то меняет: номер сотрудника «Пика» и номер, который человек вписал сам.
+const sources: Partial<Record<StationNumber['source'], string>> = { pik: 'в «Пике»', station: 'вписал сам на станции' }
+
+/** Номера станции: кто под каким номером. Добавить, поправить фамилию, удалить; чат обедов — быстрое заполнение. */
+function StationNumbers() {
+  const [numbers, setNumbers] = useState<StationNumber[]>()
+  const [number, setNumber] = useState('')
+  const [name, setName] = useState('')
+  const [filter, setFilter] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const load = useCallback(async () => setNumbers(await api<StationNumber[]>('stations/people')), [])
+  useEffect(() => { void load().catch(problem => setError(message(problem))) }, [load])
+
+  async function run(action: () => Promise<StationNumber[]>) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try { setNumbers(await action()) } catch (problem) { setError(message(problem)) } finally { setBusy(false) }
+  }
+  const query = filter.trim().toLocaleLowerCase('ru-RU')
+  const shown = (numbers ?? []).filter(item => !query || String(item.number).includes(query) || item.name.toLocaleLowerCase('ru-RU').includes(query))
+
+  return <>
+    <section aria-label="Номера для станции" className="card form station-numbers">
+      <form className="station-number-add" onSubmit={event => {
+        event.preventDefault()
+        if (!number || !name.trim()) return
+        void run(async () => {
+          const next = await api<StationNumber[]>('stations/people', 'POST', { number: Number(number), name })
+          setNumber('')
+          setName('')
+          return next
+        })
+      }}>
+        <label>Номер<input inputMode="numeric" value={number} onChange={event => setNumber(event.target.value.replace(/\D/g, '').slice(0, 7))} /></label>
+        <label>Фамилия и имя<input maxLength={80} autoComplete="off" value={name} onChange={event => setName(event.target.value)} /></label>
+        <button type="submit" className="primary" disabled={busy || !number || !name.trim()}>Сохранить</button>
+      </form>
+      {numbers && numbers.length > 8 && <input type="search" aria-label="Найти номер" placeholder="Найти по номеру или фамилии"
+        value={filter} onChange={event => setFilter(event.target.value)} />}
+      {numbers && !numbers.length && <p className="edit-hint">Номеров пока нет.</p>}
+      <ul className="station-number-list">{shown.map(item => <li key={item.number}>
+        <b>{item.number}</b>
+        {item.inPik
+          ? <span>{item.name}<small>{sources.pik}</small></span>
+          : <button type="button" className="station-number-name" disabled={busy} aria-label={`Изменить ${item.number}: ${item.name}`}
+            onClick={() => { setNumber(String(item.number)); setName(item.name) }}>
+            {item.name}{sources[item.source] && <small>{sources[item.source]}</small>}</button>}
+        <button type="button" className="icon-button" disabled={busy} aria-label={`Удалить номер ${item.number}`} onClick={() => {
+          if (window.confirm(`Удалить номер ${item.number} (${item.name})? На станции он перестанет работать.`)) {
+            void run(() => api<StationNumber[]>(`stations/people/${item.number}`, 'DELETE'))
+          }
+        }}><Trash2 size={18} aria-hidden /></button>
+      </li>)}</ul>
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </section>
+    <details className="card lunch-fill"><summary>Заполнить из чата обедов</summary>
+      <LunchNumbers onSaved={load} />
+    </details>
+  </>
 }
 
 /** Номера с обедов: вставить чат обедов как есть, проверить, кого «Пик» узнал, и сохранить номера. */

@@ -137,6 +137,43 @@ export async function stationPerson(db: Pool | PoolClient, number: number) {
   return person
 }
 
+export type StationNumber = { number: number; name: string; inPik: boolean; source: 'chat' | 'admin' | 'station' | 'pik'; savedAt: string | null }
+
+/** Все номера станции: сотрудники «Пика» с номером и люди из списка номеров. */
+export async function listStationNumbers(db: Pool | PoolClient) {
+  return (await db.query<StationNumber>(`
+    SELECT station_number AS number, name, true AS "inPik", 'pik' AS source, NULL::timestamptz AS "savedAt"
+    FROM members WHERE station_number IS NOT NULL AND active
+    UNION ALL
+    SELECT p.number, p.name, false, p.source, p.saved_at FROM station_people p
+    WHERE NOT EXISTS (SELECT FROM members m WHERE m.station_number=p.number AND m.active)
+    ORDER BY number`)).rows
+}
+
+/** Администратор добавляет номер или меняет фамилию у номера. Номер сотрудника «Пика» меняется в его профиле. */
+export async function saveStationNumber(db: PoolClient, input: { number: number; name: string }) {
+  if ((await db.query('SELECT 1 FROM members WHERE station_number=$1 AND active', [input.number])).rowCount) {
+    throw new HttpError(409, `Номер ${input.number} уже у сотрудника «Пика».`)
+  }
+  await db.query(`INSERT INTO station_people (number, name, source) VALUES ($1, $2, 'admin')
+    ON CONFLICT (number) DO UPDATE SET name=EXCLUDED.name, source='admin', saved_at=clock_timestamp()`, [input.number, input.name])
+}
+
+/** Номер больше не работает на станции. Прежние записи остаются с фамилией, под которой их внесли. */
+export async function removeStationNumber(db: PoolClient, number: number) {
+  const people = await db.query('DELETE FROM station_people WHERE number=$1', [number])
+  const members = await db.query('UPDATE members SET station_number=NULL WHERE station_number=$1', [number])
+  if (!people.rowCount && !members.rowCount) throw new HttpError(404, 'Такого номера нет.')
+}
+
+/** Человек сам на станции: новый номер запоминается с его фамилией. Занятый номер так не перезаписать. */
+export async function claimStationNumber(db: PoolClient, input: { number: number; name: string }) {
+  if (await stationPerson(db, input.number)) throw new HttpError(409, `Номер ${input.number} уже занят. Проверьте свой номер.`)
+  await db.query(`INSERT INTO station_people (number, name, source) VALUES ($1, $2, 'station') ON CONFLICT (number) DO NOTHING`,
+    [input.number, input.name])
+  return { name: input.name }
+}
+
 const notFound = (number: number) => new HttpError(400, `Номер ${number} не найден. Проверьте номер или спросите у администратора.`)
 
 export async function addStationEntry(db: PoolClient, station: Station, input: {

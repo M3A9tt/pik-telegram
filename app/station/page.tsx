@@ -46,6 +46,7 @@ export default function StationPage() {
   const [number, setNumber] = useState('')
   const [person, setPerson] = useState<{ number: string; name?: string; missing?: boolean }>()
   const [adding, setAdding] = useState(false)
+  const [surname, setSurname] = useState('')
   const [newName, setNewName] = useState('')
   const [newZone, setNewZone] = useState('')
   const lastActivity = useRef(Date.now())
@@ -150,8 +151,8 @@ export default function StationPage() {
     } catch (problem) {
       const missing = problem instanceof ApiError && problem.status === 404
       setPerson({ number, missing })
-      setError(missing ? 'Такого номера нет. Проверьте свой номер.' : text(problem))
-      numberInput.current?.focus()
+      setError(missing ? 'Номер ещё не знаком станции: впишите фамилию и нажмите «Запомнить».' : text(problem))
+      if (!missing) numberInput.current?.focus()
       return false
     }
   }
@@ -186,6 +187,25 @@ export default function StationPage() {
       form.reset()
       lastActivity.current = Date.now()
       setNotice(`Записано: ${result.person} · ${selected.name}, ${hourLabel(chosenHour)} — ${good} шт.${defects ? `, брак ${defects}` : ''}`)
+      goodInput.current?.focus()
+    } catch (problem) {
+      setError(text(problem))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Первый ввод номера с обедов: станция запоминает его с фамилией, дальше узнаёт сама.
+  async function claim() {
+    const name = surname.trim()
+    if (busy || !name) return
+    setBusy(true)
+    setError('')
+    try {
+      const found = await api<{ name: string }>('station/people', 'POST', { number: Number(number), name })
+      setPerson({ number, name: found.name })
+      setSurname('')
+      lastActivity.current = Date.now()
       goodInput.current?.focus()
     } catch (problem) {
       setError(text(problem))
@@ -280,8 +300,15 @@ export default function StationPage() {
           </label>
           {known && <p className="station-who" aria-live="polite"><b>{known}</b>
             <button type="button" onClick={() => { setNumber(''); setNotice(''); numberInput.current?.focus() }}>Не я</button></p>}
-          {number && person?.number === number && person.missing && <p className="station-error" aria-live="polite">Номер не найден</p>}
         </div>
+        {number && person?.number === number && person.missing && <div className="station-claim" role="group" aria-label="Новый номер">
+          <label>Номер {number} здесь впервые. Ваша фамилия и имя
+            <input maxLength={80} autoComplete="off" placeholder="Например: Зеленин Иван" value={surname}
+              onChange={event => { setSurname(event.target.value); lastActivity.current = Date.now() }}
+              onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void claim() } }} />
+          </label>
+          <button type="button" disabled={busy || surname.trim().length < 2} onClick={() => void claim()}>Запомнить</button>
+        </div>}
         <div className="station-tiles" role="radiogroup" aria-label="Что считаем">
           {counters.map(counter => <button key={counter.id} type="button" role="radio" aria-checked={selected?.id === counter.id}
             onClick={() => { setCounterId(counter.id); goodInput.current?.focus() }}>{counter.name}</button>)}

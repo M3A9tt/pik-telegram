@@ -75,3 +75,7 @@ CREATE TABLE IF NOT EXISTS station_people (
 );
 ALTER TABLE station_entries ADD COLUMN IF NOT EXISTS person_number integer;
 ALTER TABLE station_entries ADD COLUMN IF NOT EXISTS person_name text;
+-- Откуда номер: чат обедов, администратор вручную или сам человек на станции при первом вводе.
+ALTER TABLE station_people ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'chat';
+ALTER TABLE station_people DROP CONSTRAINT IF EXISTS station_people_source_check;
+ALTER TABLE station_people ADD CONSTRAINT station_people_source_check CHECK (source IN ('chat', 'admin', 'station'));
