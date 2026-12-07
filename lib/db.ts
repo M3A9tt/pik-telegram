@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { Pool, type PoolClient } from 'pg'
 import type { Action, Batch, CountState, Counter, DuplicateItem, LastAddition, Member, ShiftBreak, ShiftCounts } from './types'
 import { manager } from './types'
@@ -234,6 +235,26 @@ export async function undoTap(db: PoolClient, counterId: string, actor: Member, 
   await db.query('UPDATE batches SET good = good - 1 WHERE id=$1', [tap.batch_id])
 }
 
+/**
+ * Смена начинается сама с первой штуки, даже если телефон не успел отправить «Начать смену»
+ * (старое состояние, вторая вкладка, сбой). Только для свежего тапа: отложенный тап из прошлого
+ * смену задним числом не открывает. Вызывается под замком смены этого человека.
+ */
+async function startShiftByTap(db: PoolClient, actor: Member, tappedAt: Date) {
+  if (Date.now() - tappedAt.getTime() > 15 * 60_000) return false
+  if ((await db.query('SELECT 1 FROM shifts WHERE actor=$1 AND ended_at IS NULL', [actor.id])).rowCount) return false
+  const { rows: [last] } = await db.query<{ at: Date | null }>('SELECT max(happened_at) AS at FROM shift_actions WHERE actor=$1', [actor.id])
+  if (last?.at && last.at > tappedAt) return false
+  const id = randomUUID()
+  await db.query('INSERT INTO shifts (id, actor, name, job, started_at, planned_end) VALUES ($1,$2,$3,$4,$5,pik_planned_end($5))',
+    [id, actor.id, actor.name, actor.job, tappedAt])
+  await db.query("INSERT INTO shift_actions (id, actor, kind, happened_at) VALUES ($1,$2,'start',$3)", [id, actor.id, tappedAt])
+  // Начал работать во время переклички — значит, на месте.
+  await db.query(`INSERT INTO roll_call_marks (roll_call_id, member_id)
+    SELECT id, $1 FROM roll_calls WHERE deadline > now() AND started_by <> $1 ON CONFLICT DO NOTHING`, [actor.id])
+  return true
+}
+
 export async function record(db: PoolClient, counterId: string, actor: Member, action: Action) {
   // A tap and a shift transition by the same operator must agree about the break boundary.
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor.id])
@@ -264,7 +285,9 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
   const working = await db.query(`SELECT 1 FROM shifts WHERE actor=$1 AND (
     (started_at <= $2 AND (ended_at IS NULL OR $2 < ended_at)) OR
     (ended_at IS NULL AND $2 >= started_at - interval '5 minutes')) LIMIT 1`, [actor.id, tappedAt])
-  if (!working.rowCount) throw new HttpError(409, 'Действие не учтено: смена не идёт. Начните смену, чтобы считать.')
+  if (!working.rowCount && !(action.kind === 'unit' && await startShiftByTap(db, actor, tappedAt))) {
+    throw new HttpError(409, 'Действие не учтено: смена не идёт. Начните смену, чтобы считать.')
+  }
   const batch = await currentBatch(db, counterId, action.kind === 'defect' ? actor.id : undefined)
   if (batch.id !== action.batchId) {
     if (action.kind === 'close' && (await db.query(
@@ -353,7 +376,9 @@ export async function recordUnits(db: PoolClient, counterId: string, actor: Memb
     EXISTS (SELECT FROM shifts WHERE actor=$1 AND ((started_at <= $2 AND (ended_at IS NULL OR $2 < ended_at)) OR
       (ended_at IS NULL AND $2 >= started_at - interval '5 minutes'))) AS working`, [actor.id, tappedAt])
   if (gate.paused) throw new HttpError(409, 'Действие не учтено: сейчас обед. Нажмите «С обеда», чтобы считать.')
-  if (!gate.working) throw new HttpError(409, 'Действие не учтено: смена не идёт. Начните смену, чтобы считать.')
+  if (!gate.working && !await startShiftByTap(db, actor, tappedAt)) {
+    throw new HttpError(409, 'Действие не учтено: смена не идёт. Начните смену, чтобы считать.')
+  }
   const batch = (await db.query<{ id: string; target: number | null; good: number; defects: number; mode: string; modeVersion: number }>(
     `SELECT id, target, good, defects, mode, mode_version AS "modeVersion" FROM batches
      WHERE counter_id=$1 AND closed_at IS NULL AND deleted_at IS NULL FOR UPDATE`, [counterId])).rows[0]

@@ -541,6 +541,7 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .person-out { display: grid; justify-items: end; }
 .person-out b { font: 800 16px/1.1 var(--font-mono); font-variant-numeric: tabular-nums; }
 .person-out small { color: var(--defect-strong); font-size: 11px; font-weight: 700; }
+.person-out small.person-good { color: var(--muted); font-weight: 600; }
 .person-call { grid-column: 4; width: 42px; height: 42px; border-radius: var(--radius-sm); border-color: transparent; background: transparent; color: var(--muted); }
 .person-call.urgent { border-color: var(--line); background: var(--surface); color: var(--ink); }
 
@@ -838,3 +839,7 @@ nav button[aria-current]:active .nav-icon { background: var(--accent); filter: b
   .icon-button, .workshop .workshop-back, .serial-search button { width: 52px; height: 52px; }
   input, select { min-height: 48px; }
 }
+.lunch-pick ul { list-style: none; padding-left: 0; gap: 8px; }
+.lunch-pick li { display: grid; gap: 4px; }
+.lunch-pick li small { color: var(--muted); }
+.lunch-pick select { width: 100%; min-height: 44px; }

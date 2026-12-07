@@ -255,7 +255,7 @@ function PersonRow({ person, now, onCall, showZone = true }: { person: Person; n
       <span className="person-name"><b>{person.name}</b>{showZone && <ZoneCode zone={person.zone} small />}</span>
       <small>{person.status}{note && <span className={'person-nudge nudge-' + note.tone}>{note.text}</span>}</small>
     </span>
-    {(person.good > 0 || person.defects > 0) && <span className="person-out"><b>{number(person.good)}</b>
+    {(person.good > 0 || person.defects > 0) && <span className="person-out"><b>{number(person.good)}</b><small className="person-good">{plural(person.good, 'годная', 'годных', 'годных')}</small>
       {person.defects > 0 && <small>брак {person.defects}</small>}</span>}
     {onCall && !person.self && person.state !== 'absent' && <button type="button" className={'icon-button person-call' + (attention(person) ? ' urgent' : '')} aria-label={`Позвать: ${person.name}`}
       onClick={() => onCall(person)}><BellRing size={18} /></button>}

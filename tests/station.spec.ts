@@ -217,7 +217,7 @@ test('таблица станций по ссылке: открывает адм
 test('номера с обедов: чат обедов как есть, сверка и сохранение номеров', async ({ browser, request }) => {
   expect((await request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
   expect((await request.patch('/api/stations/feature', { data: { enabled: true } })).ok()).toBeTruthy()
-  for (const [id, name] of [[900771, 'Номеркин Олег'], [900772, 'Обедова Анна']] as const) {
+  for (const [id, name] of [[900771, 'Номеркин Олег'], [900772, 'Обедова Анна'], [900773, 'Ваня Т']] as const) {
     const invite = await (await request.post('/api/invites', { data: { role: 'operator' } })).json()
     const person = await browser.newContext()
     const start = new URL(invite.url).searchParams.get('startapp')!
@@ -259,4 +259,15 @@ test('номера с обедов: чат обедов как есть, све�
   expect(members.find((person: { name: string }) => person.name === 'Обедова Анна').station_number).toBe(4243)
   const numbers = members.map((person: { station_number: number | null }) => person.station_number).filter((value: number | null) => value !== null)
   expect(new Set(numbers).size).toBe(numbers.length)
+
+  // Зашёл под именем из Telegram без фамилии: администратор выбирает его вручную у строки обедов.
+  expect(saved.pending).toEqual([{ line: 'Отсутствующий — 4244', number: 4244 }, { line: 'Неизвестная — 98', number: 98 }])
+  const vanya = saved.unlisted.find((person: { name: string }) => person.name === 'Ваня Т')
+  expect(vanya?.id).toBeTruthy()
+  const picked = await (await request.post('/api/stations/numbers', { data: { text: chat, apply: true, manual: [{ number: 4244, memberId: vanya.id }] } })).json()
+  expect(picked.matched.find((item: { number: number }) => item.number === 4244)?.name).toBe('Ваня Т')
+  expect(picked.missing).toEqual(['Неизвестная — 98'])
+  // В следующий раз узнаётся по своему номеру, без ручного выбора.
+  const again = await (await request.post('/api/stations/numbers', { data: { text: chat } })).json()
+  expect(again.matched.find((item: { number: number }) => item.number === 4244)?.name).toBe('Ваня Т')
 })

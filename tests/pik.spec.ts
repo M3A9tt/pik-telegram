@@ -99,6 +99,10 @@ async function fillReason(scope: Locator, reason: string) {
   await scope.getByLabel('Пояснение').fill(reason)
 }
 
+async function moveTo(page: Page, zoneId: string) {
+  expect((await page.request.post('/api/shift/zone', { data: { zoneId } })).ok()).toBeTruthy()
+}
+
 /** Строка сотрудника в «Команде» открывает профиль, правка — кнопкой «Изменить» в профиле. */
 async function editMember(page: Page, name: string) {
   const back = page.getByRole('button', { name: 'Назад' })
@@ -1823,7 +1827,9 @@ test('итог за смену учитывает обе границы, сме�
   expect(ended.ok(), await ended.text()).toBeTruthy()
   await expect(page.getByRole('button', { name: 'Начать смену' })).toBeVisible()
   const afterShift = await page.request.post(endpoint + '/actions', { data: {
-    id: randomUUID(), batchId: second.id, kind: 'unit', modeVersion: second.modeVersion + 1, tappedAt: Date.now(),
+    // Штука без смены начинает её сама, а брак — нет.
+    id: randomUUID(), batchId: second.id, kind: 'defect', itemId: randomUUID(), report: { subject: 'Скол', detail: 'Край' },
+    modeVersion: second.modeVersion + 1, tappedAt: Date.now(),
   } })
   expect(afterShift.status()).toBe(409)
   expect(await afterShift.text()).toContain('смена не идёт')
@@ -2470,6 +2476,17 @@ test('позиции цеха: смена на позиции, переход, �
   expect((await page.request.post(`/api/counters/${loose.id}/actions`, {
     data: { id: randomUUID(), batchId: looseState.batch.id, kind: 'unit', tappedAt: Date.now() } })).ok()).toBeTruthy()
   expect((await (await page.request.get('/api/shift')).json() as ShiftState).last?.zoneId).toBe('big')
+
+  // Отметка брака тоже переводит смену: на тесте часто только бракуют.
+  const tested: Counter = await (await page.request.post('/api/counters', { data: { name: 'Проверка ТС ' + actor, mode: 'piece', target: null, zoneId: 'test' } })).json()
+  const testState: CountState = await (await page.request.get('/api/counters/' + tested.id)).json()
+  const unitId = randomUUID()
+  expect((await page.request.post(`/api/counters/${tested.id}/actions`, {
+    data: { id: unitId, batchId: testState.batch.id, kind: 'unit', tappedAt: Date.now() } })).ok()).toBeTruthy()
+  await moveTo(page, 'big')
+  expect((await page.request.post(`/api/counters/${tested.id}/actions`, {
+    data: { id: randomUUID(), batchId: testState.batch.id, kind: 'defect', itemId: unitId, tappedAt: Date.now(), report: { subject: 'Плата', detail: 'Не проходит тест' } } })).ok()).toBeTruthy()
+  expect((await (await page.request.get('/api/shift')).json() as ShiftState).last?.zoneId).toBe('test')
 
   const state: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
   for (let index = 0; index < 3; index++) {
@@ -3270,6 +3287,25 @@ test('смена начинается с первого «+1» и встаёт �
   expect(shift.last?.endedAt).toBeNull()
   expect(shift.last?.zoneId).toBe('test')
   await expect(page.getByRole('region', { name: 'Моя смена' })).toContainText('Смена идёт')
+
+  // Телефон не прислал «Начать смену» (старое состояние, сбой) — сервер сам начинает смену с первой штуки,
+  // и с «+5» тоже. Отложенная штука из прошлого смену задним числом не открывает.
+  for (const [offset, quick] of [[2, false], [3, true]] as const) {
+    const other = await browser.newContext()
+    await enroll(other, admin.request, actor + offset, 'operator', 'Без кнопки ' + offset)
+    const state: CountState = await (await other.request.get('/api/counters/' + counter.id)).json()
+    const old = await other.request.post(`/api/counters/${counter.id}/actions`, { data: {
+      id: randomUUID(), batchId: state.batch.id, kind: 'unit', tappedAt: Date.now() - 3_600_000 } })
+    expect(old.status()).toBe(409)
+    const tapped = quick
+      ? await other.request.post(`/api/counters/${counter.id}/quick-add`, { data: { ids: [randomUUID(), randomUUID(), randomUUID()], batchId: state.batch.id, tappedAt: Date.now(), modeVersion: state.batch.modeVersion } })
+      : await other.request.post(`/api/counters/${counter.id}/actions`, { data: { id: randomUUID(), batchId: state.batch.id, kind: 'unit', tappedAt: Date.now() } })
+    expect(tapped.ok(), await tapped.text()).toBeTruthy()
+    const started: ShiftState = await (await other.request.get('/api/shift')).json()
+    expect(started.last?.endedAt).toBeNull()
+    expect(started.last?.zoneId).toBe('test')
+    await other.close()
+  }
   await admin.close()
 })
 

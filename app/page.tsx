@@ -273,8 +273,10 @@ export default function Home() {
             if (state.defectCode) setRecentDefect({ counter: target, code: state.defectCode })
             setStates(current => ({ ...current, [target]: state }))
             const zone = zoneFollow.current.counters.get(target)
-            if (entry.kind === 'unit' && zone && zoneFollow.current.shiftZone !== undefined && zoneFollow.current.shiftZone !== zone) {
-              zoneFollow.current.shiftZone = zone
+            // Сервер мог сам начать смену с этой штуки или перевести её на позицию счётчика — подтянуть смену.
+            const known = zoneFollow.current.shiftZone
+            if (entry.kind !== 'close' && (known === undefined || (zone && known !== zone))) {
+              zoneFollow.current.shiftZone = zone ?? null
               void api<ShiftState>('shift').then(setShift).catch(() => {})
             }
             track('sync', { kind: entry.kind, units: ids.length, requests: 1, ms: Math.round(performance.now() - sentAt),
@@ -787,7 +789,7 @@ export default function Home() {
           {amountFor === batch.id && <AmountDialog unit={sets ? 'комплектов' : 'штук'} max={target !== null ? target - total : 200}
             onClose={() => setAmountFor(undefined)}
             onSave={amount => { setAmountFor(undefined); add('unit', batch.id, undefined, undefined, undefined, undefined, amount) }} />}
-          {!requiresSerial && !full && shiftOpen && !paused && <div className="quick-count" role="group" aria-label="Быстрый подсчёт">
+          {!requiresSerial && !full && !paused && <div className="quick-count" role="group" aria-label="Быстрый подсчёт">
             {/* Партия по норме — одной кнопкой: добить до нормы, дальше «Закрыть партию». Вместо 12 тапов и правки задним числом. */}
             {target !== null && target - total > 1 && <button className="secondary quick-fill"
               disabled={countBlocked || pendingClose || target - total > 200}

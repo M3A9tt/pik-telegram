@@ -638,7 +638,8 @@ async function handle(request: NextRequest, context: Context) {
       const defectCode = await transaction(async client => {
         const operator = allow(await member(client, identity.id, true), 'operator')
         const code = await record(client, counter, operator, input)
-        if (input.kind === 'unit') await followCounterZone(client, operator.id, counter)
+        // Позиция идёт за изделием и от «+1», и от отметки брака: на тесте люди часто только бракуют.
+        if (input.kind !== 'close') await followCounterZone(client, operator.id, counter)
         return code
       })
       return json({ ...await countState(db, counter, user), defectCode })
@@ -794,10 +795,11 @@ async function handle(request: NextRequest, context: Context) {
     }
 
     if (route === 'stations/numbers' && method === 'POST') {
-      const input = z.object({ text: z.string().max(50_000), apply: z.boolean().default(false), onlyOurs: z.boolean().default(false) }).parse(await body(request))
+      const input = z.object({ text: z.string().max(50_000), apply: z.boolean().default(false), onlyOurs: z.boolean().default(false),
+        manual: z.array(z.object({ number: z.number().int().min(1).max(9_999_999), memberId: z.string().max(100) })).max(500).default([]) }).parse(await body(request))
       return json(await transaction(async client => {
         allow(await member(client, identity.id, true), 'access')
-        return importStationNumbers(client, input.text, input.apply, input.onlyOurs)
+        return importStationNumbers(client, input.text, input.apply, input.onlyOurs, input.manual)
       }))
     }
 
