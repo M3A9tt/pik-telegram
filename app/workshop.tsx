@@ -249,6 +249,12 @@ function PeopleDots({ people }: { people: Person[] }) {
     <i key={person.id} className={'dot-' + stateTone[person.state]} title={person.name} />)}</span>
 }
 
+/** Брак — одной плашкой со штриховкой, как плитка «Брак» сверху. */
+function DefectChip({ count, share }: { count: number; share?: number }) {
+  return <span className="defect-chip" aria-label={`брак ${count}${share ? `, ${share.toLocaleString('ru-RU')} %` : ''}`}>
+    <b>{count}</b> брак{share ? <i>{share.toLocaleString('ru-RU')} %</i> : null}</span>
+}
+
 const hhmm = (at: string | number) => new Date(at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
 
 /** Коротко о дне человека: полоса смены (работа и обед) и что сделано по счётчикам. */
@@ -282,7 +288,7 @@ function PersonDay({ person, onOpenProfile, onOpenDefects }: {
         <small><span>{hhmm(start)}</span><span>{shift.endedAt ? hhmm(end) : 'сейчас'}</span></small>
       </div> : <p className="person-day-note">Сегодня смены не было</p>}
       {day.day.counters.length > 0 && <ul className="person-day-items">{day.day.counters.map(item => <li key={item.id}>
-        <span>{item.name}</span><b>{number(item.good)}</b>{item.defects > 0 && <small>брак {item.defects}</small>}
+        <span>{item.name}</span><b>{number(item.good)}</b>{item.defects > 0 ? <DefectChip count={item.defects} /> : <span />}
       </li>)}</ul>}
       <div className="person-day-actions">
         {onOpenProfile && <button type="button" className="secondary" onClick={() => onOpenProfile(person.id)}>Профиль</button>}
@@ -306,7 +312,7 @@ function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpen
       <small>{person.status}{note && <span className={'person-nudge nudge-' + note.tone}>{note.text}</span>}</small>
     </span>
     {(person.good > 0 || person.defects > 0) && <span className="person-out"><b>{number(person.good)}</b><small className="person-good">{plural(person.good, 'годная', 'годных', 'годных')}</small>
-      {person.defects > 0 && <small>брак {person.defects}</small>}</span>}
+      {person.defects > 0 && <DefectChip count={person.defects} />}</span>}
   </>
   return <li className={'person tone-' + stateTone[person.state] + (open ? ' open' : '')}>
     {expandable ? <button type="button" className="person-head" aria-expanded={open} onClick={() => setOpen(!open)}>{main}</button> : main}
@@ -339,12 +345,13 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
     <div className="andon-meta">
       <PeopleDots people={people} />
       {!intake && stats?.hourly && <Sparkline values={stats.hourly} from={hourRange[0]} to={hourRange[1]} />}
-      {lamp.defects > 0 && <span className="andon-defects">брак {lamp.defects}{lamp.tone !== 'warn' && lamp.share >= 1 ? ` (${lamp.share.toLocaleString('ru-RU')} %)` : ''}
-        {repair ? ` → ${repair.name}` : ''}{stats && (stats.repaired || stats.scrapped) ? `, вернули ${stats.repaired}` : ''}{stats?.scrapped ? `, списано ${stats.scrapped}` : ''}</span>}
+      {lamp.defects > 0 && <DefectChip count={lamp.defects} share={lamp.share >= 1 ? lamp.share : undefined} />}
+      {lamp.defects > 0 && (repair || stats?.repaired || stats?.scrapped) ? <span className="andon-defect-route">
+        {repair ? `→ ${repair.name}` : ''}{stats?.repaired ? `, вернули ${stats.repaired}` : ''}{stats?.scrapped ? `, списано ${stats.scrapped}` : ''}</span> : null}
       {repair && repairStats && repairStats.people > 0 && <span className="andon-repair"><ZoneCode zone={repair} small /> в ремонте {repairStats.people}</span>}
     </div>
     {made.length > 0 && <ul className="andon-items">{made.map(item => <li key={item.id}><span>{item.name}</span>
-      <b>{number(item.good + item.setsGood)}</b>{item.defects + item.setsDefects > 0 ? <small>брак {item.defects + item.setsDefects}</small> : <small />}</li>)}</ul>}
+      <b>{number(item.good + item.setsGood)}</b>{item.defects + item.setsDefects > 0 ? <DefectChip count={item.defects + item.setsDefects} /> : <span />}</li>)}</ul>}
     {open && <div className="andon-detail">
       {intake && !own.size && <p>Нет счётчиков приёмки: создайте счётчик на позиции «Шлюз».</p>}
       {people.length ? <ul className="people-list">{people.map(person => <PersonRow key={person.id} person={person} now={now} onCall={onCall} showZone={false} />)}</ul>

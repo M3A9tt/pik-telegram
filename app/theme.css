@@ -990,3 +990,13 @@ label .select-trigger { margin-top: 2px; }
 .lunch-fill > summary { font-weight: 700; cursor: pointer; padding: 4px 0; }
 .lunch-fill[open] > summary { margin-bottom: 10px; }
 .lunch-fill .lunch-numbers { box-shadow: none; border: 0; padding: 0; }
+
+/* Цех: все цифры одним шрифтом с «Готово» — Unbounded, без моноширинного. */
+.andon-value b, .andon-intake b, .andon-total b, .person-out b, .counter-table-value b { font-family: var(--font-display); font-weight: 700; letter-spacing: -.02em; }
+.andon-items b, .person-day-items b { font: 700 15px/1.1 var(--font-display); font-variant-numeric: tabular-nums; }
+.workshop-title small, .chips button span { font-family: var(--font-sans); }
+.defect-chip { display: inline-flex; align-items: baseline; gap: 4px; padding: 3px 8px; border-radius: 999px; background: var(--defect-fill); box-shadow: inset 0 0 0 1.5px var(--defect-strong); color: var(--defect-strong); font: 700 12px/1.2 var(--font-sans); white-space: nowrap; justify-self: end; }
+.defect-chip b { font: 700 13px/1 var(--font-display); color: var(--defect-strong); }
+.defect-chip i { font-style: normal; padding-left: 5px; margin-left: 1px; border-left: 1.5px solid currentColor; }
+.andon-defect-route { color: var(--muted); font-size: 12px; font-weight: 600; }
+.person-out .defect-chip { margin-top: 3px; }
