@@ -274,6 +274,28 @@ test('номера с обедов: чат обедов как есть, све�
   const numbers = members.map((person: { station_number: number | null }) => person.station_number).filter((value: number | null) => value !== null)
   expect(new Set(numbers).size).toBe(numbers.length)
 
+  // Людей без «Пика» (нет Telegram) станция узнаёт по номеру из того же списка обедов.
+  expect(saved.numbers).toBe(4)
+  const stationId = (await (await request.post('/api/stations', { data: { name: 'ПК обедов', zoneId: 'blanks' } })).json()).id
+  const code = (await (await request.post(`/api/stations/${stationId}/code`, { data: {} })).json()).code
+  const station = await browser.newContext()
+  expect((await station.request.post('/api/station/pair', { data: { code } })).ok()).toBeTruthy()
+  expect(await (await station.request.get('/api/station/people/4244')).json()).toEqual({ name: 'Отсутствующий' })
+  expect(await (await station.request.get('/api/station/people/4242')).json()).toEqual({ name: 'Номеркин Олег' })
+  const counterName = `Обеденный ${randomUUID().slice(0, 6)}`
+  const made = await station.request.post('/api/station/counters', { data: { number: 4244, name: counterName } })
+  expect(made.status(), await made.text()).toBe(201)
+  const counterId = (await made.json()).counter.id
+  const entryId = randomUUID()
+  const entry = await station.request.post('/api/station/entries', { data: {
+    id: entryId, number: 4244, counterId, hourStart: Date.now() - 3_600_000, good: 7, defects: 0, note: '' } })
+  expect(entry.status(), await entry.text()).toBe(201)
+  expect((await entry.json()).entries.find((item: { id: string }) => item.id === entryId))
+    .toMatchObject({ memberName: 'Отсутствующий', memberNumber: 4244 })
+  expect((await station.request.delete(`/api/station/entries/${entryId}?number=4242`)).status()).toBe(409)
+  expect((await station.request.delete(`/api/station/entries/${entryId}?number=4244`)).ok()).toBeTruthy()
+  await station.close()
+
   // Зашёл под именем из Telegram без фамилии: администратор выбирает его вручную у строки обедов.
   expect(saved.pending).toEqual([{ line: 'Отсутствующий — 4244', number: 4244 }, { line: 'Неизвестная — 98', number: 98 }])
   const vanya = saved.unlisted.find((person: { name: string }) => person.name === 'Ваня Т')

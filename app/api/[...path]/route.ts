@@ -196,7 +196,7 @@ async function handle(request: NextRequest, context: Context) {
       if (path[1] === 'people' && path.length === 3 && method === 'GET') {
         const person = await stationPerson(database(), z.coerce.number().int().min(1).max(9_999_999).parse(path[2]))
         if (!person) throw new HttpError(404, 'Номер не найден.')
-        return json(person)
+        return json({ name: person.name })
       }
       if (path[1] === 'entries' && path.length === 3 && method === 'DELETE') {
         const entry = id.parse(path[2])

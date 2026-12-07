@@ -207,13 +207,13 @@ function LunchNumbers({ onSaved }: { onSaved: () => Promise<void> | void }) {
     <button type="button" className="secondary" disabled={busy || !text.trim()} onClick={() => void check(false)}>Проверить</button>
     {result && <div className="lunch-report">
       {result.applied
-        ? <p role="status"><b>Сохранено: {result.matched.length}.</b> Теперь на станции вводят номер с обедов.</p>
-        : <p><b>Нашлось в «Пике»: {result.matched.length}</b>{changes ? `, номер изменится у ${changes}` : ''}.
+        ? <p role="status"><b>Сохранено номеров: {result.numbers}.</b> Теперь на станции вводят номер с обедов.</p>
+        : <p><b>Номеров: {result.numbers}</b>, из них в «Пике»: {result.matched.length}{changes ? `, номер изменится у ${changes}` : ''}.
           {result.skipped ? ` Не из 1000–1099, пропущено: ${result.skipped}.` : ''}</p>}
-      {!result.applied && result.matched.length > 0 &&
+      {!result.applied && result.numbers > 0 &&
         <button type="button" className="primary" disabled={busy} onClick={() => void check(true)}>Сохранить номера</button>}
-      {!result.applied && result.pending.length > 0 && <details open className="lunch-pick"><summary>Не узнал по фамилии: {result.pending.length}</summary>
-        <p className="edit-hint">Выберите, кто это. Дальше узнается по номеру.</p>
+      {!result.applied && result.pending.length > 0 && <details open className="lunch-pick"><summary>Нет в «Пике»: {result.pending.length}</summary>
+        <p className="edit-hint">Номер на станции работает и так. Если человек есть в «Пике» под другим именем, выберите его.</p>
         <ul>{result.pending.map(item => {
           const similar = result.ambiguous.find(entry => entry.line === item.line)
           return <li key={item.line}><span>{item.line}{similar ? <small> · похожи: {similar.names.join(', ')}</small> : null}</span>
