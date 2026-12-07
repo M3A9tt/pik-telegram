@@ -139,6 +139,23 @@ export default function StationPage() {
 
   const known = person && person.number === number && person.name ? person.name : undefined
 
+  // Нажали «Записать» раньше, чем пришло имя, или проверка номера сорвалась из-за сети: проверяем ещё раз сейчас.
+  async function confirmPerson(empty: string) {
+    if (known) return true
+    if (!/^\d+$/.test(number)) { setError(empty); numberInput.current?.focus(); return false }
+    try {
+      const found = await api<{ name: string }>(`station/people/${number}`)
+      setPerson({ number, name: found.name })
+      return true
+    } catch (problem) {
+      const missing = problem instanceof ApiError && problem.status === 404
+      setPerson({ number, missing })
+      setError(missing ? 'Такого номера нет. Проверьте свой номер.' : text(problem))
+      numberInput.current?.focus()
+      return false
+    }
+  }
+
   const counters = board?.counters ?? []
   const selected = counters.find(counter => counter.id === counterId) ?? (counters.length === 1 ? counters[0] : undefined)
   const hours = useMemo(() => todayHours(now), [now])
@@ -154,11 +171,6 @@ export default function StationPage() {
     const good = Number(values.get('good') || 0)
     const defects = Number(values.get('defects') || 0)
     const note = String(values.get('note') ?? '').trim()
-    if (!known) {
-      setError(number ? 'Такого номера нет. Проверьте свой номер.' : 'Введите свой номер.')
-      numberInput.current?.focus()
-      return
-    }
     if (good + defects === 0 && !note) {
       setError('Укажите количество или причину.')
       return
@@ -166,6 +178,7 @@ export default function StationPage() {
     setBusy(true)
     setError('')
     try {
+      if (!await confirmPerson('Введите свой номер.')) return
       const result = await api<Board & { person: string }>('station/entries', 'POST', {
         id: crypto.randomUUID(), number: Number(number), counterId: selected.id, hourStart: chosenHour, good, defects, note,
       })
@@ -184,17 +197,13 @@ export default function StationPage() {
   async function addCounter() {
     const name = newName.trim()
     if (busy) return
-    if (!known) {
-      setError(number ? 'Такого номера нет. Проверьте свой номер.' : 'Сначала введите свой номер.')
-      numberInput.current?.focus()
-      return
-    }
     if (!name) { setError('Введите название счётчика.'); return }
     const zoneId = board?.station.zoneId ?? newZone
     if (!zoneId) { setError('Выберите место, где вы работаете.'); return }
     setBusy(true)
     setError('')
     try {
+      if (!await confirmPerson('Сначала введите свой номер.')) return
       const result = await api<Board & { counter: { id: string; name: string } }>('station/counters', 'POST', { number: Number(number), name, zoneId })
       setBoard(result)
       setCounterId(result.counter.id)
