@@ -88,7 +88,11 @@ export async function workshopReport(db: Pool, input: { from: string; to: string
         (SELECT count(*) FROM active a WHERE a."zoneId"=z.id) AS people,
         (SELECT count(*) FROM active a WHERE a."zoneId"=z.id AND a."onBreakSince" IS NOT NULL) AS resting,
         (SELECT count(*) FROM fixes f WHERE f.zone_id=z.id AND f.status='good') AS repaired,
-        (SELECT count(*) FROM fixes f WHERE f.zone_id=z.id AND f.status='scrapped') AS scrapped
+        (SELECT count(*) FROM fixes f WHERE f.zone_id=z.id AND f.status='scrapped') AS scrapped,
+        -- Пост со станцией: людей со сменой там может не быть, живость видна по последней почасовой записи.
+        EXISTS (SELECT FROM stations st WHERE st.zone_id=z.id AND st.revoked_at IS NULL AND st.paired_at IS NOT NULL) AS station,
+        (SELECT max(se.recorded_at) FROM station_entries se JOIN stations st ON st.id=se.station_id
+          WHERE st.zone_id=z.id AND se.removed_at IS NULL AND se.recorded_at >= $1 AND se.recorded_at < $2) AS "stationAt"
       FROM zones z LEFT JOIN zone_totals t ON t.zone_id=z.id LEFT JOIN zone_hours h ON h.zone_id=z.id
       WHERE NOT z.archived AND $3::uuid IS NULL
     )
