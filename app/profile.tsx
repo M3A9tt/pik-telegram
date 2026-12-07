@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowLeft, ChevronRight } from 'lucide-react'
-import { api, duration, message } from '../lib/client'
+import { api, duration, fullscreenPreferred, fullscreenSupported, message, setFullscreen } from '../lib/client'
 import { roles, type ProfileActivity, type ProfileView, type RepairStatus, type Shift } from '../lib/types'
 
 const activityTitle: Record<ProfileActivity['kind'], string> = {
@@ -52,6 +52,8 @@ export function Profile({ id, own, onBack, onTour, onJournal, rejected = 0, acti
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   const [now, setNow] = useState(() => Date.now())
+  const [fullscreen, setFullscreenState] = useState<boolean>()
+  useEffect(() => { if (fullscreenSupported()) setFullscreenState(fullscreenPreferred()) }, [])
 
   useEffect(() => {
     let active = true
@@ -175,6 +177,10 @@ export function Profile({ id, own, onBack, onTour, onJournal, rejected = 0, acti
       {own && <div className="card profile-rows profile-settings">
         {onJournal && <button type="button" className="profile-row" onClick={onJournal}>
           <b>Несохранённые действия</b><span className={rejected ? 'profile-warn' : 'profile-ok'}>{rejected ? `новых: ${rejected}` : 'новых нет'}</span>
+        </button>}
+        {fullscreen !== undefined && <button type="button" className="profile-row" role="switch" aria-checked={fullscreen}
+          onClick={() => { setFullscreen(!fullscreen); setFullscreenState(!fullscreen) }}>
+          <b>Во весь экран</b><span className={fullscreen ? 'profile-ok' : undefined}>{fullscreen ? 'включено' : 'выключено'}</span>
         </button>}
         {onTour && <button type="button" className="profile-row" onClick={onTour}>
           <b>Пройти обучение заново</b><ChevronRight size={18} aria-hidden />

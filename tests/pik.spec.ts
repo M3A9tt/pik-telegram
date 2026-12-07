@@ -3385,3 +3385,32 @@ test('профиль показывает сегодняшний выпуск п
   await expect(adminPage.getByRole('button', { name: /^Тема/ })).toHaveCount(0)
   await admin.close()
 })
+
+test('на компьютере «Пик» в Telegram открывается во весь экран, в профиле это можно выключить', async ({ page }) => {
+  await page.route('https://telegram.org/**', route => route.abort())
+  await page.addInitScript(initData => {
+    const calls: string[] = []
+    const app = {
+      initData, platform: 'tdesktop', isFullscreen: false, ready() {}, expand() {},
+      isVersionAtLeast: (version: string) => Number(version) <= 8,
+      requestFullscreen() { calls.push('on'); app.isFullscreen = true },
+      exitFullscreen() { calls.push('off'); app.isFullscreen = false },
+    }
+    ;(window as unknown as { Telegram: unknown; fullscreenCalls: string[] }).Telegram = { WebApp: app }
+    ;(window as unknown as { fullscreenCalls: string[] }).fullscreenCalls = calls
+  }, telegram(900100))
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: 'Открыть мой профиль' })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => (window as unknown as { fullscreenCalls: string[] }).fullscreenCalls)).toEqual(['on'])
+  await page.getByRole('button', { name: 'Открыть мой профиль' }).click()
+  const toggle = page.getByRole('switch', { name: /Во весь экран/ })
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  expect(await page.evaluate(() => (window as unknown as { fullscreenCalls: string[] }).fullscreenCalls)).toEqual(['on', 'off'])
+  // Выключено — после перезапуска не разворачивается.
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Открыть мой профиль' })).toBeVisible()
+  await page.mouse.click(5, 300)
+  expect(await page.evaluate(() => (window as unknown as { fullscreenCalls: string[] }).fullscreenCalls)).toEqual([])
+})
