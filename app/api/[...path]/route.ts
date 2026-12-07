@@ -595,6 +595,7 @@ async function handle(request: NextRequest, context: Context) {
         shiftOffset: z.coerce.number().int().min(0).max(100000).default(0),
         offset: z.coerce.number().int().min(0).max(100000).default(0),
         detail: z.enum(['defects', 'corrections']).optional(), repairZone: zoneId.optional(),
+        allDefects: z.enum(['1']).optional().transform(value => value === '1'),
       }).parse(Object.fromEntries(request.nextUrl.searchParams))
       await settle(db)
       const [counts, shifts, correctionReport] = await Promise.all([

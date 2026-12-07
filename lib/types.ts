@@ -103,7 +103,7 @@ export type DefectReport = {
   status: RepairStatus; workflowVersion: number; assigneeId: string | null; assigneeName: string | null; reporterId: string
   closed: boolean; revision: number; canEdit: boolean; canEditSerial: boolean
   code: string; originalCode: string; removed: boolean; batchDeleted: boolean
-  id: string; counterName: string; number: number; label: string; mode: CounterMode
+  id: string; counterName: string; counterId?: string; zoneId?: string | null; number: number; label: string; mode: CounterMode
   subject: string | null; detail: string | null; serial: string | null; memberName: string; quantity: number; at: string
 }
 

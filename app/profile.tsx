@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowLeft, ChevronRight } from 'lucide-react'
 import { api, duration, fullscreenPreferred, fullscreenSupported, message, setFullscreen } from '../lib/client'
 import { HomeScreenRow } from './home-screen'
+import { DefectChip } from './art'
 import { roles, type ProfileActivity, type ProfileView, type RepairStatus, type Shift } from '../lib/types'
 
 const activityTitle: Record<ProfileActivity['kind'], string> = {
@@ -146,7 +147,7 @@ export function Profile({ id, own, onBack, onTour, onJournal, rejected = 0, acti
             {item.mode === 'batch' && item.closed > 0 && <small>Партий закрыто: {item.closed}</small>}
             <span className="profile-bar" aria-hidden><i style={{ width: `${Math.max(2, item.good / busiest * 100)}%` }} /></span>
           </div>
-          <span className="profile-row-value">{count(item.good)}{item.defects > 0 && <em>брак {item.defects}</em>}</span>
+          <span className="profile-row-value">{count(item.good)}{item.defects > 0 && <DefectChip count={item.defects} />}</span>
         </div>)}</div>
       </>}
 

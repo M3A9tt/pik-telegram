@@ -2,12 +2,13 @@
 
 import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, BarChart3, Barcode, ChevronDown, ChevronRight, CircleAlert, Clock3, ExternalLink, Layers3, MoreHorizontal, Package, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
+import { Activity, Barcode, ChartLine, Factory, ListChecks, ChevronDown, ChevronRight, CircleAlert, Clock3, ExternalLink, Layers3, MoreHorizontal, Package, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { HomeScreenHint } from './home-screen'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
 import { manager } from '../lib/types'
 import type { Batch, BatchClosure, CountEdit, CountState, Counter, CounterTotals, DefectDetails, DuplicateItem, JoinForm, JoinRequest, Kind, Lunch, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
-import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, EditMemberButton, SummaryPanel, Team } from './panels'
+import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, EditMemberButton, SummaryPanel, Team, type ReportView } from './panels'
+import { Workshop, WorkshopSubscription } from './workshop'
 import { SerialCountEditor } from './serial'
 import { Profile } from './profile'
 import { acknowledgeAction, completeAction, loadActions, saveAction, type RejectedAction } from '../lib/action-store'
@@ -24,7 +25,7 @@ import { Tour, tourSeen } from './tour'
 import { browserPath } from '../lib/site'
 import { rememberSession } from '../lib/session-token'
 
-type Tab = 'count' | 'summary' | 'team' | 'profile'
+type Tab = 'count' | 'workshop' | 'summary' | 'team' | 'profile'
 type Bootstrap = { user: Member; counters: Counter[] } | JoinForm
 type Notice = { text: string; tone: 'error' | 'info'; duplicate?: DuplicateItem }
 
@@ -55,7 +56,8 @@ export default function Home() {
   const [notice, notify] = useState<Notice>()
   const [tab, setTab] = useState<Tab>('count')
   useEffect(() => { track('view', { tab }) }, [tab])
-  const [summaryView, setSummaryView] = useState<'count' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallet-create'>('count')
+  const [summaryView, setSummaryView] = useState<ReportView>('menu')
+  const [defectPeople, setDefectPeople] = useState<string[]>()
   const [summarySerialShift, setSummarySerialShift] = useState<string>()
   const [summaryDuplicate, setSummaryDuplicate] = useState<DuplicateItem>()
   const [summaryBatch, setSummaryBatch] = useState<{ id: string; number: number }>()
@@ -144,7 +146,7 @@ export default function Home() {
         }
       }
       const member = await refresh()
-      if (attempt === connectAttempt.current && member?.role === 'viewer') setTab('summary')
+      if (attempt === connectAttempt.current && member?.role === 'viewer') setTab('workshop')
     } catch (error) {
       if (attempt !== connectAttempt.current) return
       if (error instanceof ApiError && error.status === 403 && !initData) setBrowserSignIn('access')
@@ -178,7 +180,7 @@ export default function Home() {
   }, [connect])
   const refreshApplication = useCallback(async () => {
     const member = await refresh()
-    if (member?.role === 'viewer') setTab('summary')
+    if (member?.role === 'viewer') setTab('workshop')
   }, [refresh])
 
   const awaitingApproval = boot?.user === null && boot.requestStatus === 'pending'
@@ -309,7 +311,7 @@ export default function Home() {
           if (error.status === 403) {
             const member = await refresh().catch(() => null)
             if (!member) setFatal('Доступ к команде закрыт. Обратитесь к администратору.')
-            else if (member.role === 'viewer') setTab('summary')
+            else if (member.role === 'viewer') setTab('workshop')
           }
         }
         let journaled = 0
@@ -380,7 +382,7 @@ export default function Home() {
       if (document.visibilityState === 'hidden') return
       void loadCounter(counterId).catch(error => {
         if (error instanceof ApiError && error.status === 403) {
-          void refresh().then(member => { if (member?.role === 'viewer') setTab('summary') })
+          void refresh().then(member => { if (member?.role === 'viewer') setTab('workshop') })
             .catch(problem => setFatal(message(problem)))
         } else notify({ text: message(error), tone: 'error' })
       })
@@ -593,12 +595,12 @@ export default function Home() {
   const breaks = timerBreaks(view?.breaks ?? [], shiftView?.last?.breaks ?? [], shiftPending)
   const shiftOpen = shiftView?.last?.endedAt === null
   const myZone = shiftView?.last?.endedAt === null ? zones?.find(item => item.id === shiftView.last!.zoneId) : undefined
-  const zoneCodes = new Map((zones ?? []).map(item => [item.id, item.code]))
   // «+1» доступен и без начатой смены — он её начнёт. Брак и закрытие партии — только в идущей смене.
   const countBlocked = !queueReady || !shiftView || paused
   const actionBlocked = countBlocked || !shiftOpen
   const requiresSerial = !sets && Boolean(view?.scanReminder)
   const canAdjust = user && user.role !== 'viewer'
+  const canSeeWorkshop = Boolean(user && (user.role === 'viewer' || manager(user.role)))
   const canEdit = Boolean(user && (manager(user.role) ||
     (user.count_edit_until && Date.parse(user.count_edit_until) > clock)))
 
@@ -634,7 +636,7 @@ export default function Home() {
     <header className="header">
       <div className="brand"><span className="brand-icon"><PikMark size={21} /></span><span>Пик</span></div>
       {user && !fatal && <button className="operator operator-profile" aria-label="Открыть мой профиль" onClick={() => openProfile(user.id)}>
-        <span aria-hidden>{user.name[0]?.toUpperCase()}</span><span className="profile-label"><b>{user.name}</b><small>{user.job}</small></span>
+        <HeaderAvatar name={user.name} /><span className="profile-label"><b>{user.name}</b><small>{user.job}</small></span>
       </button>}
     </header>
     {fatal || !boot ? <main className="entry card">
@@ -699,7 +701,7 @@ export default function Home() {
             {target !== null && <BatchTape good={batch.good} defects={batch.defects} target={target} />}
             {target !== null && <progress className={target <= TAPE_LIMIT ? 'sr-only' : undefined} value={Math.min(total, target)} max={target} aria-label="Готовность партии" />}
             {target === null && batch.defects > 0 && <RatioBar good={batch.good} defects={batch.defects} unit={sets ? 'компл.' : 'шт'} />}
-            <div className="count-details"><span>{target === null ? 'Всего' : 'Годные'} <b>{target === null ? total : batch.good}</b></span><span>Брак <b className="warning">{batch.defects}</b></span>
+            <div className="count-details"><span>{target === null ? 'Всего' : 'Годные'} <b>{target === null ? total : batch.good}</b></span><span className={batch.defects ? 'has-defects' : undefined}>Брак <b className="warning">{batch.defects}</b></span>
               {target !== null && !full && <span>Осталось <b>{(target - total).toLocaleString('ru-RU')}</b></span>}</div>
             <div className="last-addition">
               {lastAddition ? <span className="avatar" aria-hidden>{lastAddition.name.trim()[0]?.toUpperCase()}</span> : <UserRound size={17} />}
@@ -716,7 +718,6 @@ export default function Home() {
               </button>}
             {view.shiftTotals && (!shift || view.shiftTotals.shiftId === currentShiftId) &&
               <TotalsRow title="За смену" onOpen={() => openSerials(view.shiftTotals?.shiftId)} counts={view.shiftTotals} sets={sets} byBatch={target !== null} />}
-            {view.counterTotals && <TotalsRow title="За всё время" onOpen={() => openSerials()} counts={view.counterTotals} sets={sets} byBatch={target !== null} />}
             {sets && <div className="pallet-on-counter"><button type="button" className="close-partial" onClick={() => {
               setSummaryDuplicate(undefined); setSummaryBatch(undefined); setSummaryView('pallet-create'); setTab('summary')
             }}><Package size={17} aria-hidden /> {view.nextPalletNumber ? `Следующий палет №${view.nextPalletNumber}` : 'Палет'}</button>
@@ -731,7 +732,7 @@ export default function Home() {
           </div></>}
           {recentDefect && recentDefect.counter === counterId && <div className="card recent-defect" aria-live="polite">
             <strong>Брак записан · {recentDefect.code}</strong>
-            <button className="link-button" onClick={() => { setSummaryBatch(undefined); setSummaryView('defects'); setTab('summary') }}>Отчёт о браке</button>
+            <button className="link-button" onClick={() => { setSummaryBatch(undefined); setDefectPeople(undefined); setSummaryView('defects'); setTab('summary') }}>Отчёт о браке</button>
           </div>}
           {selected && !batch && <div className="card empty">Загружаем счётчик…</div>}
           {!selected && <>
@@ -739,12 +740,15 @@ export default function Home() {
             {insideTelegram && <BrowserLink className="link-button" pending={queue.length} />}
           </>}
         </section>}
-        {tab === 'summary' && <SummaryPanel key={summaryDuplicate?.defectCode ?? summaryDuplicate?.itemId ?? 'summary'} user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} initialSerialShift={summarySerialShift} latestShift={currentShiftId} initialBatch={summaryBatch} initialDuplicate={summaryDuplicate} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
+        {tab === 'summary' && <SummaryPanel key={(summaryDuplicate?.defectCode ?? summaryDuplicate?.itemId ?? 'summary') + ':' + summaryView + ':' + (defectPeople ?? []).join()} initialDefectPeople={defectPeople} user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} initialSerialShift={summarySerialShift} latestShift={currentShiftId} initialBatch={summaryBatch} initialDuplicate={summaryDuplicate} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
+        {tab === 'workshop' && canSeeWorkshop && <Workshop counters={counters} canMark={manager(user.role)} me={user.id} onOpenProfile={openProfile}
+          onOpenDefects={people => { setSummaryDuplicate(undefined); setSummaryBatch(undefined); setDefectPeople(people); setSummaryView('defects'); setTab('summary') }} />}
         {tab === 'team' && manager(user.role) && <Team user={user} onOpenProfile={openProfile} onRequests={setJoinRequests} />}
         {tab === 'profile' && <>
           <Profile key={profileId + ':' + profileRevision} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} onTour={() => setTour('again')}
             actions={user.role === 'admin' && profileId !== user.id ? <EditMemberButton user={user} id={profileId} onSaved={() => setProfileRevision(value => value + 1)} /> : undefined}
             onJournal={() => setJournal(true)} rejected={unacknowledged} />
+          {profileId === user.id && canSeeWorkshop && <WorkshopSubscription />}
           {insideTelegram && user.role === 'viewer' && <BrowserLink className="link-button" />}
         </>}
       </main>
@@ -801,18 +805,19 @@ export default function Home() {
         </div>}
         <nav aria-label="Разделы">
           {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => { setSummaryDuplicate(undefined); setTab('count') }}><span className="nav-icon"><ScanLine size={21} /></span>Подсчёт</button>}
-          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { if (tab !== 'summary') { setSummaryDuplicate(undefined); setSummaryBatch(undefined); setSummaryView('count') } setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><span className="nav-icon"><BarChart3 size={21} /></span>Сводка</button>
+          {canSeeWorkshop && <button aria-current={tab === 'workshop' ? 'page' : undefined} onClick={() => setTab('workshop')}><span className="nav-icon"><Factory size={21} /></span>Цех</button>}
+          {!manager(user.role) && <button aria-current={tab === 'profile' && profileId === user.id ? 'page' : undefined} onClick={() => openProfile(user.id)}><span className="nav-icon"><ChartLine size={21} /></span>Моё</button>}
+          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { setSummaryDuplicate(undefined); setSummaryBatch(undefined); setDefectPeople(undefined); setSummaryView('menu'); setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><span className="nav-icon"><ListChecks size={21} /></span>Отчёты</button>
           {manager(user.role) && <button aria-current={tab === 'team' ? 'page' : undefined} onClick={() => setTab('team')}
             title={joinRequests ? `Заявок: ${joinRequests}` : undefined}>
             <span className="nav-icon"><UsersRound size={21} />{joinRequests > 0 && <i className="nav-badge" aria-hidden>{joinRequests}</i>}</span>Команда</button>}
-          <button aria-current={tab === 'profile' && profileId === user.id ? 'page' : undefined} onClick={() => openProfile(user.id)}><span className="nav-icon"><UserRound size={21} /></span>Профиль</button>
         </nav>
       </div>
     </>}
     {journal && account && <ActionJournal entries={rejected} counters={counters}
       onClose={()=>setJournal(false)} onCounter={id=>{
         selectCounter(id)
-        setTab(user?.role==='viewer'?'summary':'count')
+        setTab(user?.role==='viewer'?'workshop':'count')
         setJournal(false)
       }} onAcknowledge={entry=>void acknowledgeAction(account,entry)
         .then(()=>setRejected(current=>current.map(item=>item.entry.id===entry.entry.id?{...item,acknowledged:true}:item)))
@@ -904,7 +909,7 @@ function TotalsRow({ title, counts, sets, byBatch, onOpen }: { title: string; co
       <div className="shift-total-row" key={key}>
         {showUnits && <span className="shift-total-unit">{label}</span>}
         <span>Годные <b>{totals.good.toLocaleString('ru-RU')}</b></span>
-        <span>Брак <b className="shift-total-defects">{totals.defects.toLocaleString('ru-RU')}</b></span>
+        <span className={totals.defects ? 'has-defects' : undefined}>Брак <b className="shift-total-defects">{totals.defects.toLocaleString('ru-RU')}</b></span>
       </div>
     )}
       {(byBatch || counts.closed > 0) && <div className="shift-total-row">
@@ -954,4 +959,16 @@ function AmountDialog({ unit, max, onClose, onSave }: { unit: string; max: numbe
       <button className="primary" disabled={!valid}>Добавить {valid ? amount : ''}</button>
     </form>
   </Dialog>
+}
+
+/** Фото из Telegram, если мини-приложение его передало; иначе — первая буква имени. */
+function HeaderAvatar({ name }: { name: string }) {
+  const [photo, setPhoto] = useState<string>()
+  useEffect(() => {
+    const url = window.Telegram?.WebApp?.initDataUnsafe?.user?.photo_url
+    if (url && /^https:\/\//.test(url)) setPhoto(url)
+  }, [])
+  return <span className={'header-avatar' + (photo ? ' photo' : '')} aria-hidden>
+    {photo ? <img src={photo} alt="" referrerPolicy="no-referrer" onError={() => setPhoto(undefined)} /> : name.trim()[0]?.toUpperCase()}
+  </span>
 }
