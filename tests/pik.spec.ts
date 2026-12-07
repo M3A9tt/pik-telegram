@@ -2707,13 +2707,7 @@ test('общая сводка показывает каждый серийник
   expect(box?.height).toBeGreaterThanOrEqual(44)
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(page.viewportSize()!.width)
   if (process.env.PIK_SERIAL_SCREENSHOT) {
-    const theme = await page.evaluate(() => {
-      const current = document.documentElement.dataset.theme
-      document.documentElement.dataset.theme = 'dark'
-      return current ?? 'light'
-    })
     await page.screenshot({ path: process.env.PIK_SERIAL_SCREENSHOT })
-    await page.evaluate(value => { document.documentElement.dataset.theme = value }, theme)
   }
   await expect(register.getByRole('listitem').filter({ hasText: numbers[1] })).toContainText('Брак')
   await register.getByText(numbers[0], { exact: true }).click()

@@ -6,7 +6,6 @@
 .board-header b { font-family: var(--font-display); font-weight: 800; font-size: 22px; letter-spacing: -.03em; }
 .board-header b::after { content: ''; display: inline-block; width: 10px; height: 10px; margin-left: 6px; background: var(--accent); }
 .board-header span { font-size: 16px; font-weight: 600; opacity: .8; }
-[data-theme="dark"] .board-header { background: var(--surface); color: var(--ink); border-bottom: 1px solid var(--line); }
 
 .board-main { max-width: 1240px; margin: 0 auto; padding: clamp(20px, 4vw, 40px) clamp(16px, 4vw, 40px) 48px; }
 .board-heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 32px; margin-bottom: 24px; }

@@ -1,6 +1,6 @@
-/* Дизайн-система «Пик»: две темы — «Маркировка» (светлая) и «Прибор» (тёмная).
+/* Дизайн-система «Пик»: одна тема — «Маркировка» (светлая, жёлтая лента на чёрном).
    Значения — из tokens.json дизайн-системы; компоненты ниже используют только эти переменные.
-   Тема ставится на <html data-theme> из Telegram (colorScheme) или выбора человека. */
+   Тёмную тему «Прибор» убрали: приложение всегда светлое, даже если Telegram тёмный. */
 
 :root, [data-theme="light"] {
   color-scheme: light;
@@ -18,19 +18,6 @@
   --font-mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
   --radius-sm: 8px; --radius-md: 12px; --radius-lg: 16px; --radius-xl: 24px; --radius-pad: 28px;
   --defect-fill: repeating-linear-gradient(-45deg, #ffc7a6 0 8px, #ffdcc6 8px 16px);
-}
-[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #0b1017; --surface: #121a24; --surface-2: #1b2533;
-  --ink: #e9eef5; --muted: #8a97aa; --line: #24303f; --line-soft: #1d2734;
-  --accent: #c8ff63; --on-accent: #0b1017;
-  --good: #3fd46b; --good-bg: #16240f;
-  --defect: #ffb547; --defect-bg: #1d1710; --defect-strong: #ffb547;
-  --repair: #7ea6ff; --repair-bg: #141f33;
-  --danger: #ff6b5e; --focus: #7ea6ff; --scrim: rgba(0, 0, 0, .65);
-  --lift: 0 18px 40px rgba(200, 255, 99, .2); --sheet: 0 -8px 30px rgba(0, 0, 0, .5);
-  --stroke: 1px;
-  --defect-fill: #1d1710;
 }
 
 /* Основа */
@@ -51,7 +38,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 
 /* Поверхности */
 .card { background: var(--surface); color: var(--ink); border: var(--stroke) solid var(--line); box-shadow: none; }
-[data-theme="dark"] .card { border-color: var(--line); }
 .empty { color: var(--muted); }
 .number-tag { background: var(--surface-2); color: var(--ink); }
 [data-theme="light"] .number-tag, :root:not([data-theme]) .number-tag { box-shadow: inset 0 0 0 1.5px var(--ink); }
@@ -87,7 +73,6 @@ input::placeholder { color: var(--muted); }
 
 /* Карточка счёта: «Маркировка» — бирка с обводкой и жёсткой тенью; «Прибор» — открытый экран без рамки */
 .count-card { background: var(--surface); color: var(--ink); border: 2px solid var(--line); box-shadow: var(--lift); border-radius: var(--radius-xl); }
-[data-theme="dark"] .count-card { background: transparent; border: 0; box-shadow: none; padding: 6px 2px 4px; }
 .batch-top > span:first-child { color: var(--muted); font-weight: 600; }
 .status { background: var(--surface-2); color: var(--ink); }
 .status.ready { background: var(--accent); color: var(--on-accent); }
@@ -122,7 +107,6 @@ progress::-moz-progress-bar { background: var(--accent); }
 .actions > .tap svg { width: 34px; height: 34px; }
 .actions > .tap:disabled { box-shadow: none; }
 .actions > .defect-action { order: 2; border-radius: 22px; flex-direction: column; background: var(--defect-fill); color: var(--ink); border: 2px solid var(--ink); }
-[data-theme="dark"] .actions > .defect-action { color: var(--defect); border: 1px solid color-mix(in srgb, var(--defect) 40%, transparent); }
 .tap-main { font-family: var(--font-display); font-size: 24px; letter-spacing: 0; gap: 10px; }
 .tap-hint { color: var(--on-accent); opacity: .75; }
 
@@ -251,7 +235,6 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .defect-suggestions.defect-quick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .defect-suggestions.defect-quick button { display: grid; gap: 2px; min-height: 64px; padding: 10px 12px; text-align: left;
   background: var(--defect-fill); color: var(--ink); border: 2px solid var(--line); border-radius: var(--radius-md); }
-[data-theme="dark"] .defect-suggestions.defect-quick button { color: var(--defect); border: 1px solid color-mix(in srgb, var(--defect) 40%, transparent); }
 .defect-suggestions.defect-quick small { color: inherit; opacity: .75; }
 
 /* Критика: полоса годные/брак, тише фильтры, позиция в строке смены */
@@ -259,9 +242,7 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .ratio-bar { display: flex; height: 14px; border-radius: 4px; overflow: hidden; background: var(--surface-2); }
 [data-theme="light"] .ratio-bar, :root:not([data-theme]) .ratio-bar { box-shadow: inset 0 0 0 2px var(--ink); }
 .ratio-good { background: repeating-linear-gradient(90deg, var(--ink) 0 3px, color-mix(in srgb, var(--ink) 82%, transparent) 3px 5px); }
-[data-theme="dark"] .ratio-good { background: var(--accent); box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 35%, transparent); }
 .ratio-defect { background: repeating-linear-gradient(-45deg, var(--defect) 0 4px, var(--defect-bg) 4px 8px); border-left: 2px solid var(--ink); }
-[data-theme="dark"] .ratio-defect { background: var(--defect); border-left: 2px solid var(--bg); }
 .ratio-legend { display: flex; justify-content: space-between; font: 700 11px/1.2 var(--font-mono); color: var(--muted); }
 .ratio-legend-defect { color: var(--defect-strong); }
 .stat-defect strong { color: var(--defect-strong); }
@@ -271,7 +252,6 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .stats-grid .stat small { font-size: 11px; }
 [data-theme="light"] .filters, :root:not([data-theme]) .filters { border-width: var(--stroke); }
 .filters select, .filters input { background: var(--surface-2); border-color: transparent; }
-[data-theme="dark"] .zone-code:not(.zone-repair) { background: var(--surface-2); color: var(--accent); box-shadow: inset 0 0 0 1px var(--line); }
 @media (max-width: 599px) { .shift-title .shift-zone { display: none; } }
 .ratio + .stats-grid .stat small { display: none; }
 .ratio + .stats-grid { margin-top: 10px; }
@@ -656,7 +636,6 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .batch-tape i.good { background: var(--accent); box-shadow: inset 0 0 0 1.5px var(--ink); }
 .batch-tape i.defect { background: var(--defect-fill); box-shadow: inset 0 0 0 1.5px var(--defect); }
 .batch-tape i.next { outline: 2px solid var(--ink); outline-offset: 1px; }
-[data-theme="dark"] .batch-tape i.good { box-shadow: none; }
 @media (max-width: 400px) { .batch-tape { gap: 2px; } .batch-tape i { height: 16px; } }
 /* Итоги партии — одной строкой текста вместо плашек */
 .count-card .count-details { justify-content: flex-start; flex-wrap: wrap; gap: 2px 16px; margin-top: 10px; font-size: 15px; }
@@ -774,17 +753,6 @@ button.profile-row { min-height: 52px; }
 .profile-ok { color: var(--good); font-weight: 700; font-size: 14px; white-space: nowrap; }
 .profile-warn { color: var(--defect-strong); font-weight: 800; font-size: 14px; white-space: nowrap; }
 .profile-muted { color: var(--muted); font-size: 14px; white-space: nowrap; }
-[data-theme="dark"] .profile-week-bars i:not(.none) { background: var(--muted); }
-[data-theme="dark"] .profile-bar i { background: var(--accent); }
-
-/* Тёмная тема: «тревога» (просят помощи, тишина) красная, чтобы не сливаться с янтарным «вниманием» и браком. */
-[data-theme="dark"] { --alarm-bg: #2a1513; }
-[data-theme="dark"] .lamp-alarm, [data-theme="dark"] .dots .dot-alarm { background: var(--danger); box-shadow: inset 0 0 0 2px var(--danger), 0 0 0 3px var(--alarm-bg); }
-[data-theme="dark"] .signal.tone-alarm { background: var(--alarm-bg); border-color: var(--danger); }
-[data-theme="dark"] .andon-row.tone-alarm { box-shadow: inset 5px 0 var(--danger); background: var(--alarm-bg); }
-[data-theme="dark"] .pulse.tone-alarm .pulse-verdict b, [data-theme="dark"] .andon-row.tone-alarm .andon-name small,
-[data-theme="dark"] .person.tone-alarm .person-main small, [data-theme="dark"] .nudge-alarm { color: var(--danger); }
-[data-theme="dark"] .pulse.tone-alarm .pulse-verdict { background: var(--alarm-bg); }
 
 /* Номера с обедов: отчёт сверки под полем вставки. */
 .lunch-numbers textarea { resize: vertical; min-height: 120px; }
