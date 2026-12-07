@@ -66,6 +66,15 @@ export async function markRollCall(db: PoolClient, member: Member) {
   }
 }
 
+/** Текст итога переклички — тот же, что уходит мастеру. */
+export function rollCallReportText(call: Pick<RollCall, 'startedAt' | 'deadline' | 'people'>) {
+  const on = call.people.filter(person => person.markedAt && Date.parse(person.markedAt) <= Date.parse(call.deadline))
+  const missing = call.people.filter(person => !person.markedAt)
+  return [`Перекличка ${time(call.startedAt)}: на месте ${on.length} из ${call.people.length}.`,
+    ...(missing.length ? ['', 'Не отметились (опоздали или не пришли):', ...missing.map(person => `• ${person.name}`)] : ['', 'Отметились все.']),
+    '', 'Кто отметится позже — придёт отдельным сообщением.'].join('\n')
+}
+
 /** Итог переклички мастеру — ровно один раз, как только прошли две минуты. Вызывается на любом опросе смены. */
 export async function reportRollCalls(db: Pool) {
   const due = (await db.query<{ id: string; started_by: string }>(`
@@ -73,11 +82,7 @@ export async function reportRollCalls(db: Pool) {
   for (const call of due) {
     const current = await currentRollCall(db)
     if (!current || current.id !== call.id) continue
-    const on = current.people.filter(person => person.markedAt && Date.parse(person.markedAt) <= Date.parse(current.deadline))
-    const missing = current.people.filter(person => !person.markedAt)
-    const text = [`Перекличка ${time(current.startedAt)}: на месте ${on.length} из ${current.people.length}.`,
-      ...(missing.length ? ['', 'Не отметились (опоздали или не пришли):', ...missing.map(person => `• ${person.name}`)] : ['', 'Отметились все.']),
-      '', 'Кто отметится позже — придёт отдельным сообщением.'].join('\n')
+    const text = rollCallReportText(current)
     if (process.env.TELEGRAM_BOT_TOKEN) await telegramSend(call.started_by, text).catch(() => undefined)
   }
   return due.length

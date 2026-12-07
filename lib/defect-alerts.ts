@@ -17,13 +17,13 @@ export async function alertDefects(db: Pool, send = telegramSend, force = false)
       SELECT b.counter_id, count(*) FILTER (WHERE e.kind='defect')::int AS defects,
         count(*) FILTER (WHERE e.kind='unit')::int AS total
       FROM events e JOIN batches b ON b.id=e.batch_id AND b.deleted_at IS NULL
-      WHERE e.kind IN ('unit','defect') AND e.recorded_at >= ((now() AT TIME ZONE 'Europe/Moscow')::date) AT TIME ZONE 'Europe/Moscow'
+      WHERE e.kind IN ('unit','defect') AND e.recorded_at >= ((now() AT TIME ZONE 'Europe/Moscow')::date)::timestamp AT TIME ZONE 'Europe/Moscow'
       GROUP BY b.counter_id
     ), usual AS (
       SELECT b.counter_id, count(*) FILTER (WHERE e.kind='defect')::numeric / nullif(count(*) FILTER (WHERE e.kind='unit'),0) AS rate
       FROM events e JOIN batches b ON b.id=e.batch_id AND b.deleted_at IS NULL
       WHERE e.kind IN ('unit','defect') AND e.recorded_at >= now() - interval '30 days'
-        AND e.recorded_at < ((now() AT TIME ZONE 'Europe/Moscow')::date) AT TIME ZONE 'Europe/Moscow'
+        AND e.recorded_at < ((now() AT TIME ZONE 'Europe/Moscow')::date)::timestamp AT TIME ZONE 'Europe/Moscow'
       GROUP BY b.counter_id
     ), hot AS (
       SELECT t.counter_id, t.defects, t.total, coalesce(u.rate,0) AS usual FROM today t LEFT JOIN usual u USING (counter_id)

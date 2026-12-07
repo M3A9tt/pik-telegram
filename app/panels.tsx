@@ -14,6 +14,7 @@ import { Pallets } from './pallets'
 import { Workshop } from './workshop'
 import { CountHistory, ShiftHistory, ShiftScheduleForm } from './shifts'
 import { useZones, workZones, ZonesAdmin } from './zones'
+import { StationsAdmin } from './stations-admin'
 import { RatioBar } from './art'
 
 type Person = Pick<Member, 'id' | 'name' | 'job'>
@@ -812,6 +813,7 @@ export function Team({ user, onOpenProfile }: { user: Member; onOpenProfile: (id
       setEdit(undefined)
     }} />}
     {manager(user.role) && <ZonesAdmin />}
+    {user.role === 'admin' && <StationsAdmin owner={Boolean(user.is_owner)} />}
   {manager(user.role) && <ShiftScheduleForm schedule={schedule} onSave={async value => {
       setSchedule(await api<ShiftSchedule>('shift/schedule', 'PATCH', value))
     }} />}

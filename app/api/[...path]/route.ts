@@ -19,11 +19,14 @@ import { profile } from '../../../lib/profiles'
 import { deliverWorkshopReport, receivesWorkshop, remindShiftEnds, telegramSend, validWorkshopScheduler } from '../../../lib/workshop-delivery'
 import { reportZone, workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
+import { addStationEntry, createStation, importStationNumbers, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, setStationsEnabled, stationBoard, stationPerson, stationsEnabled, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
+import { boardLink, closeBoard, openBoard, publicBoard } from '../../../lib/station-board'
 import { listZones, moveShift, saveZone } from '../../../lib/zones'
 import { alertDefects } from '../../../lib/defect-alerts'
 import { attendance, attendanceText, markAttendance } from '../../../lib/attendance'
 import { announceRollCall, currentRollCall, markRollCall, myRollCall, recentRollCall, reportRollCalls, rollCallStarted, startRollCall } from '../../../lib/roll-call'
 import { answerNudge, myNudge, sendNudges, todayNudges } from '../../../lib/nudges'
+import { sendSampleReports } from '../../../lib/sample-reports'
 import { extendShift, recordShift, setSchedule, settleShifts, shiftReport, shiftState } from '../../../lib/shifts'
 import { manager, repairStatuses, shiftKinds, zoneKinds, type Member, type Role } from '../../../lib/types'
 
@@ -143,6 +146,54 @@ async function handle(request: NextRequest, context: Context) {
       const response = json({ name: identity.name })
       setSession(response, identity)
       return response
+    }
+
+    // Станция поста: общий компьютер без Telegram. Свой ключ в cookie, доступ только к почасовому вводу.
+    if ((route === 'station/pair' || path[0] === 'station') && !await stationsEnabled(database())) {
+      throw new HttpError(404, 'Станции постов выключены.')
+    }
+    if (route === 'station/pair' && method === 'POST') {
+      const { code } = z.object({ code: z.string().trim().min(1).max(20) }).parse(await body(request))
+      const token = await transaction(client => pairStation(client, code))
+      const response = json({ ok: true })
+      response.cookies.set(stationCookie, token, {
+        httpOnly: true, path: '/', maxAge: stationCookieAge, sameSite: 'lax', secure: process.env.PIK_LOCAL_HTTP !== '1',
+      })
+      return response
+    }
+
+    // Таблица станций по ссылке: только чтение, открывает администратор.
+    if (path[0] === 'board' && path.length === 2 && method === 'GET') {
+      if (!await stationsEnabled(database())) throw new HttpError(404, 'Ссылка на таблицу отключена или устарела. Попросите у администратора новую.')
+      return json(await publicBoard(database(), path[1], request.nextUrl.searchParams.get('day')))
+    }
+
+    if (path[0] === 'station') {
+      const station = await stationByToken(database(), request.cookies.get(stationCookie)?.value)
+      if (!station) throw new HttpError(401, 'Этот компьютер не привязан к станции. Введите код привязки от администратора.')
+      if (route === 'station' && method === 'GET') return json(await stationBoard(database(), station))
+      if (route === 'station/entries' && method === 'POST') {
+        const input = z.object({
+          id, number: z.number().int().min(1).max(9_999_999), counterId: id, hourStart: tapTime,
+          good: z.number().int().min(0).max(100_000), defects: z.number().int().min(0).max(100_000),
+          note: z.string().trim().max(200).default(''),
+        }).refine(value => value.good + value.defects > 0 || value.note !== '', { message: 'Укажите количество или причину.' })
+          .parse(await body(request))
+        const person = await transaction(client => addStationEntry(client, station, input))
+        return json({ ...await stationBoard(database(), station), person: person.name }, 201)
+      }
+      if (path[1] === 'people' && path.length === 3 && method === 'GET') {
+        const person = await stationPerson(database(), z.coerce.number().int().min(1).max(9_999_999).parse(path[2]))
+        if (!person) throw new HttpError(404, 'Номер не найден.')
+        return json(person)
+      }
+      if (path[1] === 'entries' && path.length === 3 && method === 'DELETE') {
+        const entry = id.parse(path[2])
+        const number = z.coerce.number().int().min(1).max(9_999_999).parse(request.nextUrl.searchParams.get('number'))
+        await transaction(client => removeStationEntry(client, station, entry, number))
+        return json(await stationBoard(database(), station))
+      }
+      throw new HttpError(404, 'Неизвестный запрос станции.')
     }
 
     const identity = session(request)
@@ -478,6 +529,16 @@ async function handle(request: NextRequest, context: Context) {
       return json({ ok: true })
     }
 
+    // Пример сводок мастера — только самому себе, чтобы посмотреть, как они выглядят.
+    if (route === 'workshop/sample' && method === 'POST') {
+      const me = allow(user)
+      if (me.role === 'operator') throw new HttpError(403, 'Пример сводок доступен мастерам и администраторам.')
+      if (!process.env.TELEGRAM_BOT_TOKEN) throw new HttpError(503, 'Бот не настроен.')
+      const { sent } = await sendSampleReports(db, me)
+      if (!sent) throw new HttpError(409, 'Telegram не принял сообщение. Откройте чат бота и нажмите «Старт».')
+      return json({ sent })
+    }
+
     if (route === 'workshop/subscription' && (method === 'GET' || method === 'POST')) {
       if (user.role === 'operator') throw new HttpError(403, 'Рассылку могут подключить мастера и администраторы.')
       if (method === 'POST') {
@@ -665,6 +726,75 @@ async function handle(request: NextRequest, context: Context) {
       }))
     }
 
+    if (route === 'stations/feature' && method === 'PATCH') {
+      const { enabled } = z.object({ enabled: z.boolean() }).parse(await body(request))
+      await transaction(async client => {
+        const owner = allow(await member(client, identity.id, true), 'admin')
+        if (owner.id !== process.env.PIK_ADMIN_TELEGRAM_ID) throw new HttpError(403, 'Включать станции может только владелец.')
+        await setStationsEnabled(client, owner, enabled)
+      })
+      return json({ enabled })
+    }
+
+    if (route === 'stations' && method === 'GET') {
+      allow(user, 'admin')
+      if (!await stationsEnabled(db)) return json({ enabled: false, stations: [], entries: [] })
+      const [stations, entries] = await Promise.all([listStations(db), todayEntries(db)])
+      return json({ enabled: true, stations, entries })
+    }
+
+    if (path[0] === 'stations' && method !== 'GET' && !await stationsEnabled(db)) {
+      throw new HttpError(403, 'Станции постов выключены. Включить их может владелец.')
+    }
+
+    if (route === 'stations/board' && method === 'GET') {
+      allow(user, 'admin')
+      return json({ link: await boardLink(db) })
+    }
+
+    if (route === 'stations/board' && method === 'POST') {
+      return json({ link: await transaction(async client => openBoard(client, allow(await member(client, identity.id, true), 'admin'))) }, 201)
+    }
+
+    if (route === 'stations/board' && method === 'DELETE') {
+      await transaction(async client => {
+        allow(await member(client, identity.id, true), 'admin')
+        await closeBoard(client)
+      })
+      return json({ link: null })
+    }
+
+    if (route === 'stations' && method === 'POST') {
+      const input = z.object({ name: z.string().trim().min(1).max(60), zoneId: zoneId.nullable() }).parse(await body(request))
+      return json(await transaction(async client => createStation(client, allow(await member(client, identity.id, true), 'admin'), input)), 201)
+    }
+
+    if (path[0] === 'stations' && path.length === 3 && path[2] === 'code' && method === 'POST') {
+      const station = id.parse(path[1])
+      const result = await transaction(async client => {
+        allow(await member(client, identity.id, true), 'admin')
+        return issuePairCode(client, station)
+      })
+      return json({ ...result, url: `${request.nextUrl.origin}/station?code=${result.code}` }, 201)
+    }
+
+    if (route === 'stations/numbers' && method === 'POST') {
+      const input = z.object({ text: z.string().max(50_000), apply: z.boolean().default(false), onlyOurs: z.boolean().default(false) }).parse(await body(request))
+      return json(await transaction(async client => {
+        allow(await member(client, identity.id, true), 'access')
+        return importStationNumbers(client, input.text, input.apply, input.onlyOurs)
+      }))
+    }
+
+    if (path[0] === 'stations' && path.length === 2 && method === 'DELETE') {
+      const station = id.parse(path[1])
+      await transaction(async client => {
+        allow(await member(client, identity.id, true), 'admin')
+        await revokeStation(client, station)
+      })
+      return json({ ok: true })
+    }
+
     if (route === 'invites' && method === 'POST') {
       allow(user, 'access')
       const input = z.object({
@@ -726,4 +856,4 @@ async function handle(request: NextRequest, context: Context) {
   }
 }
 
-export { handle as GET, handle as POST, handle as PATCH }
+export { handle as GET, handle as POST, handle as PATCH, handle as DELETE }

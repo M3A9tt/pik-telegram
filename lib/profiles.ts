@@ -6,6 +6,7 @@ import { defectSummary } from './defects'
 import { reportZone } from './workshop'
 import type { Member, ProfileActivity, ProfileDay, ProfileView } from './types'
 import { manager } from './types'
+import { stationsEnabled } from './stations'
 
 export async function profile(viewer: Member, id: string, offset: number, tz?: string): Promise<ProfileView> {
   const admin = manager(viewer.role)
@@ -14,7 +15,7 @@ export async function profile(viewer: Member, id: string, offset: number, tz?: s
   const target = viewer.id === id ? viewer : await member(db, id)
   if (!target) throw new HttpError(404, 'Профиль не найден.')
   const zone = await reportZone(db, tz)
-  const [totals, shift, activity, day, defects] = await Promise.all([
+  const [totals, shift, activity, day, defects, stations] = await Promise.all([
     summary({ actor: id, offset: 0 }, viewer),
     shiftState(db, id),
     db.query<ProfileActivity>(`
@@ -37,9 +38,10 @@ export async function profile(viewer: Member, id: string, offset: number, tz?: s
     `, [id, offset]),
     profileDay(id, zone),
     defectSummary(viewer, { actor: id, offset: 0 }),
+    stationsEnabled(db),
   ])
   return {
-    person: { id: target.id, name: target.name, job: target.job, role: target.role, active: target.active },
+    person: { id: target.id, name: target.name, job: target.job, role: target.role, active: target.active, stationNumber: stations ? target.station_number ?? null : null },
     totals: { good: totals.good, defects: totals.defects, closed: totals.closed, sets: totals.sets },
     shift: shift.last, activity: activity.rows.slice(0, 30), more: activity.rows.length > 30,
     day, defects: defects.defectReports.slice(0, 5),

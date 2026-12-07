@@ -1,0 +1,216 @@
+import { createHmac, randomUUID } from 'node:crypto'
+import { test, expect } from '@playwright/test'
+import { token } from '../playwright.config'
+
+function telegram(id: number) {
+  const values = new URLSearchParams({
+    auth_date: String(Math.floor(Date.now() / 1000)),
+    user: JSON.stringify({ id, first_name: 'Тест' }),
+  })
+  values.sort()
+  const secret = createHmac('sha256', 'WebAppData').update(token).digest()
+  values.set('hash', createHmac('sha256', secret)
+    .update([...values].map(([key, value]) => `${key}=${value}`).join('\n')).digest('hex'))
+  return values.toString()
+}
+
+test('станция поста: привязка по коду, почасовой ввод без Telegram и отключение', async ({ browser, request }) => {
+  expect((await request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const counterName = `Корыта ${randomUUID().slice(0, 6)}`
+  const counter = await request.post('/api/counters', { data: { name: counterName, target: null, mode: 'piece', zoneId: 'blanks' } })
+  expect(counter.ok(), await counter.text()).toBeTruthy()
+  // По умолчанию станции выключены: ничего не создать и не привязать.
+  expect((await (await request.get('/api/stations')).json()).enabled).toBe(false)
+  expect((await request.post('/api/stations', { data: { name: 'ПК', zoneId: null } })).status()).toBe(403)
+  expect((await request.post('/api/station/pair', { data: { code: 'ABCD2345' } })).status()).toBe(404)
+  expect((await request.patch('/api/stations/feature', { data: { enabled: true } })).ok()).toBeTruthy()
+  const created = await request.post('/api/stations', { data: { name: 'ПК в чистой зоне', zoneId: 'blanks' } })
+  expect(created.status(), await created.text()).toBe(201)
+  const { id: stationId } = await created.json()
+  const pairing = await (await request.post(`/api/stations/${stationId}/code`, { data: {} })).json()
+  expect(pairing.code).toMatch(/^[A-Z2-9]{8}$/)
+
+  const station = await browser.newContext()
+  const page = await station.newPage()
+  expect((await station.request.get('/api/station')).status()).toBe(401)
+  await page.goto(`/station?code=${pairing.code}`)
+  await expect(page.getByText('Станция: ПК в чистой зоне')).toBeVisible()
+  await expect(page).toHaveURL(/\/station$/)
+  // Станция не даёт доступа к остальному приложению.
+  expect((await station.request.get('/api/bootstrap')).status()).toBe(401)
+
+  const members = await (await request.get('/api/members')).json()
+  const admin = members.find((person: { id: string }) => person.id === '900100')
+  expect(admin.station_number).toBeGreaterThan(100)
+  await page.getByLabel('Ваш номер').fill('9999999')
+  await expect(page.getByText('Номер не найден')).toBeVisible()
+  await page.getByLabel('Ваш номер').fill(String(admin.station_number))
+  await expect(page.getByRole('button', { name: 'Не я' })).toBeVisible()
+  await page.getByRole('radio', { name: counterName }).click()
+  await page.getByLabel('Годных').fill('120')
+  await page.getByLabel('Брак').fill('2')
+  await page.getByLabel('Причина, если час просел (необязательно)').fill('стоял пресс 40 мин')
+  await page.getByLabel('Брак').press('Enter')
+  await expect(page.getByRole('status')).toContainText(`Записано: Тест · ${counterName}`)
+  const recent = page.getByRole('region', { name: 'Последние записи' })
+  await expect(recent).toContainText('120 шт. · брак 2')
+  await expect(recent).toContainText('стоял пресс 40 мин')
+  // Номер помнится: следующая запись без повторного ввода номера.
+  await expect(page.getByLabel('Ваш номер')).toHaveValue(String(admin.station_number))
+
+  await page.getByRole('tab', { name: 'Таблица за сегодня' }).click()
+  const table = page.getByRole('region', { name: 'Таблица' })
+  await expect(table.getByRole('columnheader', { name: counterName })).toBeVisible()
+  await expect(table).toContainText('120 · брак 2')
+  await table.getByRole('tab', { name: counterName }).click()
+  await expect(table).toContainText(`(${admin.station_number})`)
+  await page.getByRole('tab', { name: 'Ввод' }).click()
+
+  const report = await (await request.get('/api/stations')).json()
+  expect(report.entries.some((entry: { counterName: string; good: number; note: string; memberNumber: number }) =>
+    entry.counterName === counterName && entry.good === 120 && entry.note === 'стоял пресс 40 мин' && entry.memberNumber === admin.station_number)).toBeTruthy()
+
+  // Код одноразовый, а будущие часы не принимаются.
+  expect((await browser.newContext().then(other => other.request.post('/api/station/pair', { data: { code: pairing.code } }))).status()).toBe(400)
+  const board = await (await station.request.get('/api/station')).json()
+  const future = await station.request.post('/api/station/entries', {
+    data: { id: randomUUID(), number: admin.station_number, counterId: board.counters[0].id, hourStart: Date.now() + 3 * 60 * 60 * 1000, good: 5, defects: 0, note: '' },
+  })
+  expect(future.status()).toBe(400)
+
+  await page.getByLabel('Ваш номер').fill(String(admin.station_number))
+  await recent.getByRole('button', { name: 'Удалить' }).click()
+  await expect(recent).not.toContainText('120 шт.')
+
+  // Выключение сразу закрывает станцию, повторное включение возвращает её.
+  expect((await request.patch('/api/stations/feature', { data: { enabled: false } })).ok()).toBeTruthy()
+  expect((await station.request.get('/api/station')).status()).toBe(404)
+  expect((await request.patch('/api/stations/feature', { data: { enabled: true } })).ok()).toBeTruthy()
+  expect((await station.request.get('/api/station')).ok()).toBeTruthy()
+
+  expect((await request.delete(`/api/stations/${stationId}`, { data: {} })).ok()).toBeTruthy()
+  expect((await station.request.get('/api/station')).status()).toBe(401)
+  await station.close()
+})
+
+test('таблица станций по ссылке: открывает администратор, без имён, закрывается сразу', async ({ browser, request }) => {
+  expect((await request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const counterName = `Рамки ${randomUUID().slice(0, 6)}`
+  expect((await request.post('/api/counters', { data: { name: counterName, target: null, mode: 'piece', zoneId: 'blanks' } })).ok()).toBeTruthy()
+  expect((await request.patch('/api/stations/feature', { data: { enabled: true } })).ok()).toBeTruthy()
+  const { id: stationId } = await (await request.post('/api/stations', { data: { name: 'ПК для ссылки', zoneId: 'blanks' } })).json()
+  const { code } = await (await request.post(`/api/stations/${stationId}/code`, { data: {} })).json()
+  const station = await browser.newContext()
+  expect((await station.request.post('/api/station/pair', { data: { code } })).ok()).toBeTruthy()
+  const members = await (await request.get('/api/members')).json()
+  const admin = members.find((person: { id: string }) => person.id === '900100')
+  const counter = (await (await station.request.get('/api/station')).json()).counters.find((item: { name: string }) => item.name === counterName)
+  const saved = await station.request.post('/api/station/entries', {
+    data: { id: randomUUID(), number: admin.station_number, counterId: counter.id, hourStart: Date.now(), good: 64, defects: 3, note: 'меняли оснастку' },
+  })
+  expect(saved.status(), await saved.text()).toBe(201)
+
+  // Запись станции — тот же выпуск в мини-приложении: сводка счётчика и «Цех» по позиции.
+  const from = new Date(Date.now() - 2 * 3_600_000).toISOString(), to = new Date(Date.now() + 60_000).toISOString()
+  const summary = await (await request.get(`/api/summary?counter=${counter.id}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)).json()
+  expect(summary.good).toBe(64)
+  expect(summary.defects).toBe(3)
+  const workshop = await (await request.get(`/api/summary/workshop?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)).json()
+  expect(workshop.counters.find((item: { id: string }) => item.id === counter.id)).toMatchObject({ good: 64, defects: 3 })
+  const blanks = workshop.zones.find((zone: { id: string }) => zone.id === 'blanks')
+  expect(blanks.station).toBe(true)
+  expect(blanks.stationAt).toBeTruthy()
+  expect(blanks.good).toBeGreaterThanOrEqual(64)
+
+  // Пока администратор не открыл доступ, ссылки нет.
+  await request.delete('/api/stations/board', { data: {} })
+  expect((await (await request.get('/api/stations/board')).json()).link).toBeNull()
+  const { link } = await (await request.post('/api/stations/board', { data: {} })).json()
+  expect(link.token).toMatch(/^[A-Za-z0-9_-]{24}$/)
+
+  const guest = await browser.newContext()
+  const page = await guest.newPage()
+  await page.goto(`/board/${link.token}`)
+  const sheet = page.getByRole('region', { name: /Почасовая выработка/ })
+  await expect(sheet.getByRole('columnheader', { name: new RegExp(counterName) })).toContainText('брак 3')
+  await expect(sheet).toContainText('64')
+  await expect(sheet).toContainText('меняли оснастку')
+  await expect(page.getByText('Тест')).toHaveCount(0)
+  await expect(page.getByText(String(admin.station_number))).toHaveCount(0)
+  const payload = JSON.stringify(await (await guest.request.get(`/api/board/${link.token}`)).json())
+  expect(payload).not.toContain('Тест')
+  expect(payload).not.toContain(String(admin.station_number))
+  // Ссылка даёт только чтение: ни приложения, ни ввода станции.
+  expect((await guest.request.get('/api/bootstrap')).status()).toBe(401)
+  expect((await guest.request.get('/api/station')).status()).toBe(401)
+  expect((await guest.request.get('/api/stations/board')).status()).toBe(401)
+
+  // Прошлый день открывается, будущий — нет: показывается сегодня.
+  await page.getByRole('button', { name: 'Предыдущий день' }).click()
+  await expect(page.getByText('В этот день ничего не вносили')).toBeVisible()
+  await page.getByRole('button', { name: 'К сегодня' }).click()
+  await expect(sheet).toContainText('меняли оснастку')
+
+  // Выключенные станции закрывают и таблицу по ссылке.
+  expect((await request.patch('/api/stations/feature', { data: { enabled: false } })).ok()).toBeTruthy()
+  expect((await guest.request.get(`/api/board/${link.token}`)).status()).toBe(404)
+  expect((await request.patch('/api/stations/feature', { data: { enabled: true } })).ok()).toBeTruthy()
+  expect((await guest.request.get(`/api/board/${link.token}`)).ok()).toBeTruthy()
+
+  // Новая ссылка отключает прежнюю, «Закрыть доступ» — все.
+  const { link: renewed } = await (await request.post('/api/stations/board', { data: {} })).json()
+  expect((await guest.request.get(`/api/board/${link.token}`)).status()).toBe(404)
+  expect((await guest.request.get(`/api/board/${renewed.token}`)).ok()).toBeTruthy()
+  expect((await request.delete('/api/stations/board', { data: {} })).ok()).toBeTruthy()
+  expect((await guest.request.get(`/api/board/${renewed.token}`)).status()).toBe(404)
+  await page.goto(`/board/${renewed.token}`)
+  await expect(page.getByRole('heading', { name: 'Ссылка не работает' })).toBeVisible()
+  await guest.close()
+  await station.close()
+})
+
+test('номера с обедов: чат обедов как есть, сверка и сохранение номеров', async ({ browser, request }) => {
+  expect((await request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  expect((await request.patch('/api/stations/feature', { data: { enabled: true } })).ok()).toBeTruthy()
+  for (const [id, name] of [[900771, 'Номеркин Олег'], [900772, 'Обедова Анна']] as const) {
+    const invite = await (await request.post('/api/invites', { data: { role: 'operator' } })).json()
+    const person = await browser.newContext()
+    const start = new URL(invite.url).searchParams.get('startapp')!
+    const values = new URLSearchParams(telegram(id))
+    values.delete('hash')
+    values.set('start_param', start)
+    values.sort()
+    const secret = createHmac('sha256', 'WebAppData').update(token).digest()
+    values.set('hash', createHmac('sha256', secret).update([...values].map(([key, value]) => `${key}=${value}`).join('\n')).digest('hex'))
+    expect((await person.request.post('/api/auth', { data: { initData: values.toString() } })).ok()).toBeTruthy()
+    expect((await person.request.post('/api/join', { data: { name, job: 'Смена 1' } })).ok()).toBeTruthy()
+    await person.close()
+  }
+  const chat = [
+    'Олег:', 'Номеркин (4242) котлета полтавская Х2, гречка - 390руб.', 'Кола 0,5 2шт', '44+',
+    'Анна:', 'Обедова 4243', 'Пирожок с зеленью и яйцом (330)', '530р',
+    'Кто-то:', 'Отсутствующий (4244): плов', '98. Неизвестная. Соте из овощей',
+  ].join('\n')
+  // «Только наши» (1000–1099): двузначные номера соседних отделов не берутся.
+  const ours = await (await request.post('/api/stations/numbers', { data: { text: chat + '\nНомеркин (42)', onlyOurs: true } })).json()
+  expect(ours.matched).toEqual([])
+  expect(ours.skipped).toBe(5)
+  // Без фильтра у фамилии с двумя номерами берётся свой, 10xx: спора нет.
+  const preferred = await (await request.post('/api/stations/numbers', { data: { text: chat.replace('Номеркин (4242)', 'Номеркин (1042)') + '\nНомеркин (42)' } })).json()
+  expect(preferred.matched.find((item: { name: string }) => item.name === 'Номеркин Олег').number).toBe(1042)
+  expect(preferred.invalid).toEqual([])
+  const check = await (await request.post('/api/stations/numbers', { data: { text: chat } })).json()
+  expect(check.applied).toBe(false)
+  expect(check.matched.map((item: { name: string; number: number }) => [item.name, item.number]).sort())
+    .toEqual([['Номеркин Олег', 4242], ['Обедова Анна', 4243]])
+  expect(check.missing).toEqual(['Отсутствующий — 4244', 'Неизвестная — 98'])
+  expect(check.unlisted.some((person: { name: string }) => person.name === 'Номеркин Олег')).toBe(false)
+
+  // Сохранение ставит номера с обедов, номера остаются уникальными.
+  const saved = await (await request.post('/api/stations/numbers', { data: { text: chat, apply: true } })).json()
+  expect(saved.applied).toBe(true)
+  const members = await (await request.get('/api/members')).json()
+  expect(members.find((person: { name: string }) => person.name === 'Номеркин Олег').station_number).toBe(4242)
+  expect(members.find((person: { name: string }) => person.name === 'Обедова Анна').station_number).toBe(4243)
+  expect(new Set(members.map((person: { station_number: number }) => person.station_number)).size).toBe(members.length)
+})
