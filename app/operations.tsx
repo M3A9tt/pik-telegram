@@ -10,6 +10,7 @@ import { lastSerialDigits, SerialInput } from './serial'
 import { useZones, ZoneCode } from './zones'
 import { ZoneIcon } from './art'
 import type { Zone, ZoneKind } from '../lib/types'
+import { Select } from './select'
 
 export function ActionJournal({ entries,counters,onCounter,onAcknowledge,onClose }: {
   entries: RejectedAction[]; counters: Counter[]; onCounter:(id:string)=>void
@@ -262,7 +263,7 @@ export function RepairEditor({ ticket,user,onSaved }: {
       void api<DefectTicket>('defects/'+encodeURIComponent(ticket.code)+'/workflow','POST',{...request,id:requestRef.current.id})
         .then(onSaved).catch(error=>setError(message(error))).finally(()=>setBusy(false))
     }}>
-      <label>Решение по ремонту<select name="step" required defaultValue=""><option value="" disabled>Выберите решение</option>{actions.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+      <label>Решение по ремонту<Select name="step" required defaultValue=""><option value="" disabled>Выберите решение</option>{actions.map(([value,label])=><option key={value} value={value}>{label}</option>)}</Select></label>
       {error && <p role="alert">{error}</p>}
       <button className="primary" disabled={busy}>Сохранить этап</button>
     </form>}

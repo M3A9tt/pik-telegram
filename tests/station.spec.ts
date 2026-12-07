@@ -1,7 +1,16 @@
 import { createHmac, randomUUID } from 'node:crypto'
-import { test, expect } from '@playwright/test'
+import { test, expect, type Locator } from '@playwright/test'
 import { Pool } from 'pg'
 import { token } from '../playwright.config'
+
+/** Поле выбора «Пика»: кнопка открывает лист, в нём пункт по значению или по тексту. */
+async function choose(target: Locator, option: string | { label: string }) {
+  await target.click()
+  const list = target.page().getByRole('listbox').last()
+  await (typeof option === 'string' ? list.locator(`[data-value="${option}"]`) : list.getByRole('option', { name: option.label, exact: true })).click()
+  await expect(list).toHaveCount(0)
+}
+
 
 /** Номера станции дают только из чата обедов; в тестах администратору ставим свой номер напрямую. */
 async function giveNumber(id: string, number: number) {
@@ -106,7 +115,7 @@ test('станция поста: привязка по коду, почасов�
   await widePage.getByLabel('Название нового счётчика').fill(`${fresh} БК`)
   await widePage.getByRole('button', { name: 'Создать' }).click()
   await expect(widePage.locator('.station-error')).toContainText('Выберите место')
-  await widePage.getByLabel('Где вы работаете').selectOption({ label: 'Большой конвейер' })
+  await choose(widePage.getByLabel('Где вы работаете'), { label: 'Большой конвейер' })
   await widePage.getByRole('button', { name: 'Создать' }).click()
   await expect(widePage.getByRole('status')).toContainText(`Новый счётчик «${fresh} БК» открыт`)
   const wideBoard = await (await widePage.context().request.get('/api/station')).json()

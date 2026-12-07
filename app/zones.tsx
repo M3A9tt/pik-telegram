@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { api, message } from '../lib/client'
 import { ZoneIcon } from './art'
 import { zoneKinds, type Zone, type ZoneKind } from '../lib/types'
+import { Select } from './select'
 
 let cache: Promise<Zone[]> | undefined
 const listeners = new Set<(zones: Zone[]) => void>()
@@ -71,14 +72,14 @@ export function ZonesAdmin() {
       <label>Код<input name="code" maxLength={6} required defaultValue={zone?.code} /></label>
       <label>Название<input name="name" maxLength={60} required defaultValue={zone?.name} /></label>
     </div>
-    <label>Что считается здесь<select name="kind" defaultValue={zone?.kind ?? 'other'}>
+    <label>Что считается здесь<Select name="kind" defaultValue={zone?.kind ?? 'other'}>
       {Object.entries(zoneKinds).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
-    </select></label>
+    </Select></label>
     <div className="zone-fields">
-      <label>Брак уходит в<select name="repairZone" defaultValue={zone?.repairZone ?? ''}>
+      <label>Брак уходит в<Select name="repairZone" defaultValue={zone?.repairZone ?? ''}>
         <option value="">Общий список брака</option>
         {repairs.filter(item => item.id !== zone?.id).map(item => <option key={item.id} value={item.id}>{item.code} · {item.name}</option>)}
-      </select></label>
+      </Select></label>
       <label>Порядок<input name="position" type="number" min={0} max={10000} defaultValue={zone?.position ?? (zones.at(-1)?.position ?? 0) + 10} /></label>
     </div>
   </>

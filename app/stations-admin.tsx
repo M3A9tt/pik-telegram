@@ -8,6 +8,7 @@ import type { BoardLink } from '../lib/station-board'
 import type { NumberImport } from '../lib/stations'
 import { useZones, workZones } from './zones'
 import { StationTable } from './station-table'
+import { Select } from './select'
 
 // Станции постов (черновик): общий компьютер без Telegram для почасового ввода.
 
@@ -84,10 +85,10 @@ export function StationsAdmin({ owner }: { owner: boolean }) {
       })
     }}>
       <label>Название станции<input name="name" required maxLength={60} placeholder="Например: ПК в чистой зоне" /></label>
-      <label>Позиция<select name="zoneId" defaultValue="">
+      <label>Позиция<Select name="zoneId" defaultValue="">
         <option value="">Все счётчики</option>
         {workZones(zones).map(zone => <option key={zone.id} value={zone.id}>{zone.name}</option>)}
-      </select></label>
+      </Select></label>
       <button className="primary" disabled={busy}><Plus size={17} /> Добавить станцию</button>
     </form>
     {pairing && <div className="card form invite-result">
@@ -216,7 +217,7 @@ function LunchNumbers({ onSaved }: { onSaved: () => Promise<void> | void }) {
         <ul>{result.pending.map(item => {
           const similar = result.ambiguous.find(entry => entry.line === item.line)
           return <li key={item.line}><span>{item.line}{similar ? <small> · похожи: {similar.names.join(', ')}</small> : null}</span>
-            <select aria-label={'Кто это: ' + item.line} value={picks[item.number] ?? ''} disabled={busy} onChange={event => {
+            <Select aria-label={'Кто это: ' + item.line} value={picks[item.number] ?? ''} disabled={busy} onChange={event => {
               const next = { ...picks, [item.number]: event.target.value }
               setPicks(next)
               void check(false, next)
@@ -224,7 +225,7 @@ function LunchNumbers({ onSaved }: { onSaved: () => Promise<void> | void }) {
               <option value="">— нет в «Пике» —</option>
               {result.unlisted.slice().sort((a, b) => a.name.localeCompare(b.name, 'ru')).map(person =>
                 <option key={person.id} value={person.id}>{person.name}{person.job ? ` · ${person.job}` : ''}</option>)}
-            </select></li>
+            </Select></li>
         })}</ul></details>}
       {result.unlisted.length > 0 && <details open><summary>Есть в «Пике», нет в обедах: {result.unlisted.length}</summary>
         <ul>{result.unlisted.map(person => <li key={person.name + person.job}>{person.name}{person.job ? ` · ${person.job}` : ''}</li>)}</ul></details>}

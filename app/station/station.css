@@ -11,7 +11,7 @@
 .station-card h1 { font-size: 28px; margin-bottom: 16px; }
 .station-card h2 { margin-top: 0; }
 .station-card label { display: grid; gap: 6px; font-weight: 700; font-size: 17px; margin-bottom: 16px; }
-.station-card input, .station-card select { min-height: 56px; font-size: 22px; padding: 8px 14px; border: var(--stroke) solid var(--line); border-radius: var(--radius-md); background: var(--surface-2); color: var(--ink); }
+.station-card input, .station-card .select-trigger { min-height: 56px; font-size: 22px; padding: 8px 14px; border: var(--stroke) solid var(--line); border-radius: var(--radius-md); background: var(--surface-2); color: var(--ink); }
 .station-numbers { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; }
 .station-numbers input { font-size: 34px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .station-tiles { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
@@ -43,5 +43,5 @@
 .station-new button { min-height: 56px; padding: 0 20px; }
 .station-new button:not(.station-primary) { border: var(--stroke) solid var(--line); border-radius: var(--radius-md); background: var(--surface-2); color: var(--ink); font-weight: 700; }
 .station-new .station-primary { width: auto; min-height: 56px; font-size: 18px; }
-.station-new label:has(select) { flex: 1 1 40%; }
+.station-new label:has(.select-trigger) { flex: 1 1 40%; }
 .station-place { margin: 0; min-height: 56px; display: flex; align-items: center; font-size: 18px; }

@@ -10,10 +10,10 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 300px; background: #e6ecf3; color: var(--ink); font: 15px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-button, input, select { font: inherit; }
+button, input, .select-trigger { font: inherit; }
 button { cursor: pointer; touch-action: manipulation; }
 button:disabled { cursor: default; opacity: .52; }
-button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #5475d5; outline-offset: 2px; }
+button:focus-visible, input:focus-visible, .select-trigger:focus-visible { outline: 3px solid #5475d5; outline-offset: 2px; }
 svg { flex: none; }
 p { color: var(--muted); }
 h1, h2, p { margin-top: 0; }
@@ -48,7 +48,7 @@ body::before { content: ''; position: fixed; z-index: 20; inset: 0 0 auto; heigh
 .empty p { margin-bottom: 0; }
 .counter-select { display: flex; gap: 8px; margin-bottom: 14px; }
 .counter-select label { display: flex; align-items: center; flex: 1; min-width: 0; padding: 0 12px; gap: 8px; background: white; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); }
-.counter-select select { appearance: none; flex: 1; min-width: 0; border: none; padding: 0; font-weight: 700; }
+.counter-select .select-trigger { appearance: none; flex: 1; min-width: 0; border: none; padding: 0; font-weight: 700; }
 .icon-button { width: 46px; height: 46px; border-radius: 12px; border: 1px solid var(--line); color: var(--ink); background: var(--white); display: inline-grid; place-items: center; flex: none; }
 .count-card { padding: 18px; background: var(--ink); color: white; border-radius: 22px; }
 .batch-top, .count-details { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -112,7 +112,7 @@ nav button[aria-current] { color: var(--accent); background: #233047; }
 .dialog-actions { display: grid; grid-template-columns: 1fr 1.3fr; gap: 8px; }
 .form { display: flex; flex-direction: column; gap: 12px; }
 .form label, .filters label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 13px; min-width: 0; }
-input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border-radius: 9px; background: white; color: var(--ink); padding: 8px 9px; font-size: 16px; }
+input, .select-trigger { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border-radius: 9px; background: white; color: var(--ink); padding: 8px 9px; font-size: 16px; }
 .form-error { padding: 8px 10px; border-radius: 9px; margin: 4px 0; }
 .check { display: flex !important; flex-direction: row !important; align-items: center; gap: 9px !important; min-height: 44px; }
 .check input { width: 18px; min-height: 18px; }
@@ -343,7 +343,7 @@ progress::-webkit-progress-value { background: linear-gradient(90deg, #a8e84a, v
 .summary-switch button { flex: none; min-height: 40px; padding: 6px 14px; border-radius: 20px; font-size: 14px; scroll-snap-align: start; transition: background-color .2s, color .2s; }
 .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 8px; padding: 10px; }
 .filters label { font-size: 12px; }
-.filters select, .filters input { min-height: 40px; font-size: 14px; padding: 6px 7px; }
+.filters .select-trigger, .filters input { min-height: 40px; font-size: 14px; padding: 6px 7px; }
 h1 { font-size: 30px; margin-bottom: 12px; }
 
 /* Команда: профиль — иконка, а не высокая кнопка с текстом */
