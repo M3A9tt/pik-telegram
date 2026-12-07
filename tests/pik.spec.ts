@@ -1827,7 +1827,9 @@ test('итог за смену учитывает обе границы, сме�
   expect(ended.ok(), await ended.text()).toBeTruthy()
   await expect(page.getByRole('button', { name: 'Начать смену' })).toBeVisible()
   const afterShift = await page.request.post(endpoint + '/actions', { data: {
-    id: randomUUID(), batchId: second.id, kind: 'unit', modeVersion: second.modeVersion + 1, tappedAt: Date.now(),
+    // Штука без смены начинает её сама, а брак — нет.
+    id: randomUUID(), batchId: second.id, kind: 'defect', itemId: randomUUID(), report: { subject: 'Скол', detail: 'Край' },
+    modeVersion: second.modeVersion + 1, tappedAt: Date.now(),
   } })
   expect(afterShift.status()).toBe(409)
   expect(await afterShift.text()).toContain('смена не идёт')
@@ -3285,6 +3287,25 @@ test('смена начинается с первого «+1» и встаёт �
   expect(shift.last?.endedAt).toBeNull()
   expect(shift.last?.zoneId).toBe('test')
   await expect(page.getByRole('region', { name: 'Моя смена' })).toContainText('Смена идёт')
+
+  // Телефон не прислал «Начать смену» (старое состояние, сбой) — сервер сам начинает смену с первой штуки,
+  // и с «+5» тоже. Отложенная штука из прошлого смену задним числом не открывает.
+  for (const [offset, quick] of [[2, false], [3, true]] as const) {
+    const other = await browser.newContext()
+    await enroll(other, admin.request, actor + offset, 'operator', 'Без кнопки ' + offset)
+    const state: CountState = await (await other.request.get('/api/counters/' + counter.id)).json()
+    const old = await other.request.post(`/api/counters/${counter.id}/actions`, { data: {
+      id: randomUUID(), batchId: state.batch.id, kind: 'unit', tappedAt: Date.now() - 3_600_000 } })
+    expect(old.status()).toBe(409)
+    const tapped = quick
+      ? await other.request.post(`/api/counters/${counter.id}/quick-add`, { data: { ids: [randomUUID(), randomUUID(), randomUUID()], batchId: state.batch.id, tappedAt: Date.now(), modeVersion: state.batch.modeVersion } })
+      : await other.request.post(`/api/counters/${counter.id}/actions`, { data: { id: randomUUID(), batchId: state.batch.id, kind: 'unit', tappedAt: Date.now() } })
+    expect(tapped.ok(), await tapped.text()).toBeTruthy()
+    const started: ShiftState = await (await other.request.get('/api/shift')).json()
+    expect(started.last?.endedAt).toBeNull()
+    expect(started.last?.zoneId).toBe('test')
+    await other.close()
+  }
   await admin.close()
 })
 
