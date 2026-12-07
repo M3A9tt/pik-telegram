@@ -1,11 +1,20 @@
 import type { Action, CountState, DuplicateItem, Member, ShiftAction, ShiftBreak, ShiftState } from './types'
 
+export type HomeScreenStatus = 'unsupported' | 'unknown' | 'added' | 'missed'
+
 declare global {
   interface Window {
     TelegramWebviewProxy?: { postEvent: (event: string, data: string) => void }
     Telegram?: { WebApp?: {
       initData: string
+      platform?: string
       colorScheme?: 'light' | 'dark'
+      isVersionAtLeast?: (version: string) => boolean
+      isFullscreen?: boolean
+      requestFullscreen?: () => void
+      disableVerticalSwipes?: () => void
+      addToHomeScreen?: () => void
+      checkHomeScreenStatus?: (callback: (status: HomeScreenStatus) => void) => void
       onEvent?: (event: string, handler: () => void) => void
       offEvent?: (event: string, handler: () => void) => void
       ready: () => void
@@ -40,10 +49,29 @@ export function notifyTelegramReady(initData: string) {
     if (webApp) {
       webApp.ready()
       webApp.expand()
+      enterAppMode(webApp)
     } else if (initData) {
       window.TelegramWebviewProxy?.postEvent('web_app_ready', JSON.stringify(''))
     }
   } catch { /* Native interface signals are optional for sign-in. */ }
+}
+
+type TelegramWebApp = NonNullable<NonNullable<Window['Telegram']>['WebApp']>
+
+/** Телефон с Telegram, который умеет Mini Apps 2.0 (полный экран, значок на главном экране). */
+export function telegramPhoneApp(webApp = window.Telegram?.WebApp) {
+  const phone = webApp?.platform === 'android' || webApp?.platform === 'ios'
+  return phone && webApp?.isVersionAtLeast?.('8.0') ? webApp : undefined
+}
+
+/** На телефоне «Пик» открывается на весь экран, а случайный свайп вниз при прокрутке не сворачивает его. */
+function enterAppMode(webApp: TelegramWebApp) {
+  try {
+    const phone = telegramPhoneApp(webApp)
+    if (!phone) return
+    phone.disableVerticalSwipes?.()
+    if (!phone.isFullscreen) phone.requestFullscreen?.()
+  } catch { /* Полный экран — удобство, без него «Пик» работает как раньше. */ }
 }
 
 export class ApiError extends Error {

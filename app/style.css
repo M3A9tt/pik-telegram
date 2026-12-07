@@ -19,8 +19,17 @@ p { color: var(--muted); }
 h1, h2, p { margin-top: 0; }
 h1 { font-size: 34px; letter-spacing: -.055em; line-height: 1.06; margin-bottom: 18px; }
 h2 { font-size: 20px; letter-spacing: -.025em; margin: 23px 0 10px; }
+/* Вырезы экрана. В полноэкранном Telegram на телефоне сверху ещё его кнопки «Закрыть» и «⋯»:
+   их высоту Telegram отдаёт в --tg-content-safe-area-inset-top, шапка «Пика» начинается под ними. */
+:root {
+  --safe-top: max(env(safe-area-inset-top), var(--tg-safe-area-inset-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom), var(--tg-safe-area-inset-bottom, 0px));
+  --app-top: calc(var(--safe-top) + var(--tg-content-safe-area-inset-top, 0px));
+}
+/* Полоса под часами и батареей: прокрученный экран не залезает под строку состояния телефона. */
+body::before { content: ''; position: fixed; z-index: 20; inset: 0 0 auto; height: var(--safe-top); background: var(--bg, var(--light)); pointer-events: none; }
 .shell { max-width: 540px; min-height: 100dvh; margin: 0 auto; background: var(--light); display: flex; flex-direction: column; box-shadow: 0 0 64px #1b2b4520; }
-.header { background: var(--ink); color: white; padding: calc(12px + env(safe-area-inset-top)) 20px 12px; display: flex; align-items: center; justify-content: space-between; min-height: 64px; gap: 15px; }
+.header { background: var(--ink); color: white; padding: calc(12px + var(--app-top)) 20px 12px; display: flex; align-items: center; justify-content: space-between; min-height: 64px; gap: 15px; }
 .brand, .operator { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .brand { font-size: 22px; font-weight: 800; letter-spacing: -.045em; }
 .brand-icon, .operator > span { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px; }
@@ -80,7 +89,7 @@ progress::-moz-progress-bar { background: var(--accent); }
 .timer strong, .stat strong { display: block; margin: 4px 0 2px; font-size: 25px; line-height: 1.2; letter-spacing: -.035em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .timer small, .stat span, .stat small { color: var(--muted); font-size: 12px; }
 .link-button { border: 0; background: transparent; color: #263f78; display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding: 0 5px; margin-top: 4px; font-weight: 650; }
-.dock { position: sticky; z-index: 1; bottom: 0; background: var(--ink); padding-bottom: env(safe-area-inset-bottom); margin-top: auto; }
+.dock { position: sticky; z-index: 1; bottom: 0; background: var(--ink); padding-bottom: var(--safe-bottom); margin-top: auto; }
 .actions { background: var(--light); border-top: 1px solid var(--line); padding: 10px 18px; display: grid; grid-template-columns: minmax(92px, 30%) 1fr; gap: 9px; }
 .primary, .secondary, .defect-action { border: 0; border-radius: 12px; font-weight: 750; min-height: 46px; padding: 9px 14px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; color: var(--ink); }
 .primary { background: var(--accent); }
@@ -127,11 +136,11 @@ input, select { width: 100%; min-height: 44px; border: 1px solid #cdd9e7; border
 }
 @media (max-width: 540px) {
   .dialog {
-    margin: auto auto max(12px, env(safe-area-inset-bottom));
+    margin: auto auto max(12px, var(--safe-bottom));
     inset-block-end: var(--dialog-keyboard-inset, 0px);
   }
 }
-.shift-panel { position: sticky; top: 6px; z-index: 2; display: grid; gap: 7px; padding: 10px 12px; margin-bottom: 12px; border: 2px solid #8595b2; box-shadow: 0 3px 10px #14254416; }
+.shift-panel { position: sticky; top: calc(6px + var(--app-top)); z-index: 2; display: grid; gap: 7px; padding: 10px 12px; margin-bottom: 12px; border: 2px solid #8595b2; box-shadow: 0 3px 10px #14254416; }
 .shift-panel.shift-inactive { background: #eff9d7; border-color: #789635; }
 .shift-panel.on-break { background: #fff6e7; border-color: #d79952; }
 .shift-title { display: flex; align-items: center; gap: 8px; font-size: 20px; }
@@ -234,7 +243,7 @@ a.link-button { text-decoration: none; }
   background: var(--glass-shine), var(--glass-light);
   border: 1px solid #fff;
   box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-rim);
-  max-height: calc(var(--dialog-viewport, 100dvh) - max(16px, env(safe-area-inset-top)) - max(16px, env(safe-area-inset-bottom)));
+  max-height: calc(var(--dialog-viewport, 100dvh) - max(16px, var(--app-top)) - max(16px, var(--safe-bottom)));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -358,12 +367,12 @@ h1 { font-size: 30px; margin-bottom: 12px; }
 .scanner { position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #000; color: #fff; overflow: hidden; }
 .scanner::backdrop { background: #000; }
 .scanner-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.scanner-top { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: calc(12px + env(safe-area-inset-top)) 16px 12px; background: linear-gradient(#000a, transparent); font-weight: 700; }
+.scanner-top { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: calc(12px + var(--app-top)) 16px 12px; background: linear-gradient(#000a, transparent); font-weight: 700; }
 .scanner-frame { position: absolute; left: 7%; right: 7%; top: 38%; height: 22%; border-radius: 16px; box-shadow: 0 0 0 100vmax #0009; outline: 3px solid #ffffffd9; transition: outline-color .2s; }
 .scanner-frame.locked { outline-color: var(--accent); }
 .scanner-frame i { position: absolute; left: 6%; right: 6%; top: 50%; height: 2px; background: var(--accent); box-shadow: 0 0 12px var(--accent); animation: scanner-line 1.6s ease-in-out infinite alternate; }
 @keyframes scanner-line { from { transform: translateY(-38px); } to { transform: translateY(38px); } }
-.scanner-bottom { position: absolute; left: 0; right: 0; bottom: 0; display: grid; gap: 12px; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, #000c 30%); }
+.scanner-bottom { position: absolute; left: 0; right: 0; bottom: 0; display: grid; gap: 12px; padding: 20px 16px calc(20px + var(--safe-bottom)); background: linear-gradient(transparent, #000c 30%); }
 .scanner-bottom p { margin: 0; color: #e8eef6; text-align: center; font-size: 15px; overflow-wrap: anywhere; }
 .scanner-bottom b { color: var(--accent); }
 .scanner-actions { display: flex; justify-content: center; gap: 12px; }
