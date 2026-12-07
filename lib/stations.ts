@@ -153,3 +153,101 @@ export async function removeStationEntry(db: PoolClient, station: Station, entry
   [entryId, station.id, number])
   if (!result.rowCount) throw new HttpError(409, `Удалить можно только свою запись (по своему номеру) в течение ${removeMinutes} минут.`)
 }
+
+export type NumberImport = {
+  /** Нашлись в «Пике»: кому какой номер ставится (или уже стоит). */
+  matched: { line: string; memberId: string; name: string; number: number; previous: number | null }[]
+  /** Фамилии из списка, которых нет среди действующих сотрудников «Пика». */
+  missing: string[]
+  /** Фамилия подходит нескольким сотрудникам: номер не ставится, надо уточнить имя. */
+  ambiguous: { line: string; names: string[] }[]
+  /** Спорные пары: один номер у разных фамилий или у одной фамилии разные номера. */
+  invalid: string[]
+  /** Действующие сотрудники «Пика», которых нет в списке обедов. */
+  unlisted: { name: string; job: string; number: number | null }[]
+  applied: boolean
+}
+
+const fold = (value: string) => value.toLocaleLowerCase('ru-RU').replaceAll('ё', 'е').replace(/[^a-zа-я0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim()
+
+const word = '[А-ЯЁ][А-ЯЁа-яё-]+'
+/** «Фамилия (42)», «Фамилия 42», «Фамилия Имя 42:», «Фамилия №84», «Фамилия(1036)» — фамилия в начале строки, сразу за ней номер. */
+const nameFirst = new RegExp(`^(${word})(?:\\s+(${word}))?\\s*(?:\\((\\d{1,7})\\)|№\\s*(\\d{1,7})|(\\d{1,7})(?![\\d.,]|\\s*(?:р|₽|руб|шт|x|х)))`)
+/** «98. Авдеева» — номер первым. */
+const numberFirst = new RegExp(`^(\\d{1,7})\\.\\s*(${word})`)
+
+/**
+ * Разбирает текст чата обедов как есть: из каждой строки, которая начинается с фамилии и номера, берёт пару «фамилия — номер».
+ * Строки с едой, ценами, «44+» и подписи авторов сообщений пропускаются. Повторы одной пары схлопываются.
+ */
+export function lunchNumbers(text: string) {
+  const found = new Map<string, { line: string; name: string; number: number }>()
+  for (const raw of text.split(/\r?\n/).slice(0, 5000)) {
+    const line = raw.trim()
+    if (!line) continue
+    let name: string | undefined, number: number | undefined
+    const a = line.match(nameFirst)
+    if (a) { name = [a[1], a[2]].filter(Boolean).join(' '); number = Number(a[3] ?? a[4] ?? a[5]) }
+    const b = !a && line.match(numberFirst)
+    if (b) { name = b[2]; number = Number(b[1]) }
+    if (!name || !number || number < 1) continue
+    const key = `${fold(name)}|${number}`
+    if (!found.has(key)) found.set(key, { line: line.slice(0, 120), name, number })
+  }
+  return [...found.values()]
+}
+
+/**
+ * Номера станции из списка обедов: вставляется текст чата обедов как есть.
+ * Сотрудник ищется по фамилии (и имени, если оно есть рядом) среди слов его имени в «Пике».
+ * С apply=false только сверка; с apply=true номера сохраняются, а прежний владелец номера получает новый свободный.
+ */
+export async function importStationNumbers(db: PoolClient, text: string, apply: boolean): Promise<NumberImport> {
+  const people = (await db.query<{ id: string; name: string; job: string; number: number | null }>(
+    'SELECT id, name, job, station_number AS number FROM members WHERE active ORDER BY name, id')).rows
+  const words = new Map(people.map(person => [person.id, fold(person.name).split(' ')]))
+  const result: NumberImport = { matched: [], missing: [], ambiguous: [], invalid: [], unlisted: [], applied: false }
+  const pairs = lunchNumbers(text)
+  // Один номер у разных фамилий или одна фамилия с разными номерами — не угадываем, показываем строкой для проверки.
+  const byNumber = new Map<number, Set<string>>(), bySurname = new Map<string, Set<number>>()
+  for (const pair of pairs) {
+    const surname = fold(pair.name).split(' ')[0]
+    byNumber.set(pair.number, (byNumber.get(pair.number) ?? new Set()).add(surname))
+    bySurname.set(surname, (bySurname.get(surname) ?? new Set()).add(pair.number))
+  }
+  const parsed = pairs.map(pair => ({ line: `${pair.name} — ${pair.number}`, number: pair.number, name: fold(pair.name),
+    conflict: byNumber.get(pair.number)!.size > 1 || bySurname.get(fold(pair.name).split(' ')[0])!.size > 1 }))
+  const taken = new Set<string>()
+  for (const { line, number, name, conflict } of parsed) {
+    if (conflict) { result.invalid.push(line); continue }
+    const parts = name.split(' ')
+    // Сначала точное совпадение слов; «Иван» или сокращение «Петр.» добираем по началу слова, только если точного нет.
+    const exact = people.filter(person => parts.every(part => words.get(person.id)!.includes(part)))
+    const fits = exact.length ? exact
+      : people.filter(person => parts.every(part => words.get(person.id)!.some(word => part.length >= 3 && word.startsWith(part))))
+    if (!fits.length) { result.missing.push(line); continue }
+    if (fits.length > 1) { result.ambiguous.push({ line, names: fits.map(person => person.name) }); continue }
+    const [person] = fits
+    if (taken.has(person.id)) { result.invalid.push(line); continue }
+    taken.add(person.id)
+    result.matched.push({ line, memberId: person.id, name: person.name, number, previous: person.number })
+  }
+  result.unlisted = people.filter(person => !taken.has(person.id)).map(({ name, job, number }) => ({ name, job, number }))
+  if (!apply || !result.matched.length) return result
+
+  const targets = new Set(result.matched.map(item => item.number))
+  // Сначала снимаем номера с тех, кому их меняем, потом отдаём занятые номера: прежний владелец получает свободный из очереди.
+  await db.query('UPDATE members SET station_number = NULL WHERE id = ANY($1::text[])', [result.matched.map(item => item.memberId)])
+  for (const item of result.matched) {
+    const { rows: [holder] } = await db.query<{ id: string }>('SELECT id FROM members WHERE station_number=$1', [item.number])
+    if (holder) {
+      let fresh: number
+      do fresh = Number((await db.query<{ n: string }>(`SELECT nextval('member_station_numbers') AS n`)).rows[0].n)
+      while (targets.has(fresh) || (await db.query('SELECT 1 FROM members WHERE station_number=$1', [fresh])).rowCount)
+      await db.query('UPDATE members SET station_number=$2 WHERE id=$1', [holder.id, fresh])
+    }
+    await db.query('UPDATE members SET station_number=$2 WHERE id=$1', [item.memberId, item.number])
+  }
+  result.applied = true
+  return result
+}

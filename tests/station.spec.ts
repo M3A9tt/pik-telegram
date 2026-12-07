@@ -168,3 +168,41 @@ test('таблица станций по ссылке: открывает адм
   await guest.close()
   await station.close()
 })
+
+test('номера с обедов: чат обедов как есть, сверка и сохранение номеров', async ({ browser, request }) => {
+  expect((await request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  expect((await request.patch('/api/stations/feature', { data: { enabled: true } })).ok()).toBeTruthy()
+  for (const [id, name] of [[900771, 'Номеркин Олег'], [900772, 'Обедова Анна']] as const) {
+    const invite = await (await request.post('/api/invites', { data: { role: 'operator' } })).json()
+    const person = await browser.newContext()
+    const start = new URL(invite.url).searchParams.get('startapp')!
+    const values = new URLSearchParams(telegram(id))
+    values.delete('hash')
+    values.set('start_param', start)
+    values.sort()
+    const secret = createHmac('sha256', 'WebAppData').update(token).digest()
+    values.set('hash', createHmac('sha256', secret).update([...values].map(([key, value]) => `${key}=${value}`).join('\n')).digest('hex'))
+    expect((await person.request.post('/api/auth', { data: { initData: values.toString() } })).ok()).toBeTruthy()
+    expect((await person.request.post('/api/join', { data: { name, job: 'Смена 1' } })).ok()).toBeTruthy()
+    await person.close()
+  }
+  const chat = [
+    'Олег:', 'Номеркин (4242) котлета полтавская Х2, гречка - 390руб.', 'Кола 0,5 2шт', '44+',
+    'Анна:', 'Обедова 4243', 'Пирожок с зеленью и яйцом (330)', '530р',
+    'Кто-то:', 'Отсутствующий (4244): плов', '98. Неизвестная. Соте из овощей',
+  ].join('\n')
+  const check = await (await request.post('/api/stations/numbers', { data: { text: chat } })).json()
+  expect(check.applied).toBe(false)
+  expect(check.matched.map((item: { name: string; number: number }) => [item.name, item.number]).sort())
+    .toEqual([['Номеркин Олег', 4242], ['Обедова Анна', 4243]])
+  expect(check.missing).toEqual(['Отсутствующий — 4244', 'Неизвестная — 98'])
+  expect(check.unlisted.some((person: { name: string }) => person.name === 'Номеркин Олег')).toBe(false)
+
+  // Сохранение ставит номера с обедов, номера остаются уникальными.
+  const saved = await (await request.post('/api/stations/numbers', { data: { text: chat, apply: true } })).json()
+  expect(saved.applied).toBe(true)
+  const members = await (await request.get('/api/members')).json()
+  expect(members.find((person: { name: string }) => person.name === 'Номеркин Олег').station_number).toBe(4242)
+  expect(members.find((person: { name: string }) => person.name === 'Обедова Анна').station_number).toBe(4243)
+  expect(new Set(members.map((person: { station_number: number }) => person.station_number)).size).toBe(members.length)
+})
