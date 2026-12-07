@@ -111,3 +111,10 @@ export function ReportBadge({ kind, size = 36 }: { kind: ReportKind; size?: numb
   return <svg className="zone-badge" width={size} height={size} viewBox="0 0 40 40" aria-hidden="true">
     <rect x="1" y="1" width="38" height="38" rx="9" fill="#121212" />{lines(reportPaths[kind], kind === 'serials' ? 2 : 2.2)}</svg>
 }
+
+/** Брак — одной плашкой со штриховкой, как плитка «Брак» сверху. */
+export function DefectChip({ count, share }: { count: number; share?: number }) {
+  return <span className="defect-chip" aria-label={`брак ${count}${share ? `, ${share.toLocaleString('ru-RU')} %` : ''}`}>
+    <b>{count}</b> брак{share ? <i>{share.toLocaleString('ru-RU')} %</i> : null}</span>
+}
+

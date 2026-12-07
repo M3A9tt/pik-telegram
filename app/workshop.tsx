@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { BellRing, ChevronDown, Send } from 'lucide-react'
 import { api, message } from '../lib/client'
 import { nudgeAnswers, nudgeTexts, type Counter, type Nudge, type NudgeKind, type ProfileView, type WorkshopReport, type WorkshopTotals, type Zone, type ZoneStats } from '../lib/types'
+import { DefectChip } from './art'
 import { useZones, workZones, ZoneCode, zoneVerb } from './zones'
 import { Attendance, type AttendanceRow } from './attendance'
 import { RollCallPanel } from './roll-call'
@@ -247,12 +248,6 @@ function PeopleDots({ people }: { people: Person[] }) {
   if (!people.length) return null
   return <span className="dots" aria-label={`На позиции: ${people.length}`}>{people.slice(0, 10).map(person =>
     <i key={person.id} className={'dot-' + stateTone[person.state]} title={person.name} />)}</span>
-}
-
-/** Брак — одной плашкой со штриховкой, как плитка «Брак» сверху. */
-function DefectChip({ count, share }: { count: number; share?: number }) {
-  return <span className="defect-chip" aria-label={`брак ${count}${share ? `, ${share.toLocaleString('ru-RU')} %` : ''}`}>
-    <b>{count}</b> брак{share ? <i>{share.toLocaleString('ru-RU')} %</i> : null}</span>
 }
 
 const hhmm = (at: string | number) => new Date(at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })

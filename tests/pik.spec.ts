@@ -3453,7 +3453,7 @@ test('профиль показывает сегодняшний выпуск п
   await expect(today.locator('.profile-strip')).toContainText('Брак1')
   const row = page.locator('.profile-row').filter({ has: page.getByText('День ' + actor, { exact: true }) })
   await expect(row).toContainText('2')
-  await expect(row).toContainText('брак 1')
+  await expect(row).toContainText('1 брак')
   await expect(page.locator('.profile-row').filter({ hasText: 'Корпус · Скол' })).toContainText('Ждёт решения')
   await expect(page.locator('.profile-week')).toContainText('Рабочих дней: 1')
   await expect(page.getByText('На смене с')).toBeVisible()

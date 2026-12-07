@@ -701,7 +701,7 @@ export default function Home() {
             {target !== null && <BatchTape good={batch.good} defects={batch.defects} target={target} />}
             {target !== null && <progress className={target <= TAPE_LIMIT ? 'sr-only' : undefined} value={Math.min(total, target)} max={target} aria-label="Готовность партии" />}
             {target === null && batch.defects > 0 && <RatioBar good={batch.good} defects={batch.defects} unit={sets ? 'компл.' : 'шт'} />}
-            <div className="count-details"><span>{target === null ? 'Всего' : 'Годные'} <b>{target === null ? total : batch.good}</b></span><span>Брак <b className="warning">{batch.defects}</b></span>
+            <div className="count-details"><span>{target === null ? 'Всего' : 'Годные'} <b>{target === null ? total : batch.good}</b></span><span className={batch.defects ? 'has-defects' : undefined}>Брак <b className="warning">{batch.defects}</b></span>
               {target !== null && !full && <span>Осталось <b>{(target - total).toLocaleString('ru-RU')}</b></span>}</div>
             <div className="last-addition">
               {lastAddition ? <span className="avatar" aria-hidden>{lastAddition.name.trim()[0]?.toUpperCase()}</span> : <UserRound size={17} />}
@@ -909,7 +909,7 @@ function TotalsRow({ title, counts, sets, byBatch, onOpen }: { title: string; co
       <div className="shift-total-row" key={key}>
         {showUnits && <span className="shift-total-unit">{label}</span>}
         <span>Годные <b>{totals.good.toLocaleString('ru-RU')}</b></span>
-        <span>Брак <b className="shift-total-defects">{totals.defects.toLocaleString('ru-RU')}</b></span>
+        <span className={totals.defects ? 'has-defects' : undefined}>Брак <b className="shift-total-defects">{totals.defects.toLocaleString('ru-RU')}</b></span>
       </div>
     )}
       {(byBatch || counts.closed > 0) && <div className="shift-total-row">
