@@ -19,7 +19,7 @@ import { profile } from '../../../lib/profiles'
 import { deliverWorkshopReport, receivesWorkshop, remindShiftEnds, telegramSend, validWorkshopScheduler } from '../../../lib/workshop-delivery'
 import { reportZone, workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
-import { addStationEntry, createStation, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, setStationsEnabled, stationBoard, stationPerson, stationsEnabled, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
+import { addStationEntry, createStation, importStationNumbers, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, setStationsEnabled, stationBoard, stationPerson, stationsEnabled, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
 import { boardLink, closeBoard, openBoard, publicBoard } from '../../../lib/station-board'
 import { listZones, moveShift, saveZone } from '../../../lib/zones'
 import { alertDefects } from '../../../lib/defect-alerts'
@@ -776,6 +776,14 @@ async function handle(request: NextRequest, context: Context) {
         return issuePairCode(client, station)
       })
       return json({ ...result, url: `${request.nextUrl.origin}/station?code=${result.code}` }, 201)
+    }
+
+    if (route === 'stations/numbers' && method === 'POST') {
+      const input = z.object({ text: z.string().max(50_000), apply: z.boolean().default(false), onlyOurs: z.boolean().default(false) }).parse(await body(request))
+      return json(await transaction(async client => {
+        allow(await member(client, identity.id, true), 'access')
+        return importStationNumbers(client, input.text, input.apply, input.onlyOurs)
+      }))
     }
 
     if (path[0] === 'stations' && path.length === 2 && method === 'DELETE') {

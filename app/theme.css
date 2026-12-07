@@ -785,3 +785,10 @@ button.profile-row { min-height: 52px; }
 [data-theme="dark"] .pulse.tone-alarm .pulse-verdict b, [data-theme="dark"] .andon-row.tone-alarm .andon-name small,
 [data-theme="dark"] .person.tone-alarm .person-main small, [data-theme="dark"] .nudge-alarm { color: var(--danger); }
 [data-theme="dark"] .pulse.tone-alarm .pulse-verdict { background: var(--alarm-bg); }
+
+/* Номера с обедов: отчёт сверки под полем вставки. */
+.lunch-numbers textarea { resize: vertical; min-height: 120px; }
+.lunch-report { display: grid; gap: 10px; }
+.lunch-report details { border-top: 1px solid var(--line); padding-top: 8px; }
+.lunch-report summary { font-weight: 700; cursor: pointer; }
+.lunch-report ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 2px; }

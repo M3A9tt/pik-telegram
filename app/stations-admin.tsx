@@ -5,6 +5,7 @@ import { Clipboard, ExternalLink, Plus } from 'lucide-react'
 import { api, message } from '../lib/client'
 import type { StationEntry, StationSummary } from '../lib/stations'
 import type { BoardLink } from '../lib/station-board'
+import type { NumberImport } from '../lib/stations'
 import { useZones, workZones } from './zones'
 import { StationTable } from './station-table'
 import type { Member } from '../lib/types'
@@ -115,6 +116,7 @@ export function StationsAdmin({ owner }: { owner: boolean }) {
     <BoardShare />
     <h2>Номера сотрудников для станции</h2>
     <p className="edit-hint">Номер вводится при каждой записи на станции вместо входа. Это подпись, а не пароль. Сотрудник видит свой номер в профиле.</p>
+    <LunchNumbers onSaved={load} />
     <div className="card form station-table"><table>
       <thead><tr><th>Номер</th><th>Сотрудник</th><th>Должность</th></tr></thead>
       <tbody>{members.filter(person => person.active && person.station_number).map(person => <tr key={person.id}>
@@ -176,6 +178,58 @@ function BoardShare() {
         if (!window.confirm('Закрыть таблицу? Ссылка перестанет работать у всех.')) return { link }
         return api('stations/board', 'DELETE')
       })}>Закрыть доступ</button>
+    </div>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </section>
+}
+
+/** Номера с обедов: вставить чат обедов как есть, проверить, кого «Пик» узнал, и сохранить номера. */
+function LunchNumbers({ onSaved }: { onSaved: () => Promise<void> | void }) {
+  const [text, setText] = useState('')
+  const [onlyOurs, setOnlyOurs] = useState(true)
+  const [result, setResult] = useState<NumberImport>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function check(apply: boolean) {
+    if (busy || !text.trim()) return
+    setBusy(true)
+    setError('')
+    try {
+      const next = await api<NumberImport>('stations/numbers', 'POST', { text, apply, onlyOurs })
+      setResult(next)
+      if (apply) await onSaved()
+    } catch (problem) { setError(message(problem)) } finally { setBusy(false) }
+  }
+
+  const changes = result?.matched.filter(item => item.previous !== item.number).length ?? 0
+  return <section aria-label="Номера с обедов" className="card form lunch-numbers">
+    <label>Номера с обедов
+      <textarea rows={6} value={text} onChange={event => { setText(event.target.value); setResult(undefined) }}
+        placeholder={'Вставьте чат заказа обедов целиком, например:\nИванов (42) гречка, котлета 390р\nПетров 1015 плов'} />
+    </label>
+    <p className="edit-hint">«Пик» возьмёт строки, где сначала фамилия, потом номер: «Иванов (42)», «Петров 1015», «Сидоров №84», «98. Смирнова». Еда и цены не мешают.</p>
+    <label className="check"><input type="checkbox" checked={onlyOurs} onChange={event => { setOnlyOurs(event.target.checked); setResult(undefined) }} />
+      Только наши номера (1000–1099)</label>
+    <button type="button" className="secondary" disabled={busy || !text.trim()} onClick={() => void check(false)}>Проверить</button>
+    {result && <div className="lunch-report">
+      {result.applied
+        ? <p role="status"><b>Сохранено: {result.matched.length}.</b> Теперь на станции вводят номер с обедов.</p>
+        : <p><b>Нашлось в «Пике»: {result.matched.length}</b>{changes ? `, номер изменится у ${changes}` : ''}.
+          {result.skipped ? ` Не из 1000–1099, пропущено: ${result.skipped}.` : ''}</p>}
+      {!result.applied && result.matched.length > 0 &&
+        <button type="button" className="primary" disabled={busy} onClick={() => void check(true)}>Сохранить номера</button>}
+      {result.missing.length > 0 && <details open><summary>Нет в «Пике»: {result.missing.length}</summary>
+        <ul>{result.missing.map(line => <li key={line}>{line}</li>)}</ul></details>}
+      {result.unlisted.length > 0 && <details open><summary>Есть в «Пике», нет в обедах: {result.unlisted.length}</summary>
+        <ul>{result.unlisted.map(person => <li key={person.name + person.job}>{person.name}{person.job ? ` · ${person.job}` : ''}</li>)}</ul></details>}
+      {result.ambiguous.length > 0 && <details open><summary>Несколько похожих: {result.ambiguous.length}</summary>
+        <ul>{result.ambiguous.map(item => <li key={item.line}>{item.line}: {item.names.join(', ')}</li>)}</ul></details>}
+      {result.invalid.length > 0 && <details open><summary>Проверьте вручную: {result.invalid.length}</summary>
+        <p className="edit-hint">Один номер у разных фамилий или у одной фамилии разные номера.</p>
+        <ul>{result.invalid.map(line => <li key={line}>{line}</li>)}</ul></details>}
+      {result.matched.length > 0 && <details><summary>Кому какой номер</summary>
+        <ul>{result.matched.map(item => <li key={item.memberId}>{item.name} — {item.number}{item.previous && item.previous !== item.number ? ` (был ${item.previous})` : ''}</li>)}</ul></details>}
     </div>}
     {error && <p className="form-error" role="alert">{error}</p>}
   </section>

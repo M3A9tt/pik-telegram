@@ -91,6 +91,29 @@ export default function StationPage() {
     return () => clearInterval(timer)
   }, [load, pair])
 
+  // Станция — общий компьютер: разворачиваемся на весь экран с первого нажатия или клавиши.
+  // Без действия человека браузер полный экран не даёт. Вышли по Esc — повторно не навязываем, остаётся кнопка.
+  const [fullscreen, setFullscreen] = useState(true)
+  useEffect(() => {
+    const sync = () => setFullscreen(Boolean(document.fullscreenElement) || !document.fullscreenEnabled)
+    sync()
+    const enter = () => {
+      window.removeEventListener('pointerdown', enter, true)
+      window.removeEventListener('keydown', enter, true)
+      if (!document.fullscreenElement && document.fullscreenEnabled) void document.documentElement.requestFullscreen().catch(() => {})
+    }
+    window.addEventListener('pointerdown', enter, true)
+    window.addEventListener('keydown', enter, true)
+    document.addEventListener('fullscreenchange', sync)
+    return () => {
+      window.removeEventListener('pointerdown', enter, true)
+      window.removeEventListener('keydown', enter, true)
+      document.removeEventListener('fullscreenchange', sync)
+    }
+  }, [])
+  const fullscreenButton = !fullscreen && <button type="button" className="station-fullscreen"
+    onClick={() => void document.documentElement.requestFullscreen().catch(() => {})}>На весь экран</button>
+
   // Имя показывается сразу после ввода номера, чтобы опечатка не записала час на коллегу.
   useEffect(() => {
     if (!/^\d+$/.test(number)) return
@@ -194,6 +217,7 @@ export default function StationPage() {
     <header className="station-header">
       <b>Пик</b>
       <span>Станция: {board.station.name}{board.station.zoneName ? ` · ${board.station.zoneName}` : ''}</span>
+      {fullscreenButton}
     </header>
     <div className="station-tabs" role="tablist" aria-label="Разделы станции">
       <button role="tab" aria-selected={tab === 'entry'} onClick={() => setTab('entry')}>Ввод</button>
@@ -209,7 +233,7 @@ export default function StationPage() {
         {counters.length === 0 && <p>У позиции этой станции пока нет счётчиков. Попросите администратора создать их и указать позицию.</p>}
         <div className="station-person">
           <label>Ваш номер
-            <input ref={numberInput} type="number" inputMode="numeric" min={1} autoFocus autoComplete="off" placeholder="Например, 104"
+            <input ref={numberInput} type="number" inputMode="numeric" min={1} autoFocus autoComplete="off" placeholder="Номер с обедов, например 42"
               value={number} onChange={event => { setNumber(event.target.value.replace(/\D/g, '').slice(0, 7)); lastActivity.current = Date.now() }} />
           </label>
           {known && <p className="station-who" aria-live="polite"><b>{known}</b>
