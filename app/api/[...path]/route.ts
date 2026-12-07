@@ -19,7 +19,7 @@ import { profile } from '../../../lib/profiles'
 import { deliverWorkshopReport, receivesWorkshop, remindShiftEnds, telegramSend, validWorkshopScheduler } from '../../../lib/workshop-delivery'
 import { reportZone, workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
-import { addStationCounter, addStationEntry, createStation, importStationNumbers, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, setStationsEnabled, stationBoard, stationPerson, stationsEnabled, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
+import { addStationCounter, addStationEntry, claimStationNumber, listStationNumbers, removeStationNumber, saveStationNumber, createStation, importStationNumbers, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, setStationsEnabled, stationBoard, stationPerson, stationsEnabled, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
 import { boardLink, closeBoard, openBoard, publicBoard } from '../../../lib/station-board'
 import { followCounterZone, listZones, moveShift, saveZone } from '../../../lib/zones'
 import { alertDefects } from '../../../lib/defect-alerts'
@@ -35,6 +35,7 @@ export const dynamic = 'force-dynamic'
 
 const id = z.uuid()
 const text = z.string().trim().min(1).max(80)
+const personName = z.string().trim().min(2).max(80).regex(/\p{L}/u, 'Напишите фамилию.')
 const pageNumber = z.string().regex(/^[1-9]\d{0,18}$/).refine(value => BigInt(value) <= 9223372036854775807n)
 const label = z.string().trim().max(80)
 const target = z.number().int().min(1).max(1_000_000)
@@ -196,7 +197,11 @@ async function handle(request: NextRequest, context: Context) {
       if (path[1] === 'people' && path.length === 3 && method === 'GET') {
         const person = await stationPerson(database(), z.coerce.number().int().min(1).max(9_999_999).parse(path[2]))
         if (!person) throw new HttpError(404, 'Номер не найден.')
-        return json(person)
+        return json({ name: person.name })
+      }
+      if (route === 'station/people' && method === 'POST') {
+        const input = z.object({ number: z.number().int().min(1).max(9_999_999), name: personName }).parse(await body(request))
+        return json(await transaction(client => claimStationNumber(client, input)), 201)
       }
       if (path[1] === 'entries' && path.length === 3 && method === 'DELETE') {
         const entry = id.parse(path[2])
@@ -792,6 +797,21 @@ async function handle(request: NextRequest, context: Context) {
         return issuePairCode(client, station)
       })
       return json({ ...result, url: `${request.nextUrl.origin}/station?code=${result.code}` }, 201)
+    }
+
+    if (route === 'stations/people' && method === 'GET') {
+      allow(user, 'access')
+      return json(await listStationNumbers(db))
+    }
+    if (route === 'stations/people' && method === 'POST') {
+      const input = z.object({ number: z.number().int().min(1).max(9_999_999), name: personName }).parse(await body(request))
+      await transaction(async client => { allow(await member(client, identity.id, true), 'access'); await saveStationNumber(client, input) })
+      return json(await listStationNumbers(db))
+    }
+    if (path[0] === 'stations' && path[1] === 'people' && path.length === 3 && method === 'DELETE') {
+      const number = z.coerce.number().int().min(1).max(9_999_999).parse(path[2])
+      await transaction(async client => { allow(await member(client, identity.id, true), 'access'); await removeStationNumber(client, number) })
+      return json(await listStationNumbers(db))
     }
 
     if (route === 'stations/numbers' && method === 'POST') {

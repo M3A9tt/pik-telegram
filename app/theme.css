@@ -903,3 +903,16 @@ label .select-trigger { margin-top: 2px; }
 .select-option.current { background: var(--accent); color: var(--on-accent); font-weight: 800; }
 .select-option:disabled { color: var(--muted); cursor: default; }
 .select-option:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+.station-number-add { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: end; }
+.station-number-add button { grid-column: 1 / -1; }
+.station-number-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.station-number-list li { display: grid; grid-template-columns: 52px 1fr auto; gap: 8px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line-soft, #e4e1d8); }
+.station-number-list li:first-child { border-top: 0; }
+.station-number-list b { font-variant-numeric: tabular-nums; }
+.station-number-list span, .station-number-name { display: grid; min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.station-number-name { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; min-height: 0; }
+.station-number-list .icon-button { width: 40px; min-height: 40px; padding: 0; display: grid; place-items: center; }
+.station-number-list small { color: var(--muted, #777); font-size: 13px; }
+.lunch-fill > summary { font-weight: 700; cursor: pointer; padding: 4px 0; }
+.lunch-fill[open] > summary { margin-bottom: 10px; }
+.lunch-fill .lunch-numbers { box-shadow: none; border: 0; padding: 0; }
