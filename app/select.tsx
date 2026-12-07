@@ -1,6 +1,7 @@
 'use client'
 
 import { Children, isValidElement, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Check, ChevronDown } from 'lucide-react'
 import { Dialog } from './dialog'
 
@@ -75,7 +76,8 @@ export function Select({ value, defaultValue, name, required, disabled, onChange
     </button>
     {name && <input className="select-value" tabIndex={-1} aria-hidden name={name} value={current} required={required} onChange={() => {}}
       onInvalid={show} />}
-    {open && <Dialog title={open} onClose={() => setOpen(undefined)}>
+    {/* За пределами <label>: касание заголовка листа не должно нажимать кнопку поля. */}
+    {open && createPortal(<Dialog title={open} onClose={() => setOpen(undefined)}>
       <div className="select-sheet" role="listbox" aria-label={open}>
         {groups.map((group, index) => <div key={index} className="select-group" role="group" aria-label={group.name}>
           {group.name && <h3>{group.name}</h3>}
@@ -88,6 +90,6 @@ export function Select({ value, defaultValue, name, required, disabled, onChange
           })}</div>
         </div>)}
       </div>
-    </Dialog>}
+    </Dialog>, document.body)}
   </>
 }

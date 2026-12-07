@@ -3501,3 +3501,54 @@ test('на телефоне «Пик» во весь экран, свайп не
   await expect(page.getByRole('button', { name: 'Добавить значок на главный экран' })).toBeVisible()
   await expect(page.getByRole('switch', { name: /Во весь экран/ })).toHaveAttribute('aria-checked', 'true')
 })
+
+test('лист «Позиция» сохраняет заголовок при касаниях и повторном открытии', async ({ page }) => {
+  expect((await page.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const saved = await page.request.post('/api/counters', {
+    data: { name: 'Счётчик для выбора позиции ' + randomUUID().slice(0, 8), mode: 'piece', target: null, zoneId: 'gate' },
+  })
+  expect(saved.ok(), await saved.text()).toBeTruthy()
+  const counter = await saved.json() as Counter
+  await page.addInitScript(() => {
+    const close = HTMLDialogElement.prototype.close
+    HTMLDialogElement.prototype.close = function (...args) {
+      if (this.isConnected && this.open) document.body.dataset.closedDialog = this.getAttribute('aria-label') ?? ''
+      return close.apply(this, args)
+    }
+  })
+  await open(page, 900100)
+  const counterButton = page.getByRole('button', { name: /сменить счётчик/ })
+  const picker = page.getByRole('dialog', { name: 'Счётчик', exact: true })
+  await counterButton.tap()
+  await picker.getByRole('button', { name: 'Закрыть', exact: true }).tap()
+  await expect(picker).toHaveCount(0)
+  await expect(page.locator('body')).toHaveAttribute('data-closed-dialog', 'Счётчик')
+  await counterButton.tap()
+  await picker.getByRole('button', { name: new RegExp(counter.name) }).click()
+  await page.getByRole('button', { name: 'Настройки счётчика' }).click()
+
+  const settings = page.getByRole('dialog', { name: 'Настройки счётчика' })
+  const position = settings.getByRole('button', { name: 'Позиция', exact: true })
+  await position.click()
+  const sheet = page.getByRole('dialog', { name: 'Позиция', exact: true })
+  const heading = sheet.getByRole('heading')
+  for (let count = 0; count < 3; count++) {
+    await heading.tap()
+    await expect(heading).toHaveText('Позиция')
+  }
+  await expect(settings.locator('label dialog')).toHaveCount(0)
+  await sheet.getByRole('option', { name: 'ЗГ · Зона заготовок' }).click()
+  await expect(position).toHaveAttribute('data-value', 'blanks')
+  await position.click()
+  await expect(sheet.getByRole('heading')).toHaveText('Позиция')
+  await expect(sheet.getByRole('option', { selected: true })).toHaveText('ЗГ · Зона заготовок')
+  await sheet.getByRole('button', { name: 'Закрыть', exact: true }).tap()
+  await expect(sheet).toHaveCount(0)
+  await expect(page.locator('body')).toHaveAttribute('data-closed-dialog', 'Позиция')
+  await expect(settings).toBeVisible()
+  await expect(position).toHaveAttribute('data-value', 'blanks')
+  await settings.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(settings).toHaveCount(0)
+  const { counters } = await (await page.request.get('/api/bootstrap')).json() as { counters: Counter[] }
+  expect(counters.find(item => item.id === counter.id)?.zone_id).toBe('blanks')
+})
