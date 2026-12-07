@@ -181,13 +181,16 @@ function LunchNumbers({ onSaved }: { onSaved: () => Promise<void> | void }) {
   const [result, setResult] = useState<NumberImport>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // Ручное сопоставление: номер из обедов → человек в «Пике» (зашёл под именем из Telegram).
+  const [picks, setPicks] = useState<Record<number, string>>({})
 
-  async function check(apply: boolean) {
+  async function check(apply: boolean, chosen = picks) {
     if (busy || !text.trim()) return
     setBusy(true)
     setError('')
     try {
-      const next = await api<NumberImport>('stations/numbers', 'POST', { text, apply, onlyOurs })
+      const manual = Object.entries(chosen).filter(([, memberId]) => memberId).map(([number, memberId]) => ({ number: Number(number), memberId }))
+      const next = await api<NumberImport>('stations/numbers', 'POST', { text, apply, onlyOurs, manual })
       setResult(next)
       if (apply) await onSaved()
     } catch (problem) { setError(message(problem)) } finally { setBusy(false) }
@@ -196,7 +199,7 @@ function LunchNumbers({ onSaved }: { onSaved: () => Promise<void> | void }) {
   const changes = result?.matched.filter(item => item.previous !== item.number).length ?? 0
   return <section aria-label="Номера с обедов" className="card form lunch-numbers">
     <label>Номера с обедов
-      <textarea rows={6} value={text} onChange={event => { setText(event.target.value); setResult(undefined) }}
+      <textarea rows={6} value={text} onChange={event => { setText(event.target.value); setResult(undefined); setPicks({}) }}
         placeholder={'Вставьте чат заказа обедов целиком, например:\nИванов (42) гречка, котлета 390р\nПетров 1015 плов'} />
     </label>
     <p className="edit-hint">«Пик» возьмёт строки, где сначала фамилия, потом номер: «Иванов (42)», «Петров 1015», «Сидоров №84», «98. Смирнова». Еда и цены не мешают.</p>
@@ -210,12 +213,23 @@ function LunchNumbers({ onSaved }: { onSaved: () => Promise<void> | void }) {
           {result.skipped ? ` Не из 1000–1099, пропущено: ${result.skipped}.` : ''}</p>}
       {!result.applied && result.matched.length > 0 &&
         <button type="button" className="primary" disabled={busy} onClick={() => void check(true)}>Сохранить номера</button>}
-      {result.missing.length > 0 && <details open><summary>Нет в «Пике»: {result.missing.length}</summary>
-        <ul>{result.missing.map(line => <li key={line}>{line}</li>)}</ul></details>}
+      {!result.applied && result.pending.length > 0 && <details open className="lunch-pick"><summary>Не узнал по фамилии: {result.pending.length}</summary>
+        <p className="edit-hint">Если человек уже зашёл в «Пик» под другим именем, выберите его. В следующий раз «Пик» узнает его по номеру.</p>
+        <ul>{result.pending.map(item => {
+          const similar = result.ambiguous.find(entry => entry.line === item.line)
+          return <li key={item.line}><span>{item.line}{similar ? <small> · похожи: {similar.names.join(', ')}</small> : null}</span>
+            <select aria-label={'Кто это: ' + item.line} value={picks[item.number] ?? ''} disabled={busy} onChange={event => {
+              const next = { ...picks, [item.number]: event.target.value }
+              setPicks(next)
+              void check(false, next)
+            }}>
+              <option value="">— нет в «Пике» —</option>
+              {result.unlisted.slice().sort((a, b) => a.name.localeCompare(b.name, 'ru')).map(person =>
+                <option key={person.id} value={person.id}>{person.name}{person.job ? ` · ${person.job}` : ''}</option>)}
+            </select></li>
+        })}</ul></details>}
       {result.unlisted.length > 0 && <details open><summary>Есть в «Пике», нет в обедах: {result.unlisted.length}</summary>
         <ul>{result.unlisted.map(person => <li key={person.name + person.job}>{person.name}{person.job ? ` · ${person.job}` : ''}</li>)}</ul></details>}
-      {result.ambiguous.length > 0 && <details open><summary>Несколько похожих: {result.ambiguous.length}</summary>
-        <ul>{result.ambiguous.map(item => <li key={item.line}>{item.line}: {item.names.join(', ')}</li>)}</ul></details>}
       {result.invalid.length > 0 && <details open><summary>Проверьте вручную: {result.invalid.length}</summary>
         <p className="edit-hint">Один номер у разных фамилий или у одной фамилии разные номера.</p>
         <ul>{result.invalid.map(line => <li key={line}>{line}</li>)}</ul></details>}

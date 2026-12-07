@@ -161,12 +161,14 @@ export type NumberImport = {
   matched: { line: string; memberId: string; name: string; number: number; previous: number | null }[]
   /** Фамилии из списка, которых нет среди действующих сотрудников «Пика». */
   missing: string[]
+  /** Строки без пары в «Пике» (нет или несколько похожих) с номером — для ручного сопоставления. */
+  pending: { line: string; number: number }[]
   /** Фамилия подходит нескольким сотрудникам: номер не ставится, надо уточнить имя. */
   ambiguous: { line: string; names: string[] }[]
   /** Спорные пары: один номер у разных фамилий или у одной фамилии разные номера. */
   invalid: string[]
   /** Действующие сотрудники «Пика», которых нет в списке обедов. */
-  unlisted: { name: string; job: string; number: number | null }[]
+  unlisted: { id: string; name: string; job: string; number: number | null }[]
   /** Номера из чата, отброшенные как чужие (не 1000–1099). */
   skipped: number
   applied: boolean
@@ -208,11 +210,12 @@ export function lunchNumbers(text: string) {
  */
 const ours = (number: number) => number >= 1000 && number <= 1099
 
-export async function importStationNumbers(db: PoolClient, text: string, apply: boolean, onlyOurs = false): Promise<NumberImport> {
+export async function importStationNumbers(db: PoolClient, text: string, apply: boolean, onlyOurs = false,
+  manual: { number: number; memberId: string }[] = []): Promise<NumberImport> {
   const people = (await db.query<{ id: string; name: string; job: string; number: number | null }>(
     'SELECT id, name, job, station_number AS number FROM members WHERE active ORDER BY name, id')).rows
   const words = new Map(people.map(person => [person.id, fold(person.name).split(' ')]))
-  const result: NumberImport = { matched: [], missing: [], ambiguous: [], invalid: [], unlisted: [], applied: false, skipped: 0 }
+  const result: NumberImport = { matched: [], missing: [], pending: [], ambiguous: [], invalid: [], unlisted: [], applied: false, skipped: 0 }
   // Свои — номера 1000–1099. С onlyOurs остальные отбрасываются; без него у фамилии с несколькими номерами берётся свой.
   const all = lunchNumbers(text)
   const ourSurnames = new Set(all.filter(pair => ours(pair.number)).map(pair => fold(pair.name).split(' ')[0]))
@@ -233,16 +236,22 @@ export async function importStationNumbers(db: PoolClient, text: string, apply: 
     const parts = name.split(' ')
     // Сначала точное совпадение слов; «Иван» или сокращение «Петр.» добираем по началу слова, только если точного нет.
     const exact = people.filter(person => parts.every(part => words.get(person.id)!.includes(part)))
-    const fits = exact.length ? exact
+    const guessed = exact.length ? exact
       : people.filter(person => parts.every(part => words.get(person.id)!.some(word => part.length >= 3 && word.startsWith(part))))
-    if (!fits.length) { result.missing.push(line); continue }
-    if (fits.length > 1) { result.ambiguous.push({ line, names: fits.map(person => person.name) }); continue }
+    // Человек зашёл под именем из Telegram без фамилии: администратор выбирает его вручную.
+    // Сопоставленный раньше узнаётся по своему номеру и при следующей вставке.
+    const picked = manual.find(item => item.number === number)
+    const holder = people.filter(person => person.number === number)
+    const fits = picked ? people.filter(person => person.id === picked.memberId)
+      : guessed.length === 1 ? guessed : holder.length === 1 ? holder : guessed
+    if (!fits.length) { result.missing.push(line); result.pending.push({ line, number }); continue }
+    if (fits.length > 1) { result.ambiguous.push({ line, names: fits.map(person => person.name) }); result.pending.push({ line, number }); continue }
     const [person] = fits
     if (taken.has(person.id)) { result.invalid.push(line); continue }
     taken.add(person.id)
     result.matched.push({ line, memberId: person.id, name: person.name, number, previous: person.number })
   }
-  result.unlisted = people.filter(person => !taken.has(person.id)).map(({ name, job, number }) => ({ name, job, number }))
+  result.unlisted = people.filter(person => !taken.has(person.id)).map(({ id, name, job, number }) => ({ id, name, job, number }))
   if (!apply || !result.matched.length) return result
 
   // Сначала снимаем номера с тех, кому их меняем, потом отдаём занятые номера: прежний владелец получает свободный из очереди.

@@ -839,3 +839,7 @@ nav button[aria-current]:active .nav-icon { background: var(--accent); filter: b
   .icon-button, .workshop .workshop-back, .serial-search button { width: 52px; height: 52px; }
   input, select { min-height: 48px; }
 }
+.lunch-pick ul { list-style: none; padding-left: 0; gap: 8px; }
+.lunch-pick li { display: grid; gap: 4px; }
+.lunch-pick li small { color: var(--muted); }
+.lunch-pick select { width: 100%; min-height: 44px; }
