@@ -5,6 +5,8 @@
  * Никаких введённых текстов, комментариев и номеров — только подписи кнопок и технические числа.
  * События копятся в памяти и уходят пачкой раз в 15 секунд и при сворачивании.
  */
+import { sessionHeaders } from './session-token'
+
 type Event = { name: string; props: Record<string, unknown>; at: number }
 
 const buffer: Event[] = []
@@ -27,7 +29,7 @@ function flush(leaving = false) {
   const events = buffer.splice(0, 50)
   void fetch('/api/telemetry', {
     method: 'POST', keepalive: leaving, cache: 'no-store',
-    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session, events }),
+    headers: { 'Content-Type': 'application/json', ...sessionHeaders() }, body: JSON.stringify({ session, events }),
   }).catch(() => {})
   if (buffer.length && !leaving) setTimeout(() => flush(), 1000)
 }

@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowDown, ArrowUp, ChevronRight, Clipboard, Factory, Pencil, Plus, UserRound } from 'lucide-react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronRight, Clipboard, Clock, Factory, MapPin, MonitorSmartphone, Pencil, Plus } from 'lucide-react'
 import { ApiError, api, message } from '../lib/client'
 import { manager, repairStatuses, counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type DefectTicket, type DuplicateItem, type Counter, type JoinRequest, type Member, type Role, type ShiftSchedule, type ShiftState, type Summary } from '../lib/types'
 
@@ -734,23 +734,30 @@ function CountEditButton({ number, onClick }: { number: number; onClick: () => v
   return <button className="secondary history-edit" aria-label={`Редактировать партию №${number}`} onClick={onClick}><Pencil size={15} /> Правка</button>
 }
 
-export function Team({ user, onOpenProfile }: { user: Member; onOpenProfile: (id: string) => void }) {
-  const form = useSubmit()
+type TeamView = 'people' | 'settings' | 'zones' | 'schedule' | 'stations'
+// Последний открытый раздел: после профиля сотрудника «Назад» возвращает туда же.
+let lastTeamView: TeamView = 'people'
+
+export function Team({ user, onOpenProfile, onRequests }: {
+  user: Member; onOpenProfile: (id: string) => void; onRequests?: (count: number) => void
+}) {
   const [members, setMembers] = useState<Member[]>([])
   const [error, setError] = useState('')
-  const [inviteKind, setInviteKind] = useState<'single' | 'mass'>('single')
-  const [invite, setInvite] = useState<{ url: string; kind: typeof inviteKind }>()
+  const [inviting, setInviting] = useState(false)
   const [requests, setRequests] = useState<JoinRequest[]>([])
   const [application, setApplication] = useState<JoinRequest>()
-  const [copied, setCopied] = useState(false)
-  const [edit, setEdit] = useState<Member>()
   const [schedule, setSchedule] = useState<ShiftSchedule>()
+  const [query, setQuery] = useState('')
+  const [view, setViewState] = useState<TeamView>(lastTeamView)
+  const setView = (next: TeamView) => { lastTeamView = next; setViewState(next); window.scrollTo({ top: 0 }) }
+  const access = user.role === 'admin'
   useEffect(() => {
     void api<Member[]>('members').then(setMembers).catch(problem => setError(message(problem)))
-    if (manager(user.role)) void api<ShiftState>('shift').then(state => setSchedule(state.schedule)).catch(() => {})
+    void api<ShiftState>('shift').then(state => setSchedule(state.schedule)).catch(() => {})
     const loadRequests = () => {
-      if (user.role === 'admin' && document.visibilityState !== 'hidden') {
-        void api<JoinRequest[]>('join-requests').then(setRequests).catch(problem => setError(message(problem)))
+      if (access && document.visibilityState !== 'hidden') {
+        void api<JoinRequest[]>('join-requests').then(list => { setRequests(list); onRequests?.(list.length) })
+          .catch(problem => setError(message(problem)))
       }
     }
     loadRequests()
@@ -758,66 +765,132 @@ export function Team({ user, onOpenProfile }: { user: Member; onOpenProfile: (id
     return () => clearInterval(timer)
   }, [])
 
-  const access = user.role === 'admin'
-  return <section><h1>Команда</h1>
-    {!access && <p className="edit-hint">Приглашения, заявки и роли меняет администратор. Мастеру доступны позиции цеха и рабочий день — ниже.</p>}
-    {access && <><form className="card form team-invite" onSubmit={event => {
-      const values = new FormData(event.currentTarget)
-      void form.run(event, async () => {
-        const result = await api<{ url: string }>('invites', 'POST',
-          { kind: inviteKind, role: inviteKind === 'single' ? values.get('role') : undefined })
-        setInvite({ url: result.url, kind: inviteKind })
-        setCopied(false)
-      })
-    }}>
-      <label>Тип ссылки<select value={inviteKind} onChange={event => setInviteKind(event.target.value as typeof inviteKind)}>
-        <option value="single">Одноразовая</option><option value="mass">Общая · с одобрением</option>
-      </select></label>
-      {inviteKind === 'mass' ? <p className="edit-hint">Эту ссылку можно отправить нескольким людям. Роль назначается при одобрении заявки.</p> :
-      <label>Роль по приглашению<select name="role" defaultValue="operator">
-        {Object.entries(roles).filter(([key]) => key !== 'admin' || user.is_owner).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
-      </select></label>}
-      <button className="primary" disabled={form.busy}><Plus size={17} /> Создать ссылку</button>
-      {invite && <div className="invite-result">
-        <label>{invite.kind === 'mass' ? 'Общая ссылка · 7 дней' : 'Одноразовая ссылка · 7 дней'}<input readOnly value={invite.url} onFocus={event => event.target.select()} /></label>
-        <button type="button" className="secondary" onClick={() => {
-          void navigator.clipboard.writeText(invite.url).then(() => setCopied(true)).catch(() => setCopied(false))
-        }}><Clipboard size={16} /> {copied ? 'Скопировано' : 'Копировать'}</button>
-      </div>}
-      {form.error && <p className="form-error" role="alert">{form.error}</p>}
-    </form>
-    <h2>Заявки на доступ{requests.length > 0 && ` · ${requests.length}`}</h2>
-    {requests.length === 0 && <p className="empty card">Новых заявок пока нет.</p>}
-    <div className="list">{requests.map(request => <button className="list-row card member" key={request.id} onClick={() => setApplication(request)}>
-      <div><b>{request.name}</b><small>{request.job}</small></div>
-      <span className="number-tag">Рассмотреть</span>
-    </button>)}</div>
+  const active = members.filter(member => member.active)
+  const closed = members.filter(member => !member.active)
+  const needle = query.trim().toLowerCase()
+  const found = (list: Member[]) => needle ? list.filter(member => (member.name + ' ' + member.job).toLowerCase().includes(needle)) : list
+  const settingsView = view !== 'people'
+  const back = <button className="link-button team-back" onClick={() => setView('settings')}><ArrowLeft size={17} /> Настройки цеха</button>
+
+  return <section className="team">
+    <h1>Команда</h1>
+    <div className="team-switch" role="tablist" aria-label="Раздел команды">
+      <button role="tab" aria-selected={!settingsView} onClick={() => setView('people')}>
+        Люди{access && requests.length > 0 && <span className="team-switch-badge" aria-label={`заявок: ${requests.length}`}>{requests.length}</span>}
+      </button>
+      <button role="tab" aria-selected={settingsView} onClick={() => setView('settings')}>Настройки цеха</button>
+    </div>
+
+    {view === 'people' && <>
+      {access && requests.length > 0 && <section className="team-requests" aria-label="Заявки на доступ">
+        <h2>Ждут одобрения · {requests.length}</h2>
+        <div className="list">{requests.map(request => <button className="list-row card member team-request" key={request.id} onClick={() => setApplication(request)}>
+          <span className="team-avatar" aria-hidden>{request.name.trim()[0]?.toUpperCase()}</span>
+          <div><b>{request.name}</b><small>{request.job}{request.telegram_name && request.telegram_name !== request.name && ` · Telegram: ${request.telegram_name}`}</small></div>
+          <span className="number-tag team-review">Рассмотреть</span>
+        </button>)}</div>
+      </section>}
+
+      <div className="section-head team-head">
+        <h2>Сотрудники · {active.length}</h2>
+        {access && <button className="primary team-invite-button" onClick={() => setInviting(true)}><Plus size={17} /> Пригласить</button>}
+      </div>
+      {members.length > 6 && <input className="team-search" type="search" aria-label="Найти сотрудника" placeholder="Найти по имени или должности"
+        value={query} onChange={event => setQuery(event.target.value)} />}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="list team-list">{found(active).map(member => <PersonRow key={member.id} member={member} self={member.id === user.id} onOpen={() => onOpenProfile(member.id)} />)}</div>
+      {needle && !found(active).length && <p className="empty card">Никого не нашли.</p>}
+      {closed.length > 0 && <details className="team-closed">
+        <summary>Доступ закрыт · {closed.length}</summary>
+        <div className="list team-list">{found(closed).map(member => <PersonRow key={member.id} member={member} self={false} onOpen={() => onOpenProfile(member.id)} />)}</div>
+      </details>}
+    </>}
+
+    {view === 'settings' && <div className="list team-settings">
+      <SettingsEntry icon={<MapPin size={21} />} title="Позиции цеха" text="Что считается на каждом участке и куда уходит брак" onClick={() => setView('zones')} />
+      <SettingsEntry icon={<Clock size={21} />} title="Рабочий день"
+        text={schedule ? `${schedule.starts}–${schedule.ends}${schedule.lunchStarts ? ` · обед ${schedule.lunchStarts}–${schedule.lunchEnds}` : ''}` : 'Начало, конец и обед'}
+        onClick={() => setView('schedule')} />
+      {access && <SettingsEntry icon={<MonitorSmartphone size={21} />} title="Станции постов" text="Общий ПК на посту, таблица по ссылке, номера из чата обедов" onClick={() => setView('stations')} />}
+    </div>}
+    {view === 'zones' && <>{back}<ZonesAdmin /></>}
+    {view === 'schedule' && <>{back}<ShiftScheduleForm schedule={schedule} onSave={async value => {
+      setSchedule(await api<ShiftSchedule>('shift/schedule', 'PATCH', value))
+    }} /></>}
+    {view === 'stations' && access && <>{back}<StationsAdmin owner={Boolean(user.is_owner)} /></>}
+
+    {inviting && <InviteDialog onClose={() => setInviting(false)} />}
     {application && access && <ApplicationReview user={user} application={application} onClose={() => setApplication(undefined)}
       onSaved={approved => {
-        setRequests(current => current.filter(item => item.id !== application.id))
+        setRequests(current => { const next = current.filter(item => item.id !== application.id); onRequests?.(next.length); return next })
         if (approved) setMembers(current => [...current.filter(item => item.id !== approved.id), approved]
           .sort((a, b) => a.name.localeCompare(b.name, 'ru')))
         setApplication(undefined)
-      }} />}</>}
-    <h2>Сотрудники</h2>
-    {error && <p className="form-error" role="alert">{error}</p>}
-    <div className="list">{members.map(member => <div className="team-person" key={member.id}>
-      <button className="list-row card member" disabled={!access || (!user.is_owner && member.role === 'admin' && member.id !== user.id)} onClick={() => setEdit(member)}>
-        <div><b>{member.name}</b><small>{member.job}{member.id === user.id ? ' · Вы' : ''}{member.role === 'operator' && member.can_edit_counts ? ' · Расширенные права на партии' : ''}</small></div>
-        <span className="number-tag">{member.active ? roles[member.role] : 'Доступ закрыт'}</span>
-      </button>
-      <button className="secondary team-profile-link" aria-label="Профиль сотрудника" title="Профиль" onClick={() => onOpenProfile(member.id)}><UserRound size={19} /></button>
-    </div>)}</div>
-    {edit && <MemberEditor user={user} member={edit} onClose={() => setEdit(undefined)} onSaved={updated => {
-      setMembers(current => current.map(item => item.id === updated.id ? updated : item))
-      setEdit(undefined)
-    }} />}
-    {manager(user.role) && <ZonesAdmin />}
-    {user.role === 'admin' && <StationsAdmin owner={Boolean(user.is_owner)} />}
-  {manager(user.role) && <ShiftScheduleForm schedule={schedule} onSave={async value => {
-      setSchedule(await api<ShiftSchedule>('shift/schedule', 'PATCH', value))
-    }} />}
+      }} />}
   </section>
+}
+
+function PersonRow({ member, self, onOpen }: { member: Member; self: boolean; onOpen: () => void }) {
+  return <button className="list-row card member team-row" onClick={onOpen}>
+    <span className="team-avatar" aria-hidden>{member.name.trim()[0]?.toUpperCase()}</span>
+    <div>
+      <b>{member.name}{self && <span className="team-self"> · Вы</span>}</b>
+      <small>{member.job}{member.role === 'operator' && member.can_edit_counts ? ' · Расширенные права на партии' : ''}</small>
+    </div>
+    <span className="team-meta">
+      <span className={'team-role role-' + (member.active ? member.role : 'off')}>{member.active ? roles[member.role] : 'Закрыт'}</span>
+      {member.station_number != null && <span className="team-number">№ {member.station_number}</span>}
+    </span>
+    <ChevronRight className="team-arrow" size={18} aria-hidden />
+  </button>
+}
+
+function SettingsEntry({ icon, title, text, onClick }: { icon: ReactNode; title: string; text: string; onClick: () => void }) {
+  return <button className="card workshop-entry team-entry" onClick={onClick}>
+    <span className="workshop-entry-icon">{icon}</span>
+    <span><b>{title}</b><small>{text}</small></span>
+    <ChevronRight className="workshop-entry-arrow" size={18} />
+  </button>
+}
+
+/** Одна общая ссылка: роль админ выбирает при одобрении заявки, поэтому пересланная ссылка прав не даёт. */
+function InviteDialog({ onClose }: { onClose: () => void }) {
+  const form = useSubmit()
+  const [url, setUrl] = useState('')
+  const [copied, setCopied] = useState(false)
+  return <Dialog title="Пригласить в команду" onClose={onClose}>
+    <form className="form" onSubmit={event => void form.run(event, async () => {
+      setUrl((await api<{ url: string }>('invites', 'POST', { kind: 'mass' })).url)
+      setCopied(false)
+    })}>
+      <p className="edit-hint">Отправьте ссылку в рабочий чат. Человек откроет её в Telegram и оставит заявку. Роль вы выберете, когда одобрите заявку, поэтому пересланная ссылка прав не даёт.</p>
+      {url && <div className="invite-result">
+        <label>Ссылка · 7 дней<input readOnly value={url} onFocus={event => event.target.select()} /></label>
+        <button type="button" className="primary" onClick={() => {
+          void navigator.clipboard.writeText(url).then(() => setCopied(true)).catch(() => setCopied(false))
+        }}><Clipboard size={16} /> {copied ? 'Скопировано' : 'Копировать'}</button>
+      </div>}
+      {form.error && <p className="form-error" role="alert">{form.error}</p>}
+      <button className={url ? 'secondary' : 'primary'} disabled={form.busy}><Plus size={17} /> {url ? 'Новая ссылка' : 'Создать ссылку'}</button>
+    </form>
+  </Dialog>
+}
+
+/** Кнопка «Изменить» в чужом профиле: открывает ту же форму, что раньше открывалась из списка. */
+export function EditMemberButton({ user, id, onSaved }: { user: Member; id: string; onSaved: () => void }) {
+  const [member, setMember] = useState<Member>()
+  const [error, setError] = useState('')
+  return <>
+    <button className="secondary profile-edit" onClick={() => {
+      setError('')
+      void api<Member[]>('members').then(list => {
+        const found = list.find(item => item.id === id)
+        if (found) setMember(found); else setError('Сотрудник не найден.')
+      }).catch(problem => setError(message(problem)))
+    }}><Pencil size={16} /> Изменить</button>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {member && <MemberEditor user={user} member={member} onClose={() => setMember(undefined)} onSaved={() => { setMember(undefined); onSaved() }} />}
+  </>
 }
 
 function ApplicationReview({ user, application, onClose, onSaved }: {

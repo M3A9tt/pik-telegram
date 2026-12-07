@@ -99,6 +99,14 @@ async function fillReason(scope: Locator, reason: string) {
   await scope.getByLabel('Пояснение').fill(reason)
 }
 
+/** Строка сотрудника в «Команде» открывает профиль, правка — кнопкой «Изменить» в профиле. */
+async function editMember(page: Page, name: string) {
+  const back = page.getByRole('button', { name: 'Назад' })
+  if (await back.isVisible()) await back.click()
+  await page.locator('.team-row').filter({ hasText: name }).click()
+  await page.getByRole('button', { name: 'Изменить' }).click()
+}
+
 test('оператор считает, отмечает брак, восстанавливает очередь и закрывает партию', async ({ page, browser }) => {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
@@ -391,9 +399,10 @@ test('владелец выдаёт админку и доверенную пр�
   await enroll(trusted, page.request, id, 'operator', name)
   await enroll(delegate, page.request, id + 1, 'operator', adminName)
   await page.getByRole('button', { name: 'Команда' }).click()
-  await page.getByRole('button', { name: new RegExp(adminName) }).click()
+  await editMember(page, adminName)
   await page.getByRole('dialog').getByLabel('Роль').selectOption('admin')
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await page.getByRole('button', { name: 'Назад' }).click()
   await expect(page.getByRole('button', { name: new RegExp(adminName + '.*Администратор') })).toBeVisible()
   expect((await delegate.request.post('/api/invites', { data: { role: 'admin' } })).status()).toBe(403)
   expect((await delegate.request.patch('/api/members/' + id, {
@@ -421,9 +430,10 @@ test('владелец выдаёт админку и доверенную пр�
   expect((await trusted.request.patch(route, { data: privilegedEdit() })).status()).toBe(403)
   await Promise.all([shiftOff(trusted.request), shiftOff(page.request)])
   expect((await page.request.patch(route, { data: editPiece() })).status()).toBe(409)
-  await page.getByRole('button', { name: new RegExp(name) }).click()
+  await editMember(page, name)
   await page.getByLabel('Расширенные права на партии').check()
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await page.getByRole('button', { name: 'Назад' }).click()
   await expect(page.getByRole('button', { name: new RegExp(name + '.*Расширенные права на партии') })).toBeVisible()
   expect((await trusted.request.patch(route, { data: editPiece() })).status()).toBe(409)
   const granted = (await (await trusted.request.get('/api/bootstrap')).json()).user as Member
@@ -486,7 +496,7 @@ test('владелец выдаёт админку и доверенную пр�
   })
   expect(adminEdit.ok(), await adminEdit.text()).toBeTruthy()
 
-  await page.getByRole('button', { name: new RegExp(name) }).click()
+  await editMember(page, name)
   await page.getByLabel('Расширенные права на партии').uncheck()
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -863,9 +873,9 @@ test('администратор входит из iframe Telegram Web при б
     await page.goto(`http://127.0.0.1:${address.port}`)
     expect((await auth).status()).toBe(200)
     const embedded = page.frameLocator('iframe')
-    await expect(embedded.getByText(/Telegram подтвердил аккаунт, но браузер не сохранил вход/)).toBeVisible()
-    await embedded.getByRole('button', { name: 'Повторить' }).click()
+    // Раньше здесь была ошибка «браузер не сохранил вход» и кнопка «Повторить»: теперь вход идёт заголовком сразу.
     await expect(embedded.getByRole('button', { name: 'Команда', exact: true })).toBeVisible()
+    await expect(embedded.getByText(/Telegram подтвердил аккаунт, но браузер не сохранил вход/)).toHaveCount(0)
     await page.goto(new URL('/', app).href)
     await expect(page.getByRole('link', { name: 'Открыть в Telegram' })).toBeVisible()
   } finally {
@@ -1069,9 +1079,10 @@ test('оператор создаёт несколько счётчиков, з�
 test('общая ссылка принимает несколько заявок, доступ и имя подтверждает администратор', async ({ page, browser }) => {
   await open(page, 900100)
   await page.getByRole('button', { name: 'Команда' }).click()
-  await page.getByLabel('Тип ссылки').selectOption('mass')
+  await page.getByRole('button', { name: 'Пригласить' }).click()
   await page.getByRole('button', { name: 'Создать ссылку' }).click()
-  const link = await page.getByLabel('Общая ссылка').inputValue()
+  const link = await page.getByLabel('Ссылка · 7 дней').inputValue()
+  await page.getByRole('dialog').getByRole('button', { name: 'Закрыть' }).click()
   const code = new URL(link).searchParams.get('startapp')!
   const first = await browser.newContext()
   const second = await browser.newContext()
@@ -1293,8 +1304,7 @@ test('оператор включает обязательный ввод в п�
   const adminPage = await admin.newPage()
   await adminPage.goto('/')
   await adminPage.getByRole('button', { name: 'Команда', exact: true }).click()
-  await adminPage.locator('.team-person').filter({ hasText: name })
-    .getByRole('button', { name: 'Профиль сотрудника', exact: true }).click()
+  await adminPage.locator('.team-row').filter({ hasText: name }).click()
   await expect(adminPage.getByRole('heading', { name: 'Профиль сотрудника' })).toBeVisible()
   await expect(adminPage.getByRole('heading', { name })).toBeVisible()
   await expect(adminPage.getByText('Обязательный ввод 7 цифр включён')).toBeVisible()
@@ -2438,20 +2448,28 @@ test('позиции цеха: смена на позиции, переход, �
   expect(counter.zone_id).toBe('big')
   expect((await page.request.post('/api/counters', { data: { name: 'Нет позиции ' + actor, target: 5, zoneId: 'nowhere' } })).status()).toBe(400)
 
-  // Утром позиция выбирается в строке смены и уходит вместе с началом смены.
+  // Позицию вручную не выбирают: смена встаёт на позицию выбранного изделия.
+  const small: Counter = await (await page.request.post('/api/counters', { data: { name: 'Платы МК ' + actor, mode: 'piece', target: null, zoneId: 'small' } })).json()
   await page.goto('/')
   const shift = page.getByRole('region', { name: 'Моя смена' })
-  await shift.getByLabel('Позиция').selectOption('small')
+  await expect(shift.getByLabel('Позиция')).toHaveCount(0)
+  await page.locator('.counter-select select').selectOption(small.id)
   await shift.getByRole('button', { name: 'Начать смену' }).click()
-  await expect(shift).toContainText('Малый конвейер')
   await expect(page.getByRole('status')).toHaveCount(0, { timeout: 10000 })
   expect((await (await page.request.get('/api/shift')).json() as ShiftState).last?.zoneId).toBe('small')
 
-  // Переход на большой конвейер: его счётчики первыми.
-  await shift.getByRole('button', { name: 'Сменить позицию' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: /Большой конвейер/ }).click()
+  // Тап по изделию большого конвейера переводит смену туда сам.
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await page.getByRole('button', { name: /1 штука/ }).click()
   await expect(shift).toContainText('Большой конвейер')
+  expect((await (await page.request.get('/api/shift')).json() as ShiftState).last?.zoneId).toBe('big')
   await expect(page.locator('.counter-select optgroup[label="Моя позиция · БК"] option')).toContainText([counter.name])
+  // Счётчик без позиции позицию не меняет.
+  const loose: Counter = await (await page.request.post('/api/counters', { data: { name: 'Без позиции ' + actor, mode: 'piece', target: null } })).json()
+  const looseState: CountState = await (await page.request.get('/api/counters/' + loose.id)).json()
+  expect((await page.request.post(`/api/counters/${loose.id}/actions`, {
+    data: { id: randomUUID(), batchId: looseState.batch.id, kind: 'unit', tappedAt: Date.now() } })).ok()).toBeTruthy()
+  expect((await (await page.request.get('/api/shift')).json() as ShiftState).last?.zoneId).toBe('big')
 
   const state: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
   for (let index = 0; index < 3; index++) {
@@ -3362,8 +3380,7 @@ test('профиль показывает сегодняшний выпуск п
   const adminPage = await admin.newPage()
   await adminPage.goto('/')
   await adminPage.getByRole('button', { name: 'Команда', exact: true }).click()
-  await adminPage.locator('.team-person').filter({ hasText: name })
-    .getByRole('button', { name: 'Профиль сотрудника', exact: true }).click()
+  await adminPage.locator('.team-row').filter({ hasText: name }).click()
   await expect(adminPage.getByRole('region', { name: 'Сегодня' }).locator('.profile-figure strong')).toHaveText('2')
   await expect(adminPage.getByRole('button', { name: /^Тема/ })).toHaveCount(0)
   await admin.close()
