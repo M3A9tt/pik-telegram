@@ -34,6 +34,16 @@ CREATE INDEX IF NOT EXISTS station_entries_hour ON station_entries(hour_start) W
 CREATE SEQUENCE IF NOT EXISTS member_station_numbers START 101;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS station_number integer UNIQUE DEFAULT nextval('member_station_numbers');
 ALTER SEQUENCE member_station_numbers OWNED BY members.station_number;
+-- 2026-12-07: номер для станции берётся только из чата обедов. Автономер 101, 102… больше не выдаётся,
+-- а уже выданные автономера снимаются один раз (номера из чата обедов четырёхзначные и не трогаются).
+ALTER TABLE members ALTER COLUMN station_number DROP DEFAULT;
+CREATE TABLE IF NOT EXISTS pik_once (name text PRIMARY KEY, done_at timestamptz NOT NULL DEFAULT now());
+DO $$
+BEGIN
+  INSERT INTO pik_once (name) VALUES ('station-autonumbers-cleared');
+  UPDATE members SET station_number = NULL WHERE station_number < 1000;
+EXCEPTION WHEN unique_violation THEN NULL;
+END $$;
 ALTER TABLE station_entries ADD COLUMN IF NOT EXISTS member_id text REFERENCES members(id);
 
 -- Станции включает владелец. По умолчанию выключено: страница станции, её API и номера в профиле скрыты.

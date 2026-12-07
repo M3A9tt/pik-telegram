@@ -6,7 +6,7 @@ import { clockMinutes, duration, moscowAt, moscowDay, moscowMinutes, moscowWeekd
 import { counterModes, type Lunch, type Correction, type CorrectionReport, type CountValues, type Shift, type ShiftKind, type ShiftReport, type ShiftSchedule, type ShiftState } from '../lib/types'
 import { Dialog } from './dialog'
 import { useZones, workZones, ZoneCode } from './zones'
-import { ShiftArt, ZoneIcon } from './art'
+import { ShiftArt } from './art'
 
 const time = (date: string) => new Date(date).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
 const dateTime = (date: string) => new Date(date).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
@@ -22,17 +22,14 @@ function times(shift: Shift, now: number) {
 /** Сколько до конца смены по расписанию, когда пора спросить «Продлить?»: последние 15 минут. */
 const askBeforeEnd = 15 * 60_000
 
-export function ShiftPanel({ state, clock, error, pending, onMark, onExtend, onMove, suggestedZone }: {
+export function ShiftPanel({ state, clock, error, pending, onMark, onExtend, suggestedZone }: {
   state?: ShiftState; clock: number; error: string; pending: boolean
   /** Позиция выбранного изделия — подставляется при начале смены, если человек не выбрал другую. */
   suggestedZone?: string | null
   onMark: (kind: ShiftKind, expected: string | null, at?: number, zoneId?: string, lunch?: Lunch | null) => void
   onExtend: (minutes: number) => Promise<void>
-  onMove: (zoneId: string) => Promise<void>
 }) {
   const zones = workZones(useZones())
-  const [picked, setPicked] = useState<string>()
-  const [moving, setMoving] = useState(false)
   const [confirmation, setConfirmation] = useState<{ version: string | null; onBreak: boolean }>()
   const [extending, setExtending] = useState(false)
   const last = state?.last
@@ -55,10 +52,10 @@ export function ShiftPanel({ state, clock, error, pending, onMark, onExtend, onM
     (!last || moscowDay(Date.parse(last.startedAt)) !== day) &&
     clock - dayStart >= 5 * 60_000 && clock - dayStart <= 3 * 3_600_000 &&
     moscowMinutes(clock) < clockMinutes(schedule!.ends))
-  // Позиция: утром предлагается вчерашняя, её можно сменить до начала и перейти на другую в течение смены.
+  // Позиция идёт за изделием: при начале — позиция выбранного счётчика (иначе вчерашняя), дальше её переставляет сервер по тапам.
   const lastZone = last?.zoneId && zones.some(zone => zone.id === last.zoneId) ? last.zoneId : undefined
   const counterZone = suggestedZone && zones.some(zone => zone.id === suggestedZone) ? suggestedZone : undefined
-  const startZone = picked ?? counterZone ?? lastZone ?? ''
+  const startZone = counterZone ?? lastZone ?? ''
   const zone = zones.find(item => item.id === (active ? last?.zoneId : startZone))
   const begin = (at?: number) => onMark('start', state!.version, at, startZone || undefined)
   const extend = (minutes: number) => {
@@ -88,8 +85,8 @@ export function ShiftPanel({ state, clock, error, pending, onMark, onExtend, onM
     {state && <div className="shift-actions">
       {backdate && <button className="secondary shift-control shift-backdate" aria-label={`Отметить начало в ${schedule!.starts}`}
         onClick={() => begin(dayStart)}>с {schedule!.starts}</button>}
-      {active && zones.length > 0 && <button className="shift-control shift-zone-button" aria-label="Сменить позицию" title="Сменить позицию"
-        onClick={() => setMoving(true)}>{zone ? <ZoneCode zone={zone} /> : 'Позиция'}</button>}
+      {active && zone && <span className="shift-control shift-zone-button" title="Позиция меняется сама по изделию, которое вы считаете">
+        <ZoneCode zone={zone} /></span>}
       {!(hadLunch && !resting) && <button className={active && !resting ? 'secondary shift-control' : 'primary shift-control shift-start'}
         aria-label={active ? (resting ? 'Закончить обед' : 'Начать обед') : 'Начать смену'} onClick={() =>
         active ? onMark(resting ? 'resume' : 'pause', state.version) : begin()}>
@@ -100,19 +97,7 @@ export function ShiftPanel({ state, clock, error, pending, onMark, onExtend, onM
         <Square size={16} />
       </button>}
     </div>}
-    {state && !active && zones.length > 0 && <label className="shift-zone-pick">
-      <span>Позиция</span>
-      <select value={startZone} onChange={event => setPicked(event.target.value)}>
-        <option value="">Не выбрана</option>
-        {zones.map(item => <option key={item.id} value={item.id}>{item.code} · {item.name}</option>)}
-      </select>
-    </label>}
-    {moving && <Dialog title="Где вы сейчас?" onClose={() => setMoving(false)}>
-      <p>Счётчики позиции будут первыми в списке, а мастер увидит вас на новом месте.</p>
-      <div className="zone-choices">{zones.map(item => <button key={item.id} className={item.id === last?.zoneId ? 'zone-choice current' : 'zone-choice'}
-        aria-pressed={item.id === last?.zoneId} onClick={() => { setMoving(false); void onMove(item.id) }}>
-        <ZoneIcon kind={item.kind} size={22} /><ZoneCode zone={item} /><span>{item.name}</span></button>)}</div>
-    </Dialog>}
+
     {ending && plannedEnd !== undefined && <div className="shift-ending" role="status">
       <AlarmClock size={18} aria-hidden />
       <span>{plannedEnd > clock ? `Смена закроется в ${time(last!.plannedEnd!)}` : 'Смена продлена — вы ещё считаете'}

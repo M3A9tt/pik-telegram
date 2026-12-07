@@ -21,7 +21,7 @@ import { reportZone, workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
 import { addStationCounter, addStationEntry, createStation, importStationNumbers, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, setStationsEnabled, stationBoard, stationPerson, stationsEnabled, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
 import { boardLink, closeBoard, openBoard, publicBoard } from '../../../lib/station-board'
-import { listZones, moveShift, saveZone } from '../../../lib/zones'
+import { followCounterZone, listZones, moveShift, saveZone } from '../../../lib/zones'
 import { alertDefects } from '../../../lib/defect-alerts'
 import { attendance, attendanceText, markAttendance } from '../../../lib/attendance'
 import { announceRollCall, currentRollCall, markRollCall, myRollCall, recentRollCall, reportRollCalls, rollCallStarted, startRollCall } from '../../../lib/roll-call'
@@ -618,7 +618,9 @@ async function handle(request: NextRequest, context: Context) {
       if (path[2] === 'quick-add') {
         const input = z.object({ ids, batchId: id, tappedAt: tapTime, modeVersion }).parse(await body(request))
         await transaction(async client => {
-          await recordUnits(client, counter, allow(await member(client, identity.id, true), 'operator'), input)
+          const operator = allow(await member(client, identity.id, true), 'operator')
+          await recordUnits(client, counter, operator, input)
+          await followCounterZone(client, operator.id, counter)
         })
       } else {
         const input = z.object({ ids }).parse(await body(request))
@@ -635,7 +637,9 @@ async function handle(request: NextRequest, context: Context) {
       const input = action.parse(await body(request))
       const defectCode = await transaction(async client => {
         const operator = allow(await member(client, identity.id, true), 'operator')
-        return record(client, counter, operator, input)
+        const code = await record(client, counter, operator, input)
+        if (input.kind === 'unit') await followCounterZone(client, operator.id, counter)
+        return code
       })
       return json({ ...await countState(db, counter, user), defectCode })
     }
