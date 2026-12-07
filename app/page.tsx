@@ -5,8 +5,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, BarChart3, Barcode, ChevronDown, ChevronRight, CircleAlert, Clock3, ExternalLink, Layers3, MoreHorizontal, Package, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
 import { manager } from '../lib/types'
-import type { Batch, BatchClosure, CountEdit, CountState, Counter, CounterTotals, DefectDetails, DuplicateItem, JoinForm, Kind, Lunch, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
-import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, SummaryPanel, Team } from './panels'
+import type { Batch, BatchClosure, CountEdit, CountState, Counter, CounterTotals, DefectDetails, DuplicateItem, JoinForm, JoinRequest, Kind, Lunch, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
+import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, EditMemberButton, SummaryPanel, Team } from './panels'
 import { SerialCountEditor } from './serial'
 import { Profile } from './profile'
 import { acknowledgeAction, completeAction, loadActions, saveAction, type RejectedAction } from '../lib/action-store'
@@ -58,6 +58,8 @@ export default function Home() {
   const [summaryBatch, setSummaryBatch] = useState<{ id: string; number: number }>()
   const [recentDefect, setRecentDefect] = useState<{ counter: string; code: string }>()
   const [profileId, setProfileId] = useState('')
+  const [profileRevision, setProfileRevision] = useState(0)
+  const [joinRequests, setJoinRequests] = useState(0)
   const [profileBack, setProfileBack] = useState<Exclude<Tab, 'profile'>>('count')
   const [counter, setCounter] = useState('')
   const [states, setStates] = useState<Record<string, CountState>>({})
@@ -86,6 +88,15 @@ export default function Home() {
   const version = useRef(0)
   const shiftVersion = useRef(0)
   const user = boot?.user
+  // Бейдж заявок на вкладке «Команда»: админ видит новые заявки, не открывая вкладку.
+  const requestsAdmin = user?.role === 'admin' && user.active
+  useEffect(() => {
+    if (!requestsAdmin) return
+    const load = () => { if (document.visibilityState !== 'hidden') void api<JoinRequest[]>('join-requests').then(list => setJoinRequests(list.length)).catch(() => {}) }
+    load()
+    const timer = window.setInterval(load, 30_000)
+    return () => window.clearInterval(timer)
+  }, [requestsAdmin])
   useEffect(() => { if (user?.active) startTelemetry({ role: user.role }) }, [user?.active, user?.role])
   const counters = boot?.user ? boot.counters : []
   const selected = counters.find(item => item.id === counter) ?? counters[0]
@@ -714,9 +725,10 @@ export default function Home() {
           </>}
         </section>}
         {tab === 'summary' && <SummaryPanel key={summaryDuplicate?.defectCode ?? summaryDuplicate?.itemId ?? 'summary'} user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} initialSerialShift={summarySerialShift} latestShift={currentShiftId} initialBatch={summaryBatch} initialDuplicate={summaryDuplicate} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
-        {tab === 'team' && manager(user.role) && <Team user={user} onOpenProfile={openProfile} />}
+        {tab === 'team' && manager(user.role) && <Team user={user} onOpenProfile={openProfile} onRequests={setJoinRequests} />}
         {tab === 'profile' && <>
-          <Profile key={profileId} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} onTour={() => setTour('again')}
+          <Profile key={profileId + ':' + profileRevision} id={profileId} own={profileId === user.id} onBack={() => setTab(profileBack)} onTour={() => setTour('again')}
+            actions={user.role === 'admin' && profileId !== user.id ? <EditMemberButton user={user} id={profileId} onSaved={() => setProfileRevision(value => value + 1)} /> : undefined}
             onJournal={() => setJournal(true)} rejected={unacknowledged} />
           {insideTelegram && user.role === 'viewer' && <BrowserLink className="link-button" />}
         </>}
@@ -773,10 +785,12 @@ export default function Home() {
           </div>}
         </div>}
         <nav aria-label="Разделы">
-          {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => { setSummaryDuplicate(undefined); setTab('count') }}><ScanLine size={21} />Подсчёт</button>}
-          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { if (tab !== 'summary') { setSummaryDuplicate(undefined); setSummaryBatch(undefined); setSummaryView('count') } setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><BarChart3 size={21} />Сводка</button>
-          {manager(user.role) && <button aria-current={tab === 'team' ? 'page' : undefined} onClick={() => setTab('team')}><UsersRound size={21} />Команда</button>}
-          <button aria-current={tab === 'profile' && profileId === user.id ? 'page' : undefined} onClick={() => openProfile(user.id)}><UserRound size={21} />Профиль</button>
+          {user.role !== 'viewer' && <button aria-current={tab === 'count' ? 'page' : undefined} onClick={() => { setSummaryDuplicate(undefined); setTab('count') }}><span className="nav-icon"><ScanLine size={21} /></span>Подсчёт</button>}
+          <button aria-current={tab === 'summary' ? 'page' : undefined} onClick={() => { if (tab !== 'summary') { setSummaryDuplicate(undefined); setSummaryBatch(undefined); setSummaryView('count') } setTab('summary'); void refresh().catch(error => setFatal(message(error))) }}><span className="nav-icon"><BarChart3 size={21} /></span>Сводка</button>
+          {manager(user.role) && <button aria-current={tab === 'team' ? 'page' : undefined} onClick={() => setTab('team')}
+            title={joinRequests ? `Заявок: ${joinRequests}` : undefined}>
+            <span className="nav-icon"><UsersRound size={21} />{joinRequests > 0 && <i className="nav-badge" aria-hidden>{joinRequests}</i>}</span>Команда</button>}
+          <button aria-current={tab === 'profile' && profileId === user.id ? 'page' : undefined} onClick={() => openProfile(user.id)}><span className="nav-icon"><UserRound size={21} /></span>Профиль</button>
         </nav>
       </div>
     </>}

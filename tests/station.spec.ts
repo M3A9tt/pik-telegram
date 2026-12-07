@@ -1,6 +1,15 @@
 import { createHmac, randomUUID } from 'node:crypto'
 import { test, expect } from '@playwright/test'
+import { Pool } from 'pg'
 import { token } from '../playwright.config'
+
+/** Номера станции дают только из чата обедов; в тестах администратору ставим свой номер напрямую. */
+async function giveNumber(id: string, number: number) {
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  await db.query('UPDATE members SET station_number=NULL WHERE station_number=$1', [number])
+  await db.query('UPDATE members SET station_number=$2 WHERE id=$1', [id, number])
+  await db.end()
+}
 
 function telegram(id: number) {
   const values = new URLSearchParams({
@@ -39,9 +48,12 @@ test('станция поста: привязка по коду, почасов�
   // Станция не даёт доступа к остальному приложению.
   expect((await station.request.get('/api/bootstrap')).status()).toBe(401)
 
+  // Автономеров больше нет: без номера из чата обедов у человека номера нет.
+  expect((await (await request.get('/api/members')).json()).find((person: { id: string }) => person.id === '900100').station_number).toBeNull()
+  await giveNumber('900100', 1099)
   const members = await (await request.get('/api/members')).json()
   const admin = members.find((person: { id: string }) => person.id === '900100')
-  expect(admin.station_number).toBeGreaterThan(100)
+  expect(admin.station_number).toBe(1099)
   await page.getByLabel('Ваш номер').fill('9999999')
   await expect(page.getByText('Номер не найден')).toBeVisible()
   await page.getByLabel('Ваш номер').fill(String(admin.station_number))
@@ -134,6 +146,7 @@ test('таблица станций по ссылке: открывает адм
   const { code } = await (await request.post(`/api/stations/${stationId}/code`, { data: {} })).json()
   const station = await browser.newContext()
   expect((await station.request.post('/api/station/pair', { data: { code } })).ok()).toBeTruthy()
+  await giveNumber('900100', 1099)
   const members = await (await request.get('/api/members')).json()
   const admin = members.find((person: { id: string }) => person.id === '900100')
   const counter = (await (await station.request.get('/api/station')).json()).counters.find((item: { name: string }) => item.name === counterName)
@@ -244,5 +257,6 @@ test('номера с обедов: чат обедов как есть, све�
   const members = await (await request.get('/api/members')).json()
   expect(members.find((person: { name: string }) => person.name === 'Номеркин Олег').station_number).toBe(4242)
   expect(members.find((person: { name: string }) => person.name === 'Обедова Анна').station_number).toBe(4243)
-  expect(new Set(members.map((person: { station_number: number }) => person.station_number)).size).toBe(members.length)
+  const numbers = members.map((person: { station_number: number | null }) => person.station_number).filter((value: number | null) => value !== null)
+  expect(new Set(numbers).size).toBe(numbers.length)
 })
