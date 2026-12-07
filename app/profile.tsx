@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowLeft, ChevronRight } from 'lucide-react'
 import { api, duration, message } from '../lib/client'
 import { HomeScreenRow } from './home-screen'
@@ -44,8 +44,8 @@ function ShiftChip({ shift, active, now }: { shift: Shift | null; active: boolea
   return <span className="profile-chip on"><i aria-hidden />На смене с {clock(shift.startedAt)} · {duration(now - Date.parse(shift.startedAt))}</span>
 }
 
-export function Profile({ id, own, onBack, onTour, onJournal, rejected = 0 }: {
-  id: string; own: boolean; onBack: () => void; onTour?: () => void; onJournal?: () => void; rejected?: number
+export function Profile({ id, own, onBack, onTour, onJournal, rejected = 0, actions }: {
+  id: string; own: boolean; onBack: () => void; onTour?: () => void; onJournal?: () => void; rejected?: number; actions?: ReactNode
 }) {
   const [offset, setOffset] = useState(0)
   const [data, setData] = useState<ProfileView>()
@@ -107,9 +107,12 @@ export function Profile({ id, own, onBack, onTour, onJournal, rejected = 0 }: {
           <h2>{data.person.name}</h2>
           <p>{[roles[data.person.role], data.person.job].filter(Boolean).join(' · ')}</p>
           <ShiftChip shift={data.shift} active={data.person.active} now={now} />
-          {data.person.stationNumber !== null && <p className="station-number">Номер для станции поста: <b>{data.person.stationNumber}</b></p>}
         </div>
+        {actions && <div className="profile-actions">{actions}</div>}
       </div>
+      {data.person.stationNumber !== null && <div className="card profile-number">
+        <span>{own ? 'Ваш номер на станции поста' : 'Номер на станции поста'}</span><strong>{data.person.stationNumber}</strong>
+      </div>}
 
       <section className="card profile-today" aria-label="Сегодня">
         <div className="profile-today-top">

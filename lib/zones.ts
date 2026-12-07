@@ -44,6 +44,17 @@ export async function placeShift(db: PoolClient, shiftId: string, zoneId: string
   await db.query('INSERT INTO shift_zones (shift_id, zone_id, started_at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [shiftId, zoneId, at])
 }
 
+/**
+ * Позиция идёт за изделием: тап по счётчику с позицией переводит открытую смену на эту позицию.
+ * Счётчик без позиции позицию не меняет. Вызывается в транзакции тапа, после записи.
+ */
+export async function followCounterZone(db: PoolClient, actor: string, counterId: string) {
+  const { rows: [row] } = await db.query<{ id: string; zone_id: string }>(`
+    SELECT s.id, c.zone_id FROM shifts s, counters c JOIN zones z ON z.id=c.zone_id AND NOT z.archived
+    WHERE s.actor=$1 AND s.ended_at IS NULL AND c.id=$2 AND s.zone_id IS DISTINCT FROM c.zone_id`, [actor, counterId])
+  if (row) await placeShift(db, row.id, row.zone_id, new Date())
+}
+
 /** Переход на другую позицию в открытой смене. */
 export async function moveShift(db: PoolClient, actor: string, zoneId: string) {
   await db.query('SELECT pg_advisory_xact_lock(741060114, hashtext($1))', [actor])

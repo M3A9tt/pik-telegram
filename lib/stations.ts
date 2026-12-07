@@ -204,7 +204,7 @@ export function lunchNumbers(text: string) {
 /**
  * Номера станции из списка обедов: вставляется текст чата обедов как есть.
  * Сотрудник ищется по фамилии (и имени, если оно есть рядом) среди слов его имени в «Пике».
- * С apply=false только сверка; с apply=true номера сохраняются, а прежний владелец номера получает новый свободный.
+ * С apply=false только сверка; с apply=true номера сохраняются, а прежний владелец номера остаётся без номера.
  */
 const ours = (number: number) => number >= 1000 && number <= 1099
 
@@ -245,17 +245,12 @@ export async function importStationNumbers(db: PoolClient, text: string, apply: 
   result.unlisted = people.filter(person => !taken.has(person.id)).map(({ name, job, number }) => ({ name, job, number }))
   if (!apply || !result.matched.length) return result
 
-  const targets = new Set(result.matched.map(item => item.number))
   // Сначала снимаем номера с тех, кому их меняем, потом отдаём занятые номера: прежний владелец получает свободный из очереди.
   await db.query('UPDATE members SET station_number = NULL WHERE id = ANY($1::text[])', [result.matched.map(item => item.memberId)])
   for (const item of result.matched) {
     const { rows: [holder] } = await db.query<{ id: string }>('SELECT id FROM members WHERE station_number=$1', [item.number])
-    if (holder) {
-      let fresh: number
-      do fresh = Number((await db.query<{ n: string }>(`SELECT nextval('member_station_numbers') AS n`)).rows[0].n)
-      while (targets.has(fresh) || (await db.query('SELECT 1 FROM members WHERE station_number=$1', [fresh])).rowCount)
-      await db.query('UPDATE members SET station_number=$2 WHERE id=$1', [holder.id, fresh])
-    }
+    // Номер переходит к тому, за кем он в чате обедов; прежний владелец остаётся без номера до следующей вставки.
+    if (holder) await db.query('UPDATE members SET station_number=NULL WHERE id=$1', [holder.id])
     await db.query('UPDATE members SET station_number=$2 WHERE id=$1', [item.memberId, item.number])
   }
   result.applied = true

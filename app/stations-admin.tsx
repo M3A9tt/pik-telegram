@@ -8,7 +8,6 @@ import type { BoardLink } from '../lib/station-board'
 import type { NumberImport } from '../lib/stations'
 import { useZones, workZones } from './zones'
 import { StationTable } from './station-table'
-import type { Member } from '../lib/types'
 
 // Станции постов (черновик): общий компьютер без Telegram для почасового ввода.
 
@@ -22,7 +21,6 @@ export function StationsAdmin({ owner }: { owner: boolean }) {
   const zones = useZones()
   const [stations, setStations] = useState<StationSummary[]>([])
   const [entries, setEntries] = useState<StationEntry[]>([])
-  const [members, setMembers] = useState<Member[]>([])
   const [enabled, setEnabled] = useState<boolean>()
   const [pairing, setPairing] = useState<Pairing>()
   const [copied, setCopied] = useState(false)
@@ -35,7 +33,6 @@ export function StationsAdmin({ owner }: { owner: boolean }) {
     if (!result.enabled) return
     setStations(result.stations)
     setEntries(result.entries)
-    setMembers(await api<Member[]>('members'))
   }, [])
 
   useEffect(() => { void load().catch(problem => setError(message(problem))) }, [load])
@@ -115,14 +112,8 @@ export function StationsAdmin({ owner }: { owner: boolean }) {
     <div className="card form"><StationTable entries={entries} showStation /></div>
     <BoardShare />
     <h2>Номера сотрудников для станции</h2>
-    <p className="edit-hint">Номер вводится при каждой записи на станции вместо входа. Это подпись, а не пароль. Сотрудник видит свой номер в профиле.</p>
+    <p className="edit-hint">Номер вводится при каждой записи на станции вместо входа. Номера берутся только из чата обедов. Сотрудник видит свой номер в профиле, а вы — в «Команде» рядом с именем.</p>
     <LunchNumbers onSaved={load} />
-    <div className="card form station-table"><table>
-      <thead><tr><th>Номер</th><th>Сотрудник</th><th>Должность</th></tr></thead>
-      <tbody>{members.filter(person => person.active && person.station_number).map(person => <tr key={person.id}>
-        <td className="num">{person.station_number}</td><td>{person.name}</td><td>{person.job}</td>
-      </tr>)}</tbody>
-    </table></div>
   </>
 }
 

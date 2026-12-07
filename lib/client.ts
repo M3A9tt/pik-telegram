@@ -28,6 +28,7 @@ declare global {
 }
 
 import { trackRequest } from './telemetry'
+import { sessionHeaders } from './session-token'
 
 export function telegramLaunchData() {
   const webApp = window.Telegram?.WebApp
@@ -84,8 +85,9 @@ export async function api<T>(path: string, method = 'GET', data?: unknown, timeo
   try {
     result = await fetch('/api/' + path, {
       method, cache: 'no-store', keepalive, signal: AbortSignal.timeout(timeout),
+      headers: { ...sessionHeaders(), ...((data !== undefined || method !== 'GET') && { 'Content-Type': 'application/json' }) },
       // Изменения всегда уходят как JSON, даже без данных: сервер принимает только такие (защита от подделки запросов).
-      ...((data !== undefined || method !== 'GET') && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data ?? {}) }),
+      ...((data !== undefined || method !== 'GET') && { body: JSON.stringify(data ?? {}) }),
     })
   } catch (error) {
     trackRequest(path, method, 0, performance.now() - began)
