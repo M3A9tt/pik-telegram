@@ -2448,20 +2448,28 @@ test('позиции цеха: смена на позиции, переход, �
   expect(counter.zone_id).toBe('big')
   expect((await page.request.post('/api/counters', { data: { name: 'Нет позиции ' + actor, target: 5, zoneId: 'nowhere' } })).status()).toBe(400)
 
-  // Утром позиция выбирается в строке смены и уходит вместе с началом смены.
+  // Позицию вручную не выбирают: смена встаёт на позицию выбранного изделия.
+  const small: Counter = await (await page.request.post('/api/counters', { data: { name: 'Платы МК ' + actor, mode: 'piece', target: null, zoneId: 'small' } })).json()
   await page.goto('/')
   const shift = page.getByRole('region', { name: 'Моя смена' })
-  await shift.getByLabel('Позиция').selectOption('small')
+  await expect(shift.getByLabel('Позиция')).toHaveCount(0)
+  await page.locator('.counter-select select').selectOption(small.id)
   await shift.getByRole('button', { name: 'Начать смену' }).click()
-  await expect(shift).toContainText('Малый конвейер')
   await expect(page.getByRole('status')).toHaveCount(0, { timeout: 10000 })
   expect((await (await page.request.get('/api/shift')).json() as ShiftState).last?.zoneId).toBe('small')
 
-  // Переход на большой конвейер: его счётчики первыми.
-  await shift.getByRole('button', { name: 'Сменить позицию' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: /Большой конвейер/ }).click()
+  // Тап по изделию большого конвейера переводит смену туда сам.
+  await page.locator('.counter-select select').selectOption(counter.id)
+  await page.getByRole('button', { name: /1 штука/ }).click()
   await expect(shift).toContainText('Большой конвейер')
+  expect((await (await page.request.get('/api/shift')).json() as ShiftState).last?.zoneId).toBe('big')
   await expect(page.locator('.counter-select optgroup[label="Моя позиция · БК"] option')).toContainText([counter.name])
+  // Счётчик без позиции позицию не меняет.
+  const loose: Counter = await (await page.request.post('/api/counters', { data: { name: 'Без позиции ' + actor, mode: 'piece', target: null } })).json()
+  const looseState: CountState = await (await page.request.get('/api/counters/' + loose.id)).json()
+  expect((await page.request.post(`/api/counters/${loose.id}/actions`, {
+    data: { id: randomUUID(), batchId: looseState.batch.id, kind: 'unit', tappedAt: Date.now() } })).ok()).toBeTruthy()
+  expect((await (await page.request.get('/api/shift')).json() as ShiftState).last?.zoneId).toBe('big')
 
   const state: CountState = await (await page.request.get('/api/counters/' + counter.id)).json()
   for (let index = 0; index < 3; index++) {

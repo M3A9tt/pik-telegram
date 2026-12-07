@@ -99,6 +99,10 @@ export default function Home() {
   }, [requestsAdmin])
   useEffect(() => { if (user?.active) startTelemetry({ role: user.role }) }, [user?.active, user?.role])
   const counters = boot?.user ? boot.counters : []
+  // Позиция смены идёт за изделием: после тапа по счётчику другой позиции подтягиваем смену с новой позицией.
+  const zoneFollow = useRef({ shiftZone: undefined as string | null | undefined, counters: new Map<string, string | null>() })
+  zoneFollow.current.shiftZone = shift?.last && !shift.last.endedAt ? shift.last.zoneId ?? null : undefined
+  zoneFollow.current.counters = new Map(counters.map(item => [item.id, item.zone_id ?? null]))
   const selected = counters.find(item => item.id === counter) ?? counters[0]
   const counterId = selected?.id
   const mayConfigure = manager(user?.role) || selected?.owner_id === user?.id
@@ -259,6 +263,11 @@ export default function Home() {
             const state = await api<CountState & { defectCode?: string }>(`counters/${target}/${endpoint}`, 'POST', payload, 12000, true)
             if (state.defectCode) setRecentDefect({ counter: target, code: state.defectCode })
             setStates(current => ({ ...current, [target]: state }))
+            const zone = zoneFollow.current.counters.get(target)
+            if (entry.kind === 'unit' && zone && zoneFollow.current.shiftZone !== undefined && zoneFollow.current.shiftZone !== zone) {
+              zoneFollow.current.shiftZone = zone
+              void api<ShiftState>('shift').then(setShift).catch(() => {})
+            }
             track('sync', { kind: entry.kind, units: ids.length, requests: 1, ms: Math.round(performance.now() - sentAt),
               waitedMs: Math.max(0, Date.now() - entry.tappedAt) })
           } else {
@@ -402,12 +411,6 @@ export default function Home() {
     setShiftError('')
     persist([...queueRef.current, { id: crypto.randomUUID(), kind, expected, tappedAt, ...(zoneId && { zoneId }), ...(lunch !== undefined && { lunch }) }])
     void drain()
-  }
-
-  async function moveShift(zoneId: string) {
-    shiftVersion.current++
-    try { setShift(await api<ShiftState>('shift/zone', 'POST', { zoneId })) }
-    catch (error) { notify({ text: message(error), tone: 'error' }) }
   }
 
   async function extendShift(minutes: number) {
@@ -661,7 +664,7 @@ export default function Home() {
           {user.role !== 'viewer' && <RollCallPrompt call={shift?.rollCall} />}
           {user.role !== 'viewer' && <NudgePrompt nudge={shift?.nudge} />}
           <ShiftPanel state={shiftView} clock={clock}
-            error={shiftError} pending={shiftPending} onMark={markShift} onExtend={extendShift} onMove={moveShift}
+            error={shiftError} pending={shiftPending} onMark={markShift} onExtend={extendShift}
             suggestedZone={selected?.zone_id} />
           {selected ? <div className="counter-select">
             <label><span className="sr-only">Счётчик</span><Layers3 size={19} /><select value={selected.id} onChange={event => selectCounter(event.target.value)}>
