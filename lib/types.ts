@@ -154,7 +154,9 @@ export type WorkshopReport = {
   /** Счётчики конечных изделий: только они входят в totals. */
   finalNames?: string[]
   counters: (WorkshopTotals & { id: string; name: string; final?: boolean })[]
-  people: (WorkshopTotals & { id: string; name: string; job: string; manual?: number; tapped?: number })[]
+  people: (WorkshopTotals & { id: string; name: string; job: string; manual?: number; tapped?: number
+    /** Что именно сделал: по счётчикам. */
+    items?: { id: string; good: number; defects: number; setsGood: number; setsDefects: number }[] })[]
   /** Нажатия и внесённое вручную по часам МСК (24 значения). */
   hourly?: number[]; hourlyManual?: number[]
   /** Сколько за период нажато и сколько внесено готовым подсчётом. */
