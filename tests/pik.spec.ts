@@ -1602,7 +1602,7 @@ test('старый брак редактируется по номеру с ис
   await Promise.all([admin.close(), colleague.close(), viewer.close()])
 })
 
-test('брак может отметить только автор последнего тапа, даже если имена совпадают', async ({ page, browser }) => {
+test('брак отмечает автор своей последней штуки, даже если имена совпадают и напарник тапнул позже', async ({ page, browser }) => {
   const admin = await browser.newContext()
   const colleague = await browser.newContext()
   expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
@@ -1624,15 +1624,16 @@ test('брак может отметить только автор послед�
   expect((await action(page.request, { id: first, kind: 'unit' })).ok()).toBeTruthy()
   expect((await mark(colleague.request, first)).status()).toBe(409)
   expect((await action(colleague.request, { id: second, kind: 'unit' })).ok()).toBeTruthy()
-  expect((await mark(page.request, first)).status()).toBe(409)
   expect((await mark(page.request, second)).status()).toBe(409)
 
   await page.goto('/')
   await pickCounter(page, created.id)
-  await expect(page.getByRole('button', { name: 'Брак', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Брак', exact: true })).toBeEnabled()
   const report = await mark(colleague.request, second)
   expect(report.ok(), await report.text()).toBeTruthy()
   expect(await report.json()).toMatchObject({ batch: { good: 1, defects: 1 }, defectCode: expect.stringMatching(/^Б-.+-\d+$/) })
+  expect((await mark(page.request, first)).ok()).toBeTruthy()
+  expect((await mark(page.request, first)).status()).toBe(409)
   await Promise.all([admin.close(), colleague.close()])
 })
 
@@ -1830,11 +1831,11 @@ test('итог за смену учитывает обе границы, сме�
     counter: counter.id, from: startedAt,
   }))).json()
   const current = await load()
-  expect(current.shiftTotals).toEqual({
+  expect(current.shiftTotals).toMatchObject({
     shiftId, closed: 1, pieces: { good: shiftSummary.good, defects: shiftSummary.defects, total: shiftSummary.total },
     sets: shiftSummary.sets,
   })
-  expect(current.shiftTotals).toEqual({
+  expect(current.shiftTotals).toMatchObject({
     shiftId, closed: 1, pieces: { good: 1, defects: 0, total: 1 },
     sets: { good: 1_000_000, defects: 25, total: 1_000_025 },
   })
@@ -3677,4 +3678,65 @@ test('лист «Позиция» сохраняет заголовок при �
   await expect(settings).toHaveCount(0)
   const { counters } = await (await page.request.get('/api/bootstrap')).json() as { counters: Counter[] }
   expect(counters.find(item => item.id === counter.id)?.zone_id).toBe('blanks')
+})
+
+test('двое на одной позиции считают в один общий счётчик и каждый бракует и отменяет своё', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  const second = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Первый на тесте')
+  await enroll(second, admin.request, actor + 1, 'operator', 'Второй на тесте')
+  const name = 'Монитор ' + actor
+  const created = await page.request.post('/api/counters', { data: { name, target: 10, zoneId: 'test' } })
+  expect(created.status()).toBe(201)
+  const counter: Counter = await created.json()
+  expect(counter.owner_id).toBe(String(actor))
+
+  // Тот же счётчик с другим регистром и пробелами: второй не создаётся.
+  const again = await second.request.post('/api/counters', { data: { name: '  ' + name.toUpperCase().replace(' ', '   '), target: 10, zoneId: 'test' } })
+  expect(again.status()).toBe(200)
+  expect((await again.json()).existing.id).toBe(counter.id)
+  // На другой позиции такой же можно.
+  expect((await second.request.post('/api/counters', { data: { name, target: 10, zoneId: 'grey' } })).status()).toBe(201)
+
+  const path = '/api/counters/' + counter.id
+  const action = async (request: APIRequestContext, data: object) => {
+    const state: CountState = await (await request.get(path)).json()
+    return request.post(path + '/actions', { data: { id: randomUUID(), batchId: state.batch.id, tappedAt: Date.now(), ...data } })
+  }
+  await shiftOn(page.request)
+  await shiftOn(second.request)
+  const mine = randomUUID()
+  expect((await action(page.request, { id: mine, kind: 'unit' })).ok()).toBeTruthy()
+  const theirs = randomUUID()
+  expect((await action(second.request, { id: theirs, kind: 'unit' })).ok()).toBeTruthy()
+
+  // Напарник тапнул после меня, но моя штука остаётся моей: брак отмечаю я, а его штуку — нет.
+  const firstState: CountState = await (await page.request.get(path)).json()
+  expect(firstState.batch.lastItem).toBe(mine)
+  expect(firstState.shiftTotals?.crew).toEqual([{ name: 'Второй на тесте', good: 1, defects: 0 }])
+  expect(firstState.shiftTotals?.mine).toEqual({ good: 1, defects: 0 })
+  expect((await action(page.request, { kind: 'defect', itemId: theirs, report: { subject: 'Экран', detail: 'Пятно' } })).status()).toBe(409)
+  expect((await action(page.request, { kind: 'defect', itemId: mine, report: { subject: 'Экран', detail: 'Пятно' } })).ok()).toBeTruthy()
+  // Второй отменяет свой тап, хотя после него в партии был мой брак.
+  expect((await second.request.post(path + '/undo', { data: { itemId: theirs } })).ok()).toBeTruthy()
+
+  expect((await (await second.request.post(path + '/join', { data: {} })).json()).owner_id).toBeNull()
+  const after: CountState = await (await page.request.get(path)).json()
+  expect(after.batch.good).toBe(0)
+  expect(after.batch.defects).toBe(1)
+
+  // В интерфейсе вместо второго счётчика — «Считать вместе».
+  await page.goto('/')
+  await countAction(page, 'Новый счётчик')
+  const form = page.getByRole('dialog', { name: 'Новый счётчик' })
+  await form.getByLabel('Название счётчика').fill(name.toLowerCase())
+  await choose(form.getByLabel('Позиция'), { label: 'Тест' })
+  await form.getByRole('button', { name: 'Создать счётчик' }).click()
+  const same = page.getByRole('dialog', { name: 'Такой счётчик уже есть' })
+  await expect(same).toContainText('Сегодня считают: Первый на тесте')
+  await same.getByRole('button', { name: 'Считать вместе' }).click()
+  await expect(page.locator('.counter-trigger')).toContainText(name)
+  await Promise.all([admin.close(), second.close()])
 })

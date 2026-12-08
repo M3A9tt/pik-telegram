@@ -19,6 +19,32 @@ export async function once<T>(db: PoolClient, actor: string, id: string, kind: '
   return result
 }
 
+/** Одно название — один счётчик на позиции: регистр, «ё» и лишние пробелы не различаем. */
+export const counterKeySql = (column: string) => `regexp_replace(replace(lower(btrim(${column})),'ё','е'),'\\s+',' ','g')`
+
+/**
+ * Такой же счётчик на той же позиции (или тоже без позиции). Второй не создаём: двое на одной позиции
+ * считают в один общий, каждый пик и так записан на того, кто нажал.
+ */
+export async function sameCounter(db: PoolClient, name: string, zoneId: string | null) {
+  return (await db.query<Counter & { people: string[] }>(`
+    SELECT c.*, ARRAY(
+      SELECT m.name FROM events e JOIN batches b ON b.id=e.batch_id JOIN members m ON m.id=e.actor
+      WHERE b.counter_id=c.id AND e.kind='unit' AND e.recorded_at > now() - interval '12 hours'
+      GROUP BY m.id, m.name ORDER BY min(e.recorded_at)
+    ) AS people
+    FROM counters c
+    WHERE c.zone_id IS NOT DISTINCT FROM $2 AND ${counterKeySql('c.name')} = ${counterKeySql('$1')}
+    ORDER BY c.owner_id IS NULL DESC, c.id LIMIT 1`, [name, zoneId])).rows[0]
+}
+
+/** «Считать вместе»: личный счётчик другого человека становится общим (настраивает его мастер). */
+export async function joinCounter(db: PoolClient, actor: Member, counterId: string) {
+  return (await db.query<Counter>(
+    'UPDATE counters SET owner_id = CASE WHEN owner_id = $2 THEN owner_id END WHERE id=$1 RETURNING *',
+    [counterId, actor.id])).rows[0]
+}
+
 export async function createCounters(db: PoolClient, actor: Member, names: string[], mode: CounterMode, target: number | null, scanReminder = false) {
   const counters: Counter[] = []
   for (const name of names) {

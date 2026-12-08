@@ -168,6 +168,21 @@ export function CounterEditor({ edit, onClose, onSaved }: {
   const [bulk, setBulk] = useState(false)
   const zones = workZones(useZones()).filter(zone => zone.kind !== 'repair')
   const requestId = useRequestId()
+  const [existing, setExisting] = useState<Counter & { people: string[] }>()
+  if (existing) {
+    const place = zones.find(zone => zone.id === existing.zone_id)?.name
+    return <Dialog title="Такой счётчик уже есть" onClose={onClose}>
+      <form className="form" onSubmit={event => void form.run(event, async () => {
+        await onSaved(await api<Counter>(`counters/${existing.id}/join`, 'POST'))
+      })}>
+        <p className="same-counter"><b>«{existing.name}»</b>{place && <> · {place}</>}
+          {existing.people.length > 0 && <><br />Сегодня считают: {existing.people.join(', ')}</>}</p>
+        {form.error && <p className="form-error" role="alert">{form.error}</p>}
+        <button className="primary" disabled={form.busy}>Считать вместе</button>
+        <button type="button" className="secondary" onClick={() => setExisting(undefined)}>Назад</button>
+      </form>
+    </Dialog>
+  }
   return <Dialog title={edit ? 'Настройки счётчика' : 'Новый счётчик'} onClose={onClose}>
     <form className="form" onSubmit={event => {
       const values = new FormData(event.currentTarget)
@@ -184,8 +199,9 @@ export function CounterEditor({ edit, onClose, onSaved }: {
         } else {
           const saved = edit
             ? await api<Counter>(`counters/${edit.id}`, 'PATCH', input)
-            : await api<Counter>('counters', 'POST', { ...input, mode })
-          await onSaved(saved)
+            : await api<Counter | { existing: Counter & { people: string[] } }>('counters', 'POST', { ...input, mode })
+          if ('existing' in saved) setExisting(saved.existing)
+          else await onSaved(saved)
         }
       })
     }}>

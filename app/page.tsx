@@ -717,7 +717,10 @@ export default function Home() {
                 <Layers3 size={16} /> Закрыть партию досрочно
               </button>}
             {view.shiftTotals && (!shift || view.shiftTotals.shiftId === currentShiftId) &&
-              <TotalsRow title="За смену" onOpen={() => openSerials(view.shiftTotals?.shiftId)} counts={view.shiftTotals} sets={sets} byBatch={target !== null} />}
+              (view.shiftTotals.crew?.length ? <CrewTotals crew={view.shiftTotals.crew} mine={view.shiftTotals.mine ?? { good: 0, defects: 0 }}
+                total={sets ? view.shiftTotals.sets : view.shiftTotals.pieces} closed={target !== null ? view.shiftTotals.closed : undefined}
+                onOpen={() => openSerials(view.shiftTotals?.shiftId)} />
+              : <TotalsRow title="За смену" onOpen={() => openSerials(view.shiftTotals?.shiftId)} counts={view.shiftTotals} sets={sets} byBatch={target !== null} />)}
             {sets && <div className="pallet-on-counter"><button type="button" className="close-partial" onClick={() => {
               setSummaryDuplicate(undefined); setSummaryBatch(undefined); setSummaryView('pallet-create'); setTab('summary')
             }}><Package size={17} aria-hidden /> {view.nextPalletNumber ? `Следующий палет №${view.nextPalletNumber}` : 'Палет'}</button>
@@ -891,6 +894,26 @@ export default function Home() {
         add('defect', modal.batch, modal.item, report, undefined, serial)
         setModal(undefined)
       }} />}
+  </div>
+}
+
+/** Общий счётчик: за смену по каждому, кто в нём считал, и всего — маленькой таблицей. */
+function CrewTotals({ crew, mine, total, closed, onOpen }: {
+  crew: { name: string; good: number; defects: number }[]; mine: { good: number; defects: number }; total: { good: number; defects: number }; closed?: number; onOpen: () => void
+}) {
+  const n = (value: number) => value.toLocaleString('ru-RU')
+  return <div className="crew-totals">
+    <table>
+      <thead><tr><th scope="col"><button className="shift-total-link" type="button" onClick={onOpen} aria-label="Серийники · За смену">
+        <span className="shift-total-title">За смену</span><ChevronRight size={16} aria-hidden /></button></th>
+        <th scope="col">Годные</th><th scope="col">Брак</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Вы</th><td>{n(mine.good)}</td><td className="crew-defects">{n(mine.defects)}</td></tr>
+        {crew.map(person => <tr key={person.name}><th scope="row">{person.name}</th><td>{n(person.good)}</td><td className="crew-defects">{n(person.defects)}</td></tr>)}
+        <tr className="crew-total"><th scope="row">Всего</th><td>{n(total.good)}</td><td className="crew-defects">{n(total.defects)}</td></tr>
+      </tbody>
+    </table>
+    {closed !== undefined && <p className="crew-closed">Закрыто партий <b>{n(closed)}</b></p>}
   </div>
 }
 
