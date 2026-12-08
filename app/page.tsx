@@ -717,7 +717,10 @@ export default function Home() {
                 <Layers3 size={16} /> Закрыть партию досрочно
               </button>}
             {view.shiftTotals && (!shift || view.shiftTotals.shiftId === currentShiftId) &&
-              <TotalsRow title="За смену" onOpen={() => openSerials(view.shiftTotals?.shiftId)} counts={view.shiftTotals} sets={sets} byBatch={target !== null} />}
+              <>{view.shiftTotals.crew && view.shiftTotals.crew.length > 0 && <p className="crew-line">
+                <UsersRound size={16} aria-hidden /> <span>Общий · вы, {view.shiftTotals.crew.join(', ')}</span>
+                <span className="crew-mine">Моё <b>{(view.shiftTotals.mine ?? 0).toLocaleString('ru-RU')}</b></span></p>}
+              <TotalsRow title={view.shiftTotals.crew?.length ? 'Всего за смену' : 'За смену'} onOpen={() => openSerials(view.shiftTotals?.shiftId)} counts={view.shiftTotals} sets={sets} byBatch={target !== null} /></>}
             {sets && <div className="pallet-on-counter"><button type="button" className="close-partial" onClick={() => {
               setSummaryDuplicate(undefined); setSummaryBatch(undefined); setSummaryView('pallet-create'); setTab('summary')
             }}><Package size={17} aria-hidden /> {view.nextPalletNumber ? `Следующий палет №${view.nextPalletNumber}` : 'Палет'}</button>

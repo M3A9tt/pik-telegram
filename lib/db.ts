@@ -62,8 +62,10 @@ export async function currentBatch(db: PoolClient, counterId: string, actorId?: 
       SELECT u.id,u.actor,u.serial,
         EXISTS (SELECT FROM events d WHERE d.item_id=u.id AND d.kind='defect') AS defect,
         EXISTS (SELECT FROM count_correction_entries e WHERE e.source_id=u.id AND e.good_delta<0) AS removed
-      FROM events u WHERE u.batch_id=b.id AND u.kind='unit' AND $2::text IS NOT NULL
-      ORDER BY -u.seq LIMIT 1 -- индекс events_batch_newest_unit (perf.sql), а не обход всей таблицы по seq
+      -- Своя последняя штука, а не последняя в партии: на общем счётчике тап напарника
+      -- не отнимает права отметить брак своей штуки. Индекс events_batch_actor.
+      FROM events u WHERE u.batch_id=b.id AND u.actor=$2 AND u.kind='unit'
+      ORDER BY u.seq DESC LIMIT 1
     ) last ON true
     WHERE b.counter_id=$1 AND b.closed_at IS NULL AND b.deleted_at IS NULL
   `, [counterId, actorId ?? null])
@@ -116,8 +118,8 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
       FROM batches b JOIN counters c ON c.id = b.counter_id
       LEFT JOIN LATERAL (SELECT u.id,u.actor,u.serial, EXISTS (SELECT FROM events d WHERE d.item_id = u.id AND d.kind = 'defect') AS defect,
         EXISTS (SELECT FROM count_correction_entries e WHERE e.source_id = u.id AND e.good_delta < 0) AS removed
-        FROM events u WHERE u.batch_id = b.id AND u.kind = 'unit'
-        ORDER BY -u.seq LIMIT 1) last ON true
+        FROM events u WHERE u.batch_id = b.id AND u.actor = $2 AND u.kind = 'unit'
+        ORDER BY u.seq DESC LIMIT 1) last ON true
       WHERE b.counter_id = $1 AND b.closed_at IS NULL AND b.deleted_at IS NULL
     )
     SELECT state.*, COALESCE((
@@ -150,6 +152,12 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
       'sets',json_build_object('good',counter_totals.set_good,'defects',counter_totals.set_defects,'total',counter_totals.set_good+counter_totals.set_defects)
     ) AS "counterTotals", CASE WHEN current_shift.id IS NOT NULL THEN json_build_object(
       'shiftId',current_shift.id,'closed',shift_totals.closed,
+      -- Общий счётчик: кто ещё считал в нём за эту смену и сколько годных моих. Чужой счёт не отдаём.
+      'mine',(SELECT COALESCE(sum(c.good),0) FROM contributions c WHERE c.actor = $2 AND (c.mode = 'set') = (state.mode = 'set')
+        AND c.source_at >= current_shift.started_at AND c.source_at < COALESCE(current_shift.ended_at, statement_timestamp())),
+      'crew',ARRAY(SELECT m.name FROM contributions c JOIN members m ON m.id = c.actor WHERE c.actor <> $2
+        AND c.source_at >= current_shift.started_at AND c.source_at < COALESCE(current_shift.ended_at, statement_timestamp())
+        GROUP BY m.id, m.name ORDER BY min(c.source_at)),
       'pieces', json_build_object('good',shift_totals.good,'defects',shift_totals.defects,'total',shift_totals.good+shift_totals.defects),
       'sets', json_build_object('good',shift_totals.sets_good,'defects',shift_totals.sets_defects,'total',shift_totals.sets_good+shift_totals.sets_defects)
     ) END AS "shiftTotals",
@@ -219,13 +227,13 @@ export async function undoTap(db: PoolClient, counterId: string, actor: Member, 
   if ((await db.query('SELECT 1 FROM undone_taps WHERE id=$1 AND actor=$2', [itemId, actor.id])).rowCount) return
   const tap = (await db.query<{ batch_id: string; serial: string | null; tapped_at: Date; recorded_at: Date; last: boolean }>(`
     SELECT e.batch_id, e.serial, e.tapped_at, e.recorded_at,
-      e.seq = (SELECT max(seq) FROM events WHERE batch_id = e.batch_id) AS last
+      e.seq = (SELECT max(seq) FROM events WHERE batch_id = e.batch_id AND actor = e.actor AND kind IN ('unit','defect')) AS last
     FROM events e JOIN batches b ON b.id = e.batch_id
     WHERE e.id=$1 AND e.actor=$2 AND e.kind='unit' AND b.counter_id=$3 AND b.closed_at IS NULL AND b.deleted_at IS NULL`,
     [itemId, actor.id, counterId])).rows[0]
   if (!tap) throw new HttpError(409, 'Этот тап уже нельзя отменить: партия закрыта или тап не ваш.')
   if (Date.now() - tap.recorded_at.getTime() > 120_000) throw new HttpError(409, 'Отменить можно только в первые две минуты. Дальше — через правку подсчёта.')
-  if (!tap.last) throw new HttpError(409, 'После этого тапа уже были другие. Исправьте через правку подсчёта.')
+  if (!tap.last) throw new HttpError(409, 'После этого тапа вы уже тапали ещё. Исправьте через правку подсчёта.')
   const linked = await db.query(`SELECT 1 FROM events WHERE item_id=$1 AND kind='defect' UNION ALL SELECT 1 FROM item_serial_edits WHERE item_id=$1
     UNION ALL SELECT 1 FROM count_correction_entries WHERE source_id=$1 LIMIT 1`, [itemId])
   if (linked.rowCount) throw new HttpError(409, 'К тапу уже привязан брак или правка. Исправьте через правку подсчёта.')

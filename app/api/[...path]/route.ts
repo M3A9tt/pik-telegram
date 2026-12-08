@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { session, sessionToken, setSession, telegramIdentity } from '../../../lib/auth'
-import { createCounters, fillBatches, once } from '../../../lib/bulk'
+import { createCounters, fillBatches, joinCounter, once, sameCounter } from '../../../lib/bulk'
 import { correctCount, countHistory } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, recordUnits, transaction, undoTap } from '../../../lib/db'
 import { defectSuggestions } from '../../../lib/defect-suggestions'
@@ -28,7 +28,7 @@ import { announceRollCall, currentRollCall, markRollCall, myRollCall, recentRoll
 import { answerNudge, myNudge, sendNudges, todayNudges } from '../../../lib/nudges'
 import { sendSampleReports } from '../../../lib/sample-reports'
 import { extendShift, recordShift, setSchedule, settleShifts, shiftReport, shiftState } from '../../../lib/shifts'
-import { manager, repairStatuses, shiftKinds, zoneKinds, type Member, type Role } from '../../../lib/types'
+import { manager, repairStatuses, shiftKinds, zoneKinds, type Counter, type Member, type Role } from '../../../lib/types'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -689,14 +689,27 @@ async function handle(request: NextRequest, context: Context) {
       const input = z.object({ name: text, target: target.nullable(), mode: mode.optional(), scanReminder: z.boolean().optional(), zoneId: zoneId.nullable().optional(), finalProduct: z.boolean().optional() }).parse(await body(request))
       const chosen = input.mode ?? (input.target === null ? 'piece' : 'batch')
       if ((chosen === 'batch') !== (input.target !== null)) throw new HttpError(400, 'Проверьте тип и норму подсчёта.')
-      return json(await transaction(async client => {
+      const result = await transaction(async client => {
         const creator = allow(await member(client, identity.id, true), 'operator')
         if (input.zoneId) await knownZone(client, input.zoneId)
+        const existing = await sameCounter(client, input.name, input.zoneId ?? null)
+        if (existing) return { existing }
         const [created] = await createCounters(client, creator, [input.name], chosen, input.target, input.scanReminder)
         if (!input.zoneId && input.finalProduct === undefined) return created
         return (await client.query('UPDATE counters SET zone_id=COALESCE($2,zone_id), final_product=COALESCE($3,final_product) WHERE id=$1 RETURNING *',
-          [created.id, input.zoneId ?? null, input.finalProduct ?? null])).rows[0]
-      }), 201)
+          [created.id, input.zoneId ?? null, input.finalProduct ?? null])).rows[0] as Counter
+      })
+      return json(result, 'existing' in result ? 200 : 201)
+    }
+
+    if (path[0] === 'counters' && path[2] === 'join' && path.length === 3 && method === 'POST') {
+      const counterId = id.parse(path[1])
+      return json(await transaction(async client => {
+        const actor = allow(await member(client, identity.id, true), 'operator')
+        const counter = await joinCounter(client, actor, counterId)
+        if (!counter) throw new HttpError(404, 'Счётчик не найден.')
+        return counter
+      }))
     }
 
     if (route === 'counters/bulk' && method === 'POST') {
@@ -707,8 +720,12 @@ async function handle(request: NextRequest, context: Context) {
       }
       return json(await transaction(async client => {
         const creator = allow(await member(client, identity.id, true), 'operator')
-        return once(client, creator.id, input.id, 'counters', input,
-          () => createCounters(client, creator, input.names, input.mode, input.target, input.scanReminder))
+        return once(client, creator.id, input.id, 'counters', input, async () => {
+          for (const name of input.names) {
+            if (await sameCounter(client, name, null)) throw new HttpError(409, `Счётчик «${name}» уже есть. Откройте его в списке и считайте в нём.`)
+          }
+          return createCounters(client, creator, input.names, input.mode, input.target, input.scanReminder)
+        })
       }), 201)
     }
 

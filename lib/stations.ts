@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { createCounters } from './bulk'
+import { createCounters, sameCounter } from './bulk'
 import { HttpError } from './db'
 import type { Member } from './types'
 
@@ -416,8 +416,7 @@ export async function addStationCounter(db: PoolClient, station: Station, input:
   const person = await stationPerson(db, input.number)
   if (!person) throw notFound(input.number)
   if (person.role === 'viewer') throw new HttpError(403, 'Наблюдатель не создаёт счётчики. Попросите мастера.')
-  const duplicate = await db.query(`SELECT 1 FROM counters WHERE lower(name)=lower($1) AND zone_id=$2`, [input.name, zoneId])
-  if (duplicate.rowCount) throw new HttpError(409, `Счётчик «${input.name}» уже есть в этом месте.`)
+  if (await sameCounter(db, input.name, zoneId)) throw new HttpError(409, `Счётчик «${input.name}» уже есть в этом месте.`)
 
   // Создатель без «Пика» — счётчик общий, как у мастера; у оператора «Пика» — его собственный.
   const owner = person.memberId

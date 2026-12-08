@@ -1009,3 +1009,11 @@ label .select-trigger { margin-top: 2px; }
 .profile-row-value .defect-chip { margin-left: 8px; vertical-align: 1px; }
 @media (max-width: 599px) { .shift-panel .shift-zone-button svg.zone-badge { display: block; } }
 .shift-zone-button { padding: 0 6px; }
+
+/* Общий счётчик: кто ещё считает и моя доля. */
+.crew-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 13px 0 0; padding-top: 11px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 13px; }
+.crew-line svg { flex: none; }
+.crew-line .crew-mine { margin-left: auto; }
+.crew-line b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.crew-line + .shift-total { margin-top: 8px; padding-top: 0; border-top: 0; }
+.same-counter { margin: 0; line-height: 1.5; }
