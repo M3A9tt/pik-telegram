@@ -3696,6 +3696,160 @@ test('лист «Позиция» сохраняет заголовок при �
   expect(counters.find(item => item.id === counter.id)?.zone_id).toBe('blanks')
 })
 
+test('палет сохраняет ровно подтверждённое, коробку нельзя одновременно отменить и поставить на палет, коробки не застревают', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  const tester = await browser.newContext()
+  await enroll(tester, admin.request, actor, 'operator', 'Тестировщик')
+  await shiftOn(tester.request)
+  await enroll(page.context(), admin.request, actor + 1, 'operator', 'Упаковщик')
+  await shiftOn(page.request)
+  type Model = { id: string; waiting: number; boxes: number; boxed: number; boxIds: string[] }
+  const model = async (id: string) => ((await (await page.request.get('/api/pallets/queue')).json()) as { zones: { models: Model[] }[] })
+    .zones.flatMap(zone => zone.models).find(item => item.id === id)!
+  async function boxes(on: boolean) {
+    const zone = ((await (await admin.request.get('/api/zones')).json()) as Zone[]).find(item => item.id === 'test')!
+    const result = await admin.request.patch('/api/zones/test', { data: { code: zone.code, name: zone.name, kind: zone.kind,
+      repairZone: zone.repairZone, position: zone.position, archived: zone.archived, boxes: on } })
+    expect(result.ok(), await result.text()).toBeTruthy()
+  }
+  const created = await tester.request.post('/api/counters', { data: { name: 'Монитор 32 ' + actor, mode: 'piece', target: null, zoneId: 'test' } })
+  const counter = (await created.json()) as Counter
+  async function tap() {
+    const state: CountState = await (await tester.request.get('/api/counters/' + counter.id)).json()
+    const result = await tester.request.post('/api/counters/' + counter.id + '/actions', { data: {
+      id: randomUUID(), batchId: state.batch.id, modeVersion: state.batch.modeVersion, kind: 'unit', tappedAt: Date.now(),
+    } })
+    expect(result.ok(), await result.text()).toBeTruthy()
+  }
+  const box = async () => {
+    const result = await page.request.post('/api/boxes', { data: { counter: counter.id } })
+    expect(result.status(), await result.text()).toBe(201)
+    return (await result.json()) as { id: string; quantity: number }
+  }
+
+  // Монитор уже в коробке: отменить его тап нельзя, иначе коробка считала бы то, чего нет.
+  await tap()
+  const fresh = (await (await tester.request.get('/api/counters/' + counter.id)).json()) as CountState
+  const packedBox = await box()
+  const undo = await tester.request.post('/api/counters/' + counter.id + '/undo', { data: { itemId: fresh.batch.lastItem } })
+  expect(undo.status(), await undo.text()).toBe(409)
+  // Весь монитор коробки оказался браком: пустая коробка не висит в очереди с кнопкой «Палет готов».
+  const defect = await admin.request.post('/api/items/' + fresh.batch.lastItem + '/defect', { data: { id: randomUUID(), subject: 'Экран', detail: 'Полоса' } })
+  expect(defect.ok(), await defect.text()).toBeTruthy()
+  expect((await model(counter.id)).boxIds).not.toContain(packedBox.id)
+
+  // Коробки: на палет идут только коробки из окна подтверждения, закрытая позже ждёт следующего палета.
+  await tap()
+  const first = await box()
+  const seen = await model(counter.id)
+  expect(seen).toMatchObject({ boxes: 1, boxed: 1, boxIds: [first.id] })
+  await tap(); await tap()
+  const late = await box()
+  const boxed = (data: object) => page.request.post('/api/pallets/boxed', { data: { counter: counter.id, ...data } })
+  expect((await boxed({ boxes: seen.boxIds, quantity: 2 })).status()).toBe(409)
+  const saved = await boxed({ boxes: seen.boxIds, quantity: seen.boxed })
+  expect(saved.status(), await saved.text()).toBe(201)
+  expect(await saved.json()).toMatchObject({ boxes: 1, quantity: 1 })
+  expect(await model(counter.id)).toMatchObject({ boxes: 1, boxed: 2, boxIds: [late.id] })
+  // Коробка уже на палете: ни отменить, ни поставить второй раз.
+  expect((await page.request.patch('/api/boxes/' + first.id, { data: { action: 'release' } })).status()).toBe(404)
+  expect((await boxed({ boxes: [first.id], quantity: 1 })).status()).toBe(409)
+
+  // Одновременно «Отменить коробку» и «Палет готов»: проходит ровно одно.
+  const [release, pallet] = await Promise.all([
+    page.request.patch('/api/boxes/' + late.id, { data: { action: 'release' } }),
+    boxed({ boxes: [late.id], quantity: 2 }),
+  ])
+  expect([release.ok(), pallet.ok()].filter(Boolean)).toHaveLength(1)
+  const after = await model(counter.id)
+  if (release.ok()) expect(after).toMatchObject({ waiting: 2, boxes: 0 })
+  else expect(after).toMatchObject({ waiting: 0, boxes: 0 })
+
+  // Коробка закрыта, потом администратор выключил «Сначала в коробки»: её всё равно можно отправить на палет.
+  if (!after.waiting) { await tap(); await tap() }
+  const stuck = await box()
+  await boxes(false)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Отчёты', exact: true }).click()
+  await page.getByRole('button', { name: 'Палеты', exact: true }).click()
+  const palletView = page.getByRole('region', { name: 'Палеты' })
+  await palletView.getByRole('button', { name: 'Собрать палет' }).click()
+  const card = palletView.getByRole('region', { name: 'Серая зона' }).getByRole('listitem').filter({ hasText: 'Монитор 32 ' + actor })
+  await card.getByRole('button', { name: 'Палет из коробок · 1 коробка' }).click()
+  let confirm = page.getByRole('dialog', { name: 'Палет готов?' })
+  await expect(confirm).toContainText(stuck.quantity + ' шт1 коробка')
+  await confirm.getByRole('button', { name: 'Да, палет готов' }).click({ timeout: 8000 })
+  await expect(palletView.getByRole('status')).toContainText('1 коробка, ' + stuck.quantity + ' шт')
+  await expect(card.getByRole('button', { name: /Палет из коробок/ })).toHaveCount(0)
+
+  // Россыпью: окно показало 1 шт, пока оно открыто, пришла ещё одна — на палет уходит только подтверждённая.
+  await tap()
+  // Очередь на экране обновляется сама раз в 8 секунд.
+  await expect(card.getByRole('button', { name: 'Палет готов' })).toBeEnabled({ timeout: 12_000 })
+  await card.getByRole('button', { name: 'Палет готов' }).click()
+  confirm = page.getByRole('dialog', { name: 'Палет готов?' })
+  await expect(confirm).toContainText('1 шт')
+  await tap()
+  await confirm.getByRole('button', { name: 'Да, палет готов' }).click({ timeout: 8000 })
+  await expect(palletView.getByRole('status')).toContainText('Монитор 32 ' + actor + ', 1 шт.')
+  expect((await model(counter.id)).waiting).toBe(1)
+  await boxes(true)
+  await tester.close()
+  await admin.close()
+})
+
+test('явка неизвестному — 404, на обеде массовый ввод закрыт', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  expect((await admin.request.patch('/api/attendance', { data: { day: '2026-12-08', memberId: 'нет-такого', present: true } })).status()).toBe(404)
+
+  await enroll(page.context(), admin.request, actor, 'operator', 'Сборщик')
+  const counter = (await (await page.request.post('/api/counters', { data: { name: 'Обед ' + actor, target: 10 } })).json()) as Counter
+  await shiftOn(page.request)
+  const shift = await (await page.request.get('/api/shift')).json()
+  expect((await page.request.post('/api/shift/actions', { data: { id: randomUUID(), kind: 'pause', expected: shift.version, tappedAt: Date.now() } })).ok()).toBeTruthy()
+  const state = (await (await page.request.get('/api/counters/' + counter.id)).json()) as CountState
+  const fill = await page.request.post('/api/counters/' + counter.id + '/fill', { data: {
+    id: randomUUID(), batchId: state.batch.id, modeVersion: state.batch.modeVersion, close: false, count: 1, defects: 0 } })
+  expect(fill.status(), await fill.text()).toBe(409)
+  await shiftOn(page.request)
+  expect((await page.request.post('/api/counters/' + counter.id + '/fill', { data: {
+    id: randomUUID(), batchId: state.batch.id, modeVersion: state.batch.modeVersion, close: false, count: 1, defects: 0 } })).ok()).toBeTruthy()
+  await admin.close()
+})
+
+test('одно название — один счётчик на позиции: при переименовании, списком и одновременно', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Сборщик')
+  const name = 'Ёлка ' + actor
+  const create = (data: object) => page.request.post('/api/counters', { data: { mode: 'piece', target: null, zoneId: 'test', ...data } })
+  const first = (await (await create({ name })).json()) as Counter
+  const second = (await (await create({ name: 'Другой ' + actor })).json()) as Counter
+  const rename = (counter: Counter, data: object) => page.request.patch('/api/counters/' + counter.id, { data: { name: counter.name, target: null, ...data } })
+  // Переименовать во «второй такой же» нельзя: ни на той же позиции, ни переносом на неё.
+  expect((await rename(second, { name: '  елка   ' + actor })).status()).toBe(409)
+  expect((await rename(second, { name: 'елка ' + actor, zoneId: 'grey' })).ok()).toBeTruthy()
+  expect((await rename(second, { name: 'елка ' + actor, zoneId: 'test' })).status()).toBe(409)
+  // Свой счётчик можно переименовать в то же название другим регистром.
+  expect((await rename(first, { name: 'ЁЛКА ' + actor })).ok()).toBeTruthy()
+
+  // Списком: «ё» и «е», регистр и пробелы — одно название.
+  const bulk = (names: string[]) => page.request.post('/api/counters/bulk', { data: { id: randomUUID(), names, mode: 'piece', target: null } })
+  expect((await bulk(['Ёж ' + actor, ' еж  ' + actor])).status()).toBe(400)
+  expect((await bulk(['Ёж ' + actor, 'Уж ' + actor])).status()).toBe(201)
+  expect((await bulk(['ЕЖ ' + actor, 'Барсук ' + actor])).status()).toBe(409)
+
+  // Одновременное создание одного и того же: второй получает уже созданный.
+  const results = await Promise.all([create({ name: 'Пара ' + actor }), create({ name: 'пара ' + actor })])
+  expect(results.map(result => result.status()).sort()).toEqual([200, 201])
+  await admin.close()
+})
+
 test('двое на одной позиции считают в один общий счётчик и каждый бракует и отменяет своё', async ({ page, browser }) => {
   const admin = await browser.newContext()
   const second = await browser.newContext()

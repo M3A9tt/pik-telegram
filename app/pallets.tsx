@@ -17,7 +17,7 @@ function boxWord(count: number) {
 type Data<T> = { entries: T[]; next: string | null }
 type SetData = Data<PalletSet> & { nextNumber: string; total?: number }
 type Contents = { info: Pallet; entries: PalletMember[] }
-type QueueModel = { id: string; name: string; waiting: number; boxes: number; boxed: number; useBoxes: boolean }
+type QueueModel = { id: string; name: string; waiting: number; boxes: number; boxed: number; boxIds: string[]; useBoxes: boolean }
 type QueueZone = { id: string; name: string; models: QueueModel[] }
 
 export function Pallets({ counters, initialCounter, startCreating, canCreate, onBack }: {
@@ -71,12 +71,11 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
     return () => { current = false }
   }, [activePallet, before, counter, creating, key])
 
-  async function packAll(model: QueueModel) {
+  // На палет уходит ровно то, что оператор подтвердил: те же записи, а не то, что успело добавиться за 5 секунд.
+  async function packAll(model: QueueModel, ids: string[]) {
     if (busy) return
     setBusy(true); setError(''); setNotice(''); setLastBox(undefined)
     try {
-      const { ids } = await api<{ ids: string[] }>('pallets/candidates/ids?' + new URLSearchParams({ counter: model.id }))
-      if (!ids.length) { setRevision(value => value + 1); return }
       const result = await api<{ id: string; number: string }>('pallets', 'POST', { counter: model.id, items: ids })
       setNotice(`Палет №${result.number} готов: ${model.name}, ${ids.length.toLocaleString('ru-RU')} шт.`)
     } catch (reason) { setError(message(reason)) }
@@ -84,13 +83,21 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
   }
   const [lastBox, setLastBox] = useState<string>()
   // «Палет готов» — с проверкой: окно с количеством, подтвердить можно только через 5 секунд.
-  const [confirm, setConfirm] = useState<{ model: QueueModel; left: number }>()
+  const [confirm, setConfirm] = useState<{ model: QueueModel; ids: string[]; left: number }>()
   useEffect(() => {
     if (!confirm || confirm.left <= 0) return
     const timer = window.setTimeout(() => setConfirm(value => value && { ...value, left: value.left - 1 }), 1000)
     return () => clearTimeout(timer)
   }, [confirm])
-  const askPallet = (model: QueueModel) => { setError(''); setConfirm({ model, left: 5 }) }
+  async function askPallet(model: QueueModel) {
+    if (busy) return
+    setError('')
+    if (model.useBoxes) { setConfirm({ model, ids: model.boxIds, left: 5 }); return }
+    try {
+      const { ids } = await api<{ ids: string[] }>('pallets/candidates/ids?' + new URLSearchParams({ counter: model.id }))
+      if (ids.length) setConfirm({ model, ids, left: 5 }); else setRevision(value => value + 1)
+    } catch (reason) { setError(message(reason)) }
+  }
   async function packBox(model: QueueModel) {
     if (busy) return
     setBusy(true); setError(''); setNotice(''); setLastBox(undefined)
@@ -108,11 +115,11 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
     catch (reason) { setError(message(reason)) }
     finally { setBusy(false); setRevision(value => value + 1) }
   }
-  async function palletBoxes(model: QueueModel) {
+  async function palletBoxes(model: QueueModel, boxes: string[]) {
     if (busy) return
     setBusy(true); setError(''); setNotice(''); setLastBox(undefined)
     try {
-      const pallet = await api<{ number: string; boxes: number; quantity: number }>('pallets/boxed', 'POST', { counter: model.id })
+      const pallet = await api<{ number: string; boxes: number; quantity: number }>('pallets/boxed', 'POST', { counter: model.id, boxes, quantity: model.boxed })
       setNotice(`Палет №${pallet.number} готов: ${model.name}, ${boxWord(pallet.boxes)}, ${pallet.quantity.toLocaleString('ru-RU')} шт.`)
     } catch (reason) { setError(message(reason)) }
     finally { setBusy(false); setRevision(value => value + 1) }
@@ -213,12 +220,15 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
           </dl>
           <button type="button" className="primary" disabled={busy || !model.waiting} onClick={() => void packBox(model)}>
             <Package size={20} aria-hidden /> Коробка готова</button>
-          {model.boxes > 0 && <button type="button" className="pallet-ready" disabled={busy} onClick={() => askPallet(model)}>
+          {model.boxes > 0 && <button type="button" className="pallet-ready" disabled={busy} onClick={() => void askPallet(model)}>
             Палет готов</button>}
         </> : <>
           <dl className="pallet-live"><div><dt>На палете сейчас</dt><dd>{model.waiting.toLocaleString('ru-RU')} шт</dd></div></dl>
-          <button type="button" className="primary" disabled={busy || !model.waiting} onClick={() => askPallet(model)}>
+          <button type="button" className="primary" disabled={busy || !model.waiting} onClick={() => void askPallet(model)}>
             <Package size={20} aria-hidden /> Палет готов</button>
+          {/* Коробки, закрытые до того, как администратор выключил «Сначала в коробки», не застревают. */}
+          {model.boxes > 0 && <button type="button" className="pallet-ready" disabled={busy} onClick={() => void askPallet({ ...model, useBoxes: true })}>
+            Палет из коробок · {boxWord(model.boxes)}</button>}
           {model.waiting > 0 && <button type="button" className="link-button" disabled={busy} onClick={() => {
             setCounter(model.id); setSelection(new Set()); setPages([]); setError(''); setNotice(''); setPicking(true)
           }}>Не все — выбрать по одному</button>}
@@ -290,11 +300,11 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
     </div>}
     {confirm && <Dialog title="Палет готов?" locked={busy} onClose={() => { if (!busy) setConfirm(undefined) }}>
       <p>Проверьте, что на палете столько же:</p>
-      <p className="pallet-confirm-count"><b>{(confirm.model.useBoxes ? confirm.model.boxed : Math.min(confirm.model.waiting, limit)).toLocaleString('ru-RU')} шт</b>
+      <p className="pallet-confirm-count"><b>{(confirm.model.useBoxes ? confirm.model.boxed : confirm.ids.length).toLocaleString('ru-RU')} шт</b>
         {confirm.model.useBoxes && <span>{boxWord(confirm.model.boxes)}</span>}<small>{confirm.model.name}</small></p>
       <button className="primary" type="button" disabled={busy || confirm.left > 0} onClick={() => {
-        const model = confirm.model; setConfirm(undefined)
-        void (model.useBoxes ? palletBoxes(model) : packAll(model))
+        const { model, ids } = confirm; setConfirm(undefined)
+        void (model.useBoxes ? palletBoxes(model, ids) : packAll(model, ids))
       }}>{confirm.left > 0 ? `Проверьте количество · ${confirm.left}` : 'Да, палет готов'}</button>
       <button className="secondary" type="button" disabled={busy} onClick={() => setConfirm(undefined)}>Нет, вернуться</button>
     </Dialog>}

@@ -240,6 +240,10 @@ export async function undoTap(db: PoolClient, counterId: string, actor: Member, 
   const linked = await db.query(`SELECT 1 FROM events WHERE item_id=$1 AND kind='defect' UNION ALL SELECT 1 FROM item_serial_edits WHERE item_id=$1
     UNION ALL SELECT 1 FROM count_correction_entries WHERE source_id=$1 LIMIT 1`, [itemId])
   if (linked.rowCount) throw new HttpError(409, 'К тапу уже привязан брак или правка. Исправьте через правку подсчёта.')
+  // Монитор уже упаковали: отмена оставила бы в коробке или на палете то, чего нет в подсчёте.
+  const packed = await db.query(`SELECT 1 FROM box_items WHERE item_id=$1 AND released_at IS NULL
+    UNION ALL SELECT 1 FROM pallet_items WHERE item_id=$1 AND released_at IS NULL LIMIT 1`, [itemId])
+  if (packed.rowCount) throw new HttpError(409, 'Этот монитор уже в коробке или на палете. Исправьте через правку подсчёта.')
   await db.query('INSERT INTO undone_taps (id, actor, batch_id, serial, tapped_at) VALUES ($1,$2,$3,$4,$5)',
     [itemId, actor.id, tap.batch_id, tap.serial, tap.tapped_at])
   await db.query('DELETE FROM events WHERE id=$1', [itemId])

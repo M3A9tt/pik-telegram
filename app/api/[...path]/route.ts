@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { session, sessionToken, setSession, telegramIdentity } from '../../../lib/auth'
-import { createCounters, fillBatches, joinCounter, once, sameCounter } from '../../../lib/bulk'
+import { counterKey, createCounters, fillBatches, joinCounter, once, sameCounter } from '../../../lib/bulk'
 import { correctCount, countHistory } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, recordUnits, transaction, undoTap } from '../../../lib/db'
 import { defectSuggestions } from '../../../lib/defect-suggestions'
@@ -390,8 +390,10 @@ async function handle(request: NextRequest, context: Context) {
       return json(await transaction(async client => releaseBox(client, allow(await member(client, identity.id, true), 'operator'), box)))
     }
     if (route === 'pallets/boxed' && method === 'POST') {
-      const { counter } = z.object({ counter: id }).parse(await body(request))
-      return json(await transaction(async client => palletFromBoxes(client, allow(await member(client, identity.id, true), 'operator'), counter)), 201)
+      // Коробки и количество — ровно то, что оператор подтвердил в окне «Палет готов?».
+      const { counter, boxes, quantity } = z.object({ counter: id, boxes: z.array(id).min(1).max(500), quantity: z.number().int().min(0) }).parse(await body(request))
+      return json(await transaction(async client =>
+        palletFromBoxes(client, allow(await member(client, identity.id, true), 'operator'), counter, boxes, quantity)), 201)
     }
     if (route === 'pallets/candidates/ids' && method === 'GET') {
       allow(user, 'operator')
@@ -736,7 +738,7 @@ async function handle(request: NextRequest, context: Context) {
     if (route === 'counters/bulk' && method === 'POST') {
       const input = z.object({ id, names: z.array(text).min(2).max(25), mode, target: target.nullable(), scanReminder: z.boolean().optional() }).parse(await body(request))
       if ((input.mode === 'batch') !== (input.target !== null)) throw new HttpError(400, 'Проверьте тип и норму подсчёта.')
-      if (new Set(input.names.map(name => name.toLowerCase())).size !== input.names.length) {
+      if (new Set(input.names.map(counterKey)).size !== input.names.length) {
         throw new HttpError(400, 'Укажите разные названия счётчиков.')
       }
       return json(await transaction(async client => {
@@ -772,7 +774,7 @@ async function handle(request: NextRequest, context: Context) {
       return json(await transaction(async client => {
         const editor = allow(await member(client, identity.id, true), 'operator')
         const current = (await client.query(
-          'SELECT target FROM counters WHERE id=$1 AND ($2::boolean OR owner_id=$3) FOR UPDATE',
+          'SELECT target,zone_id FROM counters WHERE id=$1 AND ($2::boolean OR owner_id=$3) FOR UPDATE',
           [counter, manager(editor.role), editor.id],
         )).rows[0]
         if (!current) throw new HttpError(404, 'Счётчик не найден.')
@@ -780,6 +782,10 @@ async function handle(request: NextRequest, context: Context) {
           throw new HttpError(409, 'Для другого режима создайте отдельный счётчик.')
         }
         if (input.zoneId) await knownZone(client, input.zoneId)
+        // То же правило, что при создании: одно название — один счётчик на позиции.
+        if (await sameCounter(client, input.name, input.zoneId === undefined ? current.zone_id : input.zoneId, counter)) {
+          throw new HttpError(409, `Счётчик «${input.name}» уже есть на этой позиции.`)
+        }
         return (await client.query(`UPDATE counters SET name=$2,target=$3,scan_reminder=COALESCE($4,scan_reminder),
           zone_id=CASE WHEN $5::boolean THEN $6 ELSE zone_id END, final_product=COALESCE($7,final_product) WHERE id=$1 RETURNING *`,
           [counter, input.name, input.target, input.scanReminder, input.zoneId !== undefined, input.zoneId ?? null, input.finalProduct ?? null])).rows[0]

@@ -21,12 +21,17 @@ export async function once<T>(db: PoolClient, actor: string, id: string, kind: '
 
 /** Одно название — один счётчик на позиции: регистр, «ё» и лишние пробелы не различаем. */
 export const counterKeySql = (column: string) => `regexp_replace(replace(lower(btrim(${column})),'ё','е'),'\\s+',' ','g')`
+/** То же правило для проверки списка названий до запроса в базу. */
+export const counterKey = (name: string) => name.trim().toLowerCase().replaceAll('ё', 'е').replace(/\s+/g, ' ')
 
 /**
  * Такой же счётчик на той же позиции (или тоже без позиции). Второй не создаём: двое на одной позиции
  * считают в один общий, каждый пик и так записан на того, кто нажал.
  */
-export async function sameCounter(db: PoolClient, name: string, zoneId: string | null) {
+export async function sameCounter(db: PoolClient, name: string, zoneId: string | null, except?: string) {
+  // Проверка и создание (или переименование) — в одной транзакции под общей блокировкой названий,
+  // иначе два одновременных запроса оба не увидят друг друга и создадут дубль.
+  await db.query('SELECT pg_advisory_xact_lock(741060121)')
   return (await db.query<Counter & { people: string[] }>(`
     SELECT c.*, ARRAY(
       SELECT m.name FROM events e JOIN batches b ON b.id=e.batch_id JOIN members m ON m.id=e.actor
@@ -35,7 +40,8 @@ export async function sameCounter(db: PoolClient, name: string, zoneId: string |
     ) AS people
     FROM counters c
     WHERE c.zone_id IS NOT DISTINCT FROM $2 AND ${counterKeySql('c.name')} = ${counterKeySql('$1')}
-    ORDER BY c.owner_id IS NULL DESC, c.id LIMIT 1`, [name, zoneId])).rows[0]
+      AND ($3::uuid IS NULL OR c.id<>$3)
+    ORDER BY c.owner_id IS NULL DESC, c.id LIMIT 1`, [name, zoneId, except ?? null])).rows[0]
 }
 
 /** «Считать вместе»: личный счётчик другого человека становится общим (настраивает его мастер). */
@@ -75,12 +81,9 @@ export async function fillBatches(db: PoolClient, actor: Member, counterId: stri
   if (batch.target === null || counter.target === null) throw new HttpError(409, 'Массовый ввод доступен для подсчёта по партиям.')
   const shift = (await db.query<{ id: string }>(`
     SELECT s.id FROM shifts s WHERE s.actor=$1 AND s.ended_at IS NULL
-      AND (NOT $2::boolean OR NOT EXISTS (
-        SELECT FROM shift_breaks b WHERE b.shift_id=s.id AND b.ended_at IS NULL
-      ))`, [actor.id, input.close])).rows[0]
-  if (!shift) {
-    throw new HttpError(409, input.close ? 'Начните или продолжите смену перед закрытием партий.' : 'Начните смену перед заполнением партии.')
-  }
+      AND NOT EXISTS (SELECT FROM shift_breaks b WHERE b.shift_id=s.id AND b.ended_at IS NULL)`, [actor.id])).rows[0]
+  // На обеде штуки не добавляются ни «+1», ни массовым вводом.
+  if (!shift) throw new HttpError(409, 'Начните или продолжите смену перед массовым вводом.')
   const count = input.close ? input.count : 1
   const remaining = Math.max(0, batch.target - batch.good - batch.defects)
   if (counter.scan_reminder && (remaining > 0 || count > 1)) {
