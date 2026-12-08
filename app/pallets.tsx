@@ -161,6 +161,14 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
   const next = loaded?.sets?.next ?? loaded?.pallets?.next
   const heading = creating ? 'Собрать палет' + (loaded?.sets?.nextNumber ? ' №' + loaded.sets.nextNumber : '') : loaded?.contents ? 'Палет №' + loaded.contents.info.number : 'Палеты'
   const quick = creating && !picking && Boolean(queue?.some(zone => zone.models.length))
+  // Счётчики на экране растут сами: мониторы с теста приходят, пока упаковщик работает.
+  useEffect(() => {
+    if (!quick) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void api<{ zones: QueueZone[] }>('pallets/queue').then(result => setQueue(result.zones)).catch(() => {})
+    }, 8000)
+    return () => clearInterval(timer)
+  }, [quick])
   return <section className="serial-register pallets-view" aria-label="Палеты">
     <header className="serial-register-heading">
       <button type="button" className="serial-back" disabled={busy} onClick={() => {
@@ -188,15 +196,21 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
     {quick && queue?.filter(zone => zone.models.length).map(zone => <section className="pallet-quick" key={zone.id} aria-label={zone.name}>
       <h2>{zone.name}</h2>
       <ul>{zone.models.map(model => <li key={model.id} className="card">
-        <span className="pallet-quick-name"><b>{model.name}</b><small>{model.waiting ? `ждут ${model.waiting.toLocaleString('ru-RU')} шт` : 'новых нет'}</small></span>
+        <span className="pallet-quick-name"><b>{model.name}</b></span>
         {model.useBoxes ? <>
+          {/* Живые счётчики: сколько сейчас в открытой коробке и на собираемом палете. Считает приложение, а не человек. */}
+          <dl className="pallet-live">
+            <div><dt>В коробке сейчас</dt><dd>{model.waiting.toLocaleString('ru-RU')} шт</dd></div>
+            <div><dt>На палете сейчас</dt><dd>{model.boxed.toLocaleString('ru-RU')} шт<small>{boxWord(model.boxes)}</small></dd></div>
+          </dl>
           <button type="button" className="primary" disabled={busy || !model.waiting} onClick={() => void packBox(model)}>
-            <Package size={20} aria-hidden /> Коробка готова{model.waiting ? ' · ' + Math.min(model.waiting, limit).toLocaleString('ru-RU') + ' шт' : ''}</button>
+            <Package size={20} aria-hidden /> Коробка готова</button>
           {model.boxes > 0 && <button type="button" className="pallet-ready" disabled={busy} onClick={() => void palletBoxes(model)}>
-            Палет готов · {boxWord(model.boxes)}, {model.boxed.toLocaleString('ru-RU')} шт</button>}
+            Палет готов</button>}
         </> : <>
+          <dl className="pallet-live"><div><dt>На палете сейчас</dt><dd>{model.waiting.toLocaleString('ru-RU')} шт</dd></div></dl>
           <button type="button" className="primary" disabled={busy || !model.waiting} onClick={() => void packAll(model)}>
-            <Package size={20} aria-hidden /> Палет готов{model.waiting ? ' · ' + Math.min(model.waiting, limit).toLocaleString('ru-RU') + ' шт' : ''}</button>
+            <Package size={20} aria-hidden /> Палет готов</button>
           {model.waiting > 0 && <button type="button" className="link-button" disabled={busy} onClick={() => {
             setCounter(model.id); setSelection(new Set()); setPages([]); setError(''); setNotice(''); setPicking(true)
           }}>Не все — выбрать по одному</button>}

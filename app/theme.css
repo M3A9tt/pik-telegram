@@ -1020,6 +1020,11 @@ label .select-trigger { margin-top: 2px; }
 .pallet-quick-name small { color: var(--muted); font-size: .95rem; }
 .pallet-quick .primary { min-height: 56px; font-size: 1.05rem; display: inline-flex; gap: 8px; align-items: center; justify-content: center; }
 .pallet-quick .link-button { justify-self: start; }
+.pallet-live { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+.pallet-live div { background: var(--surface-2); border-radius: 10px; padding: 8px 10px; }
+.pallet-live dt { font-size: .78rem; color: var(--muted); }
+.pallet-live dd { margin: 2px 0 0; font-family: var(--font-display); font-weight: 700; font-size: 1.35rem; color: var(--ink); }
+.pallet-live dd small { display: block; font-family: var(--font-sans); font-weight: 500; font-size: .8rem; color: var(--muted); }
 .pallet-quick .pallet-ready { min-height: 52px; font-size: 1rem; font-weight: 700; border-radius: 12px; background: var(--ink); color: var(--bg); border: 0; }
 .andon-grey-wait { font-size: .82rem; color: var(--muted); } .andon-grey-wait b { color: var(--ink); }
 /* Общий счётчик: моё и всего за смену маленькой таблицей. */
