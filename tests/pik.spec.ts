@@ -1584,6 +1584,11 @@ test('старый брак редактируется по номеру с ис
   await page.getByLabel('Номер брака').fill(first.code)
   await page.getByRole('button', { name: 'Найти брак' }).click()
   await expect(page.getByLabel('Результат поиска')).toContainText(newCode)
+  const bySerial: DefectReport[] = await (await viewer.request.get('/api/defects?serial=0000001')).json()
+  expect(bySerial).toEqual(expect.arrayContaining([expect.objectContaining({ code: newCode, serial: '0000001' })]))
+  await page.getByLabel('Серийник или номер брака').fill('0000001')
+  await page.getByRole('button', { name: 'Найти брак' }).click()
+  await expect(page.getByLabel('Результат поиска').getByText('№ ' + newCode, { exact: true })).toBeVisible()
   const totals: Summary = await (await page.request.get(summaryPath)).json()
   expect([totals.good, totals.defects, totals.total]).toEqual([original.good, original.defects, original.total])
   const large = await page.request.patch('/api/batches/' + state.batch.id, { data: {
@@ -2038,6 +2043,11 @@ test('поздний брак по серийному номеру возвра�
   const summaryPath='/api/summary?detail=defects&counter='+first.id
   const before: Summary = await (await page.request.get(summaryPath)).json()
   expect([before.good,before.defects,before.total]).toEqual([0,1,1])
+  // Брак находится по серийнику изделия — полному и по последним 7 цифрам; годная штука с тем же номером на другой позиции не попадает.
+  for (const query of [serial, serial.slice(-7)]) {
+    const found: DefectReport[] = await (await operator.request.get('/api/defects?serial='+query)).json()
+    expect(found.map(item=>[item.code,item.serial])).toEqual([[before.defectReports[0].code,serial]])
+  }
   const workflow='/api/defects/'+encodeURIComponent(before.defectReports[0].code)+'/workflow'
   const outdated = await operator.request.post(workflow, { data: { id: randomUUID(), revision: 0, status: 'inspection' } })
   expect(outdated.status()).toBe(409)

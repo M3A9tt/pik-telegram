@@ -10,7 +10,7 @@ import { defectSuggestions } from '../../../lib/defect-suggestions'
 import { editItemSerial } from '../../../lib/item-serials'
 import { createBox, createPallet, listPallets, palletFromBoxes, palletQueue, releaseBox, palletCandidateIds, palletCandidates, palletContents, releasePallet } from '../../../lib/pallets'
 import { changeRegister, serialRegister } from '../../../lib/serial-register'
-import { editDefect, findDefect, swapDefectNumbers } from '../../../lib/defects'
+import { editDefect, findDefect, findDefectsBySerial, swapDefectNumbers } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
 import { reportLateDefect, searchItems, transitionRepair } from '../../../lib/repair'
 import { ensureRepairSchema } from '../../../lib/repair-readiness'
@@ -491,6 +491,11 @@ async function handle(request: NextRequest, context: Context) {
         const editor = allow(await member(client, identity.id, true), 'admin')
         return swapDefectNumbers(client, editor, first, second)
       }))
+    }
+
+    if (route === 'defects' && method === 'GET') {
+      const { serial } = z.object({ serial: serialValue }).parse(Object.fromEntries(request.nextUrl.searchParams))
+      return json(await findDefectsBySerial(user, serial))
     }
 
     if (path[0] === 'defects' && path.length === 2) {
