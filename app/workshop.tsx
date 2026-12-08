@@ -72,7 +72,7 @@ function cumulative(values: number[], x: number) {
 type PersonState = 'help' | 'quiet' | 'long-break' | 'no-shift' | 'work' | 'break' | 'off' | 'absent' | 'unknown'
 type Person = {
   id: string; name: string; job: string; zone?: Zone; state: PersonState; status: string
-  good: number; defects: number; quietMin?: number; breakMin?: number; nudge?: Nudge; working: boolean; self?: boolean
+  good: number; defects: number; items: NonNullable<Report['people'][number]['items']>; quietMin?: number; breakMin?: number; nudge?: Nudge; working: boolean; self?: boolean
 }
 const stateTone: Record<PersonState, Tone> = {
   help: 'alarm', quiet: 'alarm', 'long-break': 'warn', 'no-shift': 'warn', work: 'run', break: 'rest', off: 'off', absent: 'off', unknown: 'off',
@@ -102,7 +102,7 @@ function buildPeople(report: Report, rows: AttendanceRow[] | undefined, zones: Z
     const person: Person = {
       id, name: shift?.name ?? made?.name ?? row?.name ?? '—', job: shift?.job ?? made?.job ?? row?.job ?? '', zone,
       state: 'off', status: '', good: (made?.good ?? 0) + (made?.setsGood ?? 0), defects: (made?.defects ?? 0) + (made?.setsDefects ?? 0),
-      nudge, working: false,
+      items: made?.items ?? [], nudge, working: false,
     }
     if (!live) { person.status = person.job; return person }
     if (shift?.onBreakSince) {
@@ -293,8 +293,10 @@ function PersonDay({ person, onOpenProfile, onOpenDefects }: {
   </div>
 }
 
-function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpenDefects }: {
+function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpenDefects, items }: {
   person: Person; now: number; onCall?: (person: Person) => void; showZone?: boolean
+  /** Что человек сделал на этой позиции — по изделиям. */
+  items?: { id: string; name: string; good: number; defects: number }[]
   onOpenProfile?: (id: string) => void; onOpenDefects?: (people?: string[]) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -306,13 +308,15 @@ function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpen
       <span className="person-name"><b>{person.name}</b>{showZone && <ZoneCode zone={person.zone} small />}</span>
       <small>{person.status}{note && <span className={'person-nudge nudge-' + note.tone}>{note.text}</span>}</small>
     </span>
-    {(person.good > 0 || person.defects > 0) && <span className="person-out"><b>{number(person.good)}</b><small className="person-good">{plural(person.good, 'годная', 'годных', 'годных')}</small>
+    {(person.good > 0 || person.defects > 0) && items?.length !== 1 && <span className="person-out"><b>{number(person.good)}</b><small className="person-good">{plural(person.good, 'годная', 'годных', 'годных')}</small>
       {person.defects > 0 && <DefectChip count={person.defects} />}</span>}
   </>
   return <li className={'person tone-' + stateTone[person.state] + (open ? ' open' : '')}>
     {expandable ? <button type="button" className="person-head" aria-expanded={open} onClick={() => setOpen(!open)}>{main}</button> : main}
     {onCall && !person.self && person.state !== 'absent' && <button type="button" className={'icon-button person-call' + (attention(person) ? ' urgent' : '')} aria-label={`Позвать: ${person.name}`}
       onClick={() => onCall(person)}><BellRing size={18} /></button>}
+    {items && items.length > 0 && <ul className="person-items">{items.map(item => <li key={item.id}><span>{item.name}</span>
+      <b>{number(item.good)}</b>{item.defects > 0 ? <DefectChip count={item.defects} /> : <span />}</li>)}</ul>}
     {open && <PersonDay person={person} onOpenProfile={onOpenProfile} onOpenDefects={onOpenDefects} />}
   </li>
 }
@@ -349,7 +353,9 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
       <b>{number(item.good + item.setsGood)}</b>{item.defects + item.setsDefects > 0 ? <DefectChip count={item.defects + item.setsDefects} /> : <span />}</li>)}</ul>}
     {open && <div className="andon-detail">
       {intake && !own.size && <p>Нет счётчиков приёмки: создайте счётчик на позиции «Шлюз».</p>}
-      {people.length ? <ul className="people-list">{people.map(person => <PersonRow key={person.id} person={person} now={now} onCall={onCall} showZone={false} />)}</ul>
+      {people.length ? <ul className="people-list">{people.map(person => <PersonRow key={person.id} person={person} now={now} onCall={onCall} showZone={false}
+        items={person.items.filter(item => own.has(item.id)).map(item => ({ id: item.id, name: counters.find(counter => counter.id === item.id)?.name ?? '—',
+          good: item.good + item.setsGood, defects: item.defects + item.setsDefects })).filter(item => item.good + item.defects > 0)} />)}</ul>
         : <p>{live ? 'Сейчас на позиции никого нет.' : 'Кто стоял на позиции, видно только за сегодня.'}</p>}
       {onCallAll && working.length > 1 && <button type="button" className="secondary andon-call-all" onClick={() => onCallAll(working)}>
         <BellRing size={17} /> Спросить всех на позиции</button>}
