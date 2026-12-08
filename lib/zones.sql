@@ -33,3 +33,12 @@ CREATE TABLE IF NOT EXISTS shift_zones (
   PRIMARY KEY (shift_id, started_at)
 );
 CREATE INDEX IF NOT EXISTS counters_zone ON counters(zone_id);
+
+-- Путь до палета: годные со счётчиков позиции сразу ждут палета на позиции pallet_zone (например, Тест → Серая зона).
+-- Настраивает администратор. Значение по умолчанию ставится один раз — когда колонки ещё нет; потом правки не перетираются.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM information_schema.columns WHERE table_name='zones' AND column_name='pallet_zone') THEN
+    ALTER TABLE zones ADD COLUMN pallet_zone text REFERENCES zones(id);
+    UPDATE zones SET pallet_zone='grey' WHERE kind='test' AND EXISTS (SELECT FROM zones g WHERE g.id='grey');
+  END IF;
+END $$;

@@ -10,8 +10,8 @@ export const statusJoins = `
 `
 export const good = "(fix.defects + (d.id IS NOT NULL)::int <= 0 OR w.status='good')"
 
-/** Счётчики позиций «Тест»: их годные изделия сразу идут в серую зону и ждут палета. */
-export const testCountersSql = `SELECT c.id FROM counters c JOIN zones z ON z.id=c.zone_id WHERE z.kind='test' AND NOT z.archived`
+/** Счётчики позиций, у которых настроен путь до палета («Годные идут на палет в…»): их годные сразу ждут палета. */
+export const palletSourceSql = `SELECT c.id FROM counters c JOIN zones z ON z.id=c.zone_id WHERE z.pallet_zone IS NOT NULL AND NOT z.archived`
 
 /** Годные изделия, которые ещё не в палете. */
 export const freeGoodSql = `
@@ -22,10 +22,10 @@ export const freeGoodSql = `
     AND NOT EXISTS (SELECT FROM pallet_items pi WHERE pi.item_id=e.id AND pi.released_at IS NULL)
 `
 
-// Своё оператор пакует сам; мониторы с теста пакует любой — в серой зоне работают другие люди.
+// Своё оператор пакует сам; изделия с позиций, где настроен путь до палета, пакует любой — палет собирают другие люди.
 export const palletCandidateSql = (counter: string, admin: string, viewer: string) => `
   ${freeGoodSql}
     AND b.counter_id=${counter}
-    AND (${admin}::boolean OR e.actor=${viewer} OR b.counter_id IN (${testCountersSql}))
+    AND (${admin}::boolean OR e.actor=${viewer} OR b.counter_id IN (${palletSourceSql}))
 `
 

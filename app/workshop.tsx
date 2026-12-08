@@ -323,8 +323,8 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
   onOpenPallets?: () => void
 }) {
   const [open, setOpen] = useState(false)
-  // Серая зона: сюда сразу приходят годные с теста, здесь их кладут на палеты.
-  const grey = zone.kind === 'packing' && report.grey?.models ? report.grey : undefined
+  // Позиция, где собирают палет (по настройке позиций): сюда сразу приходят годные, здесь их кладут на палеты.
+  const grey = report.pallet?.zones.find(item => item.id === zone.id)
   const value = (stats ? stats.good + stats.setsGood : 0) + (grey?.palletized ?? 0)
   const intake = zone.kind === 'intake'
   const own = new Set(counters.filter(counter => counter.zone_id === zone.id).map(counter => counter.id))
@@ -332,6 +332,7 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
   const made = report.counters.filter(item => own.has(item.id) && item.good + item.setsGood + item.defects + item.setsDefects > 0)
     .sort((a, b) => b.good + b.setsGood - a.good - a.setsGood)
   const working = people.filter(person => person.working || person.state === 'quiet')
+  const sources = useZones()?.filter(item => item.palletZone === zone.id && !item.archived) ?? []
   return <article className={'andon-row tone-' + lamp.tone + (open ? ' open' : '')} aria-label={zone.name}>
     <button type="button" className="andon-head" aria-expanded={open} onClick={() => setOpen(!open)}>
       <Lamp tone={lamp.tone} />
@@ -353,7 +354,7 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
       <b>{number(item.good + item.setsGood)}</b>{item.defects + item.setsDefects > 0 ? <DefectChip count={item.defects + item.setsDefects} /> : <span />}</li>)}</ul>}
     {open && <div className="andon-detail">
       {intake && !own.size && <p>Нет счётчиков приёмки: создайте счётчик на позиции «Шлюз».</p>}
-      {grey && <p>Годные с теста сразу попадают сюда. Сейчас ждут палета: {number(grey.waiting)}.</p>}
+      {grey && <p>Годные с {sources.map(item => `«${item.name}»`).join(', ') || 'других позиций'} сразу попадают сюда. Сейчас ждут палета: {number(grey.waiting)}.</p>}
       {grey && onOpenPallets && <button type="button" className="secondary" onClick={onOpenPallets}>Собрать палет</button>}
       {people.length ? <ul className="people-list">{people.map(person => <PersonRow key={person.id} person={person} now={now} onCall={onCall} showZone={false} />)}</ul>
         : <p>{live ? 'Сейчас на позиции никого нет.' : 'Кто стоял на позиции, видно только за сегодня.'}</p>}
@@ -630,6 +631,8 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
   const heroMade = byFinal ? made : heroReady + allDefects
   const hourRange: [number, number] = [Math.max(0, Math.floor(chartFrom)), Math.min(24, Math.ceil(chartTo))]
   const shown = people.filter(filters.find(item => item.key === filter)!.test)
+  const palletZones = (data.pallet?.zones ?? []).map(item => all.find(zone => zone.id === item.id)).filter(Boolean)
+  const palletWhere = palletZones.length === 1 ? 'в зоне «' + palletZones[0]!.name + '»' : 'сейчас'
   const periodWord = period === 'today' ? 'сегодня' : period === 'yesterday' ? 'вчера' : 'за 7 дней'
 
   return <section className="workshop">
@@ -651,8 +654,8 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
         {Boolean(totals.setsGood || totals.setsDefects) && <div><dt>Комплекты</dt><dd>{number(totals.setsGood)}<small>брак {totals.setsDefects}</small></dd></div>}
         {live && <div><dt>На смене</dt><dd>{onShift.length}{present !== undefined && <small>из {present}</small>}</dd></div>}
         {live && <div><dt>На обеде</dt><dd>{resting.length}{resting.some(person => person.state === 'long-break') && <small>есть дольше {LONG_BREAK_MIN} мин</small>}</dd></div>}
-        {data.grey && data.grey.models > 0 && <div><dt>Ждут палета</dt><dd>{number(data.grey.waiting)}<small>в серой зоне</small></dd></div>}
-        {data.grey && data.grey.models > 0 && <div><dt>На палетах</dt><dd>{number(data.grey.palletized)}<small>{periodWord}</small></dd></div>}
+        {data.pallet && data.pallet.zones.length > 0 && <div><dt>Ждут палета</dt><dd>{number(data.pallet.waiting)}<small>{palletWhere}</small></dd></div>}
+        {data.pallet && data.pallet.zones.length > 0 && <div><dt>На палетах</dt><dd>{number(data.pallet.palletized)}<small>{periodWord}</small></dd></div>}
         {(!live || totals.closed > 0) && <div><dt>Партий</dt><dd>{number(totals.closed)}</dd></div>}
       </dl>
     </section>

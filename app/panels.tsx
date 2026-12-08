@@ -809,7 +809,7 @@ export function Team({ user, onOpenProfile, onRequests }: {
     </>}
 
     {view === 'settings' && <div className="list team-settings">
-      <SettingsEntry icon={<MapPin size={21} />} title="Позиции цеха" text="Участки и куда уходит брак" onClick={() => setView('zones')} />
+      <SettingsEntry icon={<MapPin size={21} />} title="Позиции цеха" text="Участки, куда уходит брак и где собирают палет" onClick={() => setView('zones')} />
       <SettingsEntry icon={<Clock size={21} />} title="Рабочий день"
         text={schedule ? `${schedule.starts}–${schedule.ends}${schedule.lunchStarts ? ` · обед ${schedule.lunchStarts}–${schedule.lunchEnds}` : ''}` : 'Начало, конец и обед'}
         onClick={() => setView('schedule')} />

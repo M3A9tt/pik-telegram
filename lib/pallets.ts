@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg'
 import { HttpError, nextPalletNumberSql } from './db'
-import { freeGoodSql, good, palletCandidateSql, statusJoins, testCountersSql } from './pallet-queries'
+import { freeGoodSql, good, palletCandidateSql, statusJoins, palletSourceSql } from './pallet-queries'
 import type { Member, Pallet, PalletMember, PalletSet } from './types'
 import { manager } from './types'
 
@@ -22,16 +22,21 @@ export async function palletCandidates(db: DB, viewer: Member, counter: string, 
   return { entries: rows.slice(0,30), next: rows.length>30 ? rows[29].recordNumber : null, nextNumber: await nextPalletNumber(db), total }
 }
 
-/** Серая зона: годные с теста, которые ещё не на палете, по моделям (счётчикам). */
-export async function greyZone(db: DB) {
-  const { rows } = await db.query<{ id: string; name: string; waiting: number }>(`
-    SELECT c.id, c.name, coalesce(w.waiting,0)::int AS waiting
-    FROM counters c LEFT JOIN (SELECT b.counter_id, count(*) AS waiting ${freeGoodSql} AND b.counter_id IN (${testCountersSql})
+/** Очередь палета по позициям, где его собирают: какие модели (счётчики) и сколько годных ждёт. Путь задаёт администратор у позиций. */
+export async function palletQueue(db: DB) {
+  const { rows } = await db.query<{ zone: string; zoneName: string; id: string; name: string; waiting: number }>(`
+    SELECT dest.id AS zone, dest.name AS "zoneName", c.id, c.name, coalesce(w.waiting,0)::int AS waiting
+    FROM counters c JOIN zones src ON src.id=c.zone_id AND NOT src.archived JOIN zones dest ON dest.id=src.pallet_zone
+    LEFT JOIN (SELECT b.counter_id, count(*) AS waiting ${freeGoodSql} AND b.counter_id IN (${palletSourceSql})
       GROUP BY b.counter_id) w ON w.counter_id=c.id
-    WHERE c.id IN (${testCountersSql})
-    ORDER BY coalesce(w.waiting,0) DESC, c.name, c.id
+    ORDER BY dest.position, dest.id, coalesce(w.waiting,0) DESC, c.name, c.id
   `)
-  return { models: rows }
+  const zones: { id: string; name: string; models: { id: string; name: string; waiting: number }[] }[] = []
+  for (const row of rows) {
+    if (zones.at(-1)?.id !== row.zone) zones.push({ id: row.zone, name: row.zoneName, models: [] })
+    zones.at(-1)!.models.push({ id: row.id, name: row.name, waiting: row.waiting })
+  }
+  return { zones }
 }
 
 /** Все свободные годные записи счётчика (или одной партии) одним действием — до 500, старые первыми. */

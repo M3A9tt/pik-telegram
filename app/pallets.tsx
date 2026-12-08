@@ -13,7 +13,7 @@ const limit = 500
 type Data<T> = { entries: T[]; next: string | null }
 type SetData = Data<PalletSet> & { nextNumber: string; total?: number }
 type Contents = { info: Pallet; entries: PalletMember[] }
-type GreyModel = { id: string; name: string; waiting: number }
+type QueueZone = { id: string; name: string; models: { id: string; name: string; waiting: number }[] }
 
 export function Pallets({ counters, initialCounter, startCreating, canCreate, onBack }: {
   counters: Counter[]; initialCounter?: string; startCreating: boolean; canCreate: boolean; onBack: () => void
@@ -24,8 +24,8 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
   const [creating, setCreating] = useState(startCreating && canCreate)
   const [counter, setCounter] = useState(startCreating
     ? available.find(item => item.id===initialCounter)?.id ?? '' : '')
-  // Серая зона: годные мониторы с теста сразу ждут палета. Без выбранного счётчика начинаем с модели, где ждут больше всего.
-  const [grey, setGrey] = useState<GreyModel[]>()
+  // Очередь палета: годные с позиций, где настроен путь до палета. Без выбранного счётчика начинаем с модели, где ждут больше всего.
+  const [queue, setQueue] = useState<QueueZone[]>()
   const [pages, setPages] = useState<string[]>([])
   const [selection, setSelection] = useState<Set<string>>(new Set())
   const [activePallet, setActivePallet] = useState<string>()
@@ -38,10 +38,11 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
   useEffect(() => {
     if (!creating) return
     let current = true
-    void api<{ models: GreyModel[] }>('pallets/grey').then(result => {
+    void api<{ zones: QueueZone[] }>('pallets/queue').then(result => {
       if (!current) return
-      setGrey(result.models)
-      setCounter(value => value || result.models.find(model => model.waiting > 0)?.id || firstCounter)
+      setQueue(result.zones)
+      const models = result.zones.flatMap(zone => zone.models).sort((a, b) => b.waiting - a.waiting)
+      setCounter(value => value || models.find(model => model.waiting > 0)?.id || firstCounter)
     }, () => { if (current) setCounter(value => value || firstCounter) })
     return () => { current = false }
   }, [creating, firstCounter, revision])
@@ -136,15 +137,15 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
     {error && !releasing && <p className="form-error" role="alert">{error}</p>}
     {loaded?.error && <p className="form-error" role="alert">{loaded.error}</p>}
     {!loaded && !(creating && !counter) && <p>Загружаем…</p>}
-    {creating && grey && grey.length > 0 && <section className="grey-zone" aria-label="Серая зона">
-      <h2>Серая зона · ждут палета</h2>
-      <div className="grey-models" role="group" aria-label="Модели с теста">
-        {grey.map(model => <button type="button" key={model.id} aria-pressed={counter === model.id} disabled={busy}
+    {creating && queue?.map(zone => <section className="grey-zone" key={zone.id} aria-label={zone.name}>
+      <h2>{zone.name} · ждут палета</h2>
+      <div className="grey-models" role="group" aria-label={'Модели · ' + zone.name}>
+        {zone.models.map(model => <button type="button" key={model.id} aria-pressed={counter === model.id} disabled={busy}
           className={model.waiting ? undefined : 'empty'} onClick={() => {
             setCounter(model.id); setSelection(new Set()); setPages([]); setError('')
           }}><span>{model.name}</span><b>{model.waiting.toLocaleString('ru-RU')}</b></button>)}
       </div>
-    </section>}
+    </section>)}
     {creating && <>
       <p className="edit-hint">Выберите годные {unit === 'компл.' ? 'комплекты' : 'изделия'} — все сразу, целой партией или по одному. Серийные номера не обязательны.</p>
       {free > 0 && <div className="pallet-bulk" role="group" aria-label="Выбрать сразу">

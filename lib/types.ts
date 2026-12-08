@@ -12,7 +12,9 @@ export const zoneKinds = {
   repair: 'Ремонт', other: 'Другое',
 } as const
 export type ZoneKind = keyof typeof zoneKinds
-export type Zone = { id: string; code: string; name: string; kind: ZoneKind; repairZone: string | null; position: number; archived: boolean }
+export type Zone = { id: string; code: string; name: string; kind: ZoneKind; repairZone: string | null; position: number; archived: boolean
+  /** Годные со счётчиков этой позиции сразу ждут палета на позиции palletZone. */
+  palletZone?: string | null }
 export type Batch = {
   id: string; number: number; label: string; target: number | null; good: number; defects: number; mode: CounterMode; modeVersion: number
   lastItem: string | null; lastItemDefect: boolean; lastItemSerial: string | null
@@ -165,8 +167,8 @@ export type WorkshopReport = {
   schedule?: { starts: string; ends: string; lunchStarts?: string; lunchEnds?: string }
   /** Сегодняшние просьбы мастера, по последней на человека. Только мастерам и администраторам. */
   nudges?: Nudge[]
-  /** Серая зона: waiting — годные с теста, ещё не на палете; palletized — легло на палеты за период; models — счётчиков на тесте. */
-  grey?: { waiting: number; palletized: number; models: number }
+  /** Путь до палета: waiting — годные, ещё не на палете (сейчас); palletized — легло на палеты за период; zones — по позициям, где собирают палет. */
+  pallet?: { waiting: number; palletized: number; zones: { id: string; waiting: number; palletized: number }[] }
 }
 export type ZoneStats = WorkshopTotals & {
   id: string; people: number; resting: number; lastAt: string | null; repaired: number; scrapped: number; hourly: number[]
