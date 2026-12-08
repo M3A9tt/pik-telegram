@@ -26,6 +26,9 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
     ? available.find(item => item.id===initialCounter)?.id ?? '' : '')
   // Очередь палета: годные с позиций, где настроен путь до палета. Без выбранного счётчика начинаем с модели, где ждут больше всего.
   const [queue, setQueue] = useState<QueueZone[]>()
+  // По умолчанию — одна кнопка «Палет готов» на модель: всё, что ждёт, уходит на палет, считать не нужно.
+  // Выбор по одному — только по ссылке или когда палет открыли со своего счётчика комплектов.
+  const [picking, setPicking] = useState(Boolean(startCreating && initialCounter && available.some(item => item.id === initialCounter)))
   const [pages, setPages] = useState<string[]>([])
   const [selection, setSelection] = useState<Set<string>>(new Set())
   const [activePallet, setActivePallet] = useState<string>()
@@ -63,7 +66,19 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
     return () => { current = false }
   }, [activePallet, before, counter, creating, key])
 
+  async function packAll(model: { id: string; name: string }) {
+    if (busy) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const { ids } = await api<{ ids: string[] }>('pallets/candidates/ids?' + new URLSearchParams({ counter: model.id }))
+      if (!ids.length) { setRevision(value => value + 1); return }
+      const result = await api<{ id: string; number: string }>('pallets', 'POST', { counter: model.id, items: ids })
+      setNotice(`Палет №${result.number} готов: ${model.name}, ${ids.length.toLocaleString('ru-RU')} шт.`)
+    } catch (reason) { setError(message(reason)) }
+    finally { setBusy(false); setRevision(value => value + 1) }
+  }
   function showList() {
+    setPicking(false)
     setCreating(false)
     setActivePallet(undefined)
     setSelection(new Set())
@@ -113,6 +128,7 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
   const allSelected = rows.length > 0 && rows.every(item => selection.has(item.id))
   const next = loaded?.sets?.next ?? loaded?.pallets?.next
   const heading = creating ? 'Собрать палет' + (loaded?.sets?.nextNumber ? ' №' + loaded.sets.nextNumber : '') : loaded?.contents ? 'Палет №' + loaded.contents.info.number : 'Палеты'
+  const quick = creating && !picking && Boolean(queue?.some(zone => zone.models.length))
   return <section className="serial-register pallets-view" aria-label="Палеты">
     <header className="serial-register-heading">
       <button type="button" className="serial-back" disabled={busy} onClick={() => {
@@ -120,7 +136,7 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
       }}><ArrowLeft size={17} aria-hidden /> {creating || activePallet ? 'К палетам' : 'К сводке'}</button>
       <h1>{heading}</h1>
     </header>
-    {!activePallet && <div className="pallet-toolbar">
+    {!activePallet && !quick && <div className="pallet-toolbar">
       <Select aria-label="Счётчик палетов" value={counter} disabled={busy} onChange={event => {
         setCounter(event.target.value); setSelection(new Set()); setPages([]); setError('')
       }}>
@@ -136,17 +152,19 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
     {notice && <p className="serial-notice" role="status">{notice}</p>}
     {error && !releasing && <p className="form-error" role="alert">{error}</p>}
     {loaded?.error && <p className="form-error" role="alert">{loaded.error}</p>}
-    {!loaded && !(creating && !counter) && <p>Загружаем…</p>}
-    {creating && queue?.map(zone => <section className="grey-zone" key={zone.id} aria-label={zone.name}>
-      <h2>{zone.name} · ждут палета</h2>
-      <div className="grey-models" role="group" aria-label={'Модели · ' + zone.name}>
-        {zone.models.map(model => <button type="button" key={model.id} aria-pressed={counter === model.id} disabled={busy}
-          className={model.waiting ? undefined : 'empty'} onClick={() => {
-            setCounter(model.id); setSelection(new Set()); setPages([]); setError('')
-          }}><span>{model.name}</span><b>{model.waiting.toLocaleString('ru-RU')}</b></button>)}
-      </div>
+    {!loaded && !quick && !(creating && !counter) && <p>Загружаем…</p>}
+    {quick && queue?.filter(zone => zone.models.length).map(zone => <section className="pallet-quick" key={zone.id} aria-label={zone.name}>
+      <h2>{zone.name}</h2>
+      <ul>{zone.models.map(model => <li key={model.id} className="card">
+        <span className="pallet-quick-name"><b>{model.name}</b><small>{model.waiting ? `ждут ${model.waiting.toLocaleString('ru-RU')} шт` : 'пока пусто'}</small></span>
+        <button type="button" className="primary" disabled={busy || !model.waiting} onClick={() => void packAll(model)}>
+          <Package size={20} aria-hidden /> Палет готов{model.waiting ? ' · ' + Math.min(model.waiting, limit).toLocaleString('ru-RU') + ' шт' : ''}</button>
+        {model.waiting > 0 && <button type="button" className="link-button" disabled={busy} onClick={() => {
+          setCounter(model.id); setSelection(new Set()); setPages([]); setError(''); setNotice(''); setPicking(true)
+        }}>Не все — выбрать по одному</button>}
+      </li>)}</ul>
     </section>)}
-    {creating && <>
+    {creating && !quick && <>
       <p className="edit-hint">Выберите годные {unit === 'компл.' ? 'комплекты' : 'изделия'} — все сразу, целой партией или по одному. Серийные номера не обязательны.</p>
       {free > 0 && <div className="pallet-bulk" role="group" aria-label="Выбрать сразу">
         <button type="button" className="secondary" disabled={busy} onClick={() => void selectAll()}>Все свободные · {Math.min(free, limit)} {unit}</button>
@@ -197,11 +215,11 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
       </ul>
       {loaded.contents.info.canRelease && <button type="button" className="danger-link pallet-release" onClick={() => { setError(''); setReleasing(true) }}>Расформировать палет</button>}
     </>}
-    {!activePallet && (pages.length > 0 || next) && <div className="pagination">
+    {!activePallet && !quick && (pages.length > 0 || next) && <div className="pagination">
       <button type="button" className="secondary" disabled={!pages.length || busy} onClick={() => setPages(value => value.slice(0,-1))}>Назад</button>
       <button type="button" className="secondary" disabled={!next || busy} onClick={() => { if (next) setPages(value => [...value, next]) }}>Дальше</button>
     </div>}
-    {creating && counter && <div className="pallet-save">
+    {creating && !quick && counter && <div className="pallet-save">
       <button type="button" className="secondary" aria-label="Обновить свободные комплекты" disabled={busy} onClick={() => {
         setPages([]); setSelection(new Set()); setError(''); setRevision(value => value + 1)
       }}><RotateCw size={18} aria-hidden /></button>

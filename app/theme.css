@@ -1010,13 +1010,14 @@ label .select-trigger { margin-top: 2px; }
 @media (max-width: 599px) { .shift-panel .shift-zone-button svg.zone-badge { display: block; } }
 .shift-zone-button { padding: 0 6px; }
 
-/* Серая зона: модели с теста и сколько годных ждут палета. */
-.grey-zone { margin: 0 0 12px; }
-.grey-zone h2 { font-size: .82rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 8px; }
-.grey-models { display: flex; flex-wrap: wrap; gap: 8px; }
-.grey-models button { min-height: 44px; display: inline-flex; gap: 10px; align-items: center; padding: 0 14px; border-radius: 10px;
-  background: var(--surface); color: var(--ink); border: var(--stroke) solid var(--line); font: inherit; }
-.grey-models button b { font-family: var(--font-mono, inherit); font-size: 1.05rem; }
-.grey-models button.empty { color: var(--muted); border-color: var(--line-soft); }
-.grey-models button[aria-pressed=true] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+/* Сборка палета одной кнопкой: модель, сколько ждёт, «Палет готов». */
+.pallet-quick { margin: 0 0 14px; }
+.pallet-quick h2 { font-size: .82rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 8px; }
+.pallet-quick ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pallet-quick li { display: grid; gap: 10px; padding: 14px; }
+.pallet-quick-name { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.pallet-quick-name b { font-size: 1.15rem; }
+.pallet-quick-name small { color: var(--muted); font-size: .95rem; }
+.pallet-quick .primary { min-height: 56px; font-size: 1.05rem; display: inline-flex; gap: 8px; align-items: center; justify-content: center; }
+.pallet-quick .link-button { justify-self: start; }
 .andon-grey-wait { font-size: .82rem; color: var(--muted); } .andon-grey-wait b { color: var(--ink); }

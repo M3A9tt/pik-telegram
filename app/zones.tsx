@@ -90,7 +90,7 @@ export function ZonesAdmin() {
   return <section className="zones-admin">
     <h2>Позиции цеха</h2>
     <p>В «Готово» идут «Выпуск» и «Тест».</p>
-    <p>«Годные идут на палет в…» — путь изделия: годные с этой позиции сразу ждут палета там. Поменялся порядок работы — поменяйте здесь.</p>
+    <p>«Годные идут на палет в…»: куда сразу уходят годные с позиции.</p>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="list">{zones.map(zone => <details className="card zone-row" key={zone.id}>
       <summary><ZoneCode zone={zone} /><span><b>{zone.name}</b><small>{zoneKinds[zone.kind]}{zone.palletZone ? ' · палет: ' + (zones.find(item => item.id === zone.palletZone)?.name ?? '…') : ''}{zone.archived ? ' · скрыта' : ''}</small></span></summary>

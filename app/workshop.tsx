@@ -332,7 +332,6 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
   const made = report.counters.filter(item => own.has(item.id) && item.good + item.setsGood + item.defects + item.setsDefects > 0)
     .sort((a, b) => b.good + b.setsGood - a.good - a.setsGood)
   const working = people.filter(person => person.working || person.state === 'quiet')
-  const sources = useZones()?.filter(item => item.palletZone === zone.id && !item.archived) ?? []
   return <article className={'andon-row tone-' + lamp.tone + (open ? ' open' : '')} aria-label={zone.name}>
     <button type="button" className="andon-head" aria-expanded={open} onClick={() => setOpen(!open)}>
       <Lamp tone={lamp.tone} />
@@ -354,7 +353,6 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
       <b>{number(item.good + item.setsGood)}</b>{item.defects + item.setsDefects > 0 ? <DefectChip count={item.defects + item.setsDefects} /> : <span />}</li>)}</ul>}
     {open && <div className="andon-detail">
       {intake && !own.size && <p>Нет счётчиков приёмки: создайте счётчик на позиции «Шлюз».</p>}
-      {grey && <p>Годные с {sources.map(item => `«${item.name}»`).join(', ') || 'других позиций'} сразу попадают сюда. Сейчас ждут палета: {number(grey.waiting)}.</p>}
       {grey && onOpenPallets && <button type="button" className="secondary" onClick={onOpenPallets}>Собрать палет</button>}
       {people.length ? <ul className="people-list">{people.map(person => <PersonRow key={person.id} person={person} now={now} onCall={onCall} showZone={false} />)}</ul>
         : <p>{live ? 'Сейчас на позиции никого нет.' : 'Кто стоял на позиции, видно только за сегодня.'}</p>}
