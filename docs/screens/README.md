@@ -25,6 +25,8 @@
 | [reports-defect-filters.png](reports-defect-filters.png) | Шторка фильтров брака |
 | [reports-shifts.png](reports-shifts.png) | Смены: время работы и обеда, история, CSV |
 | [reports-batch-totals.png](reports-batch-totals.png) | Итоги партий |
+| [pallet-grey-zone.png](pallet-grey-zone.png) | Серая зона: «В коробке сейчас», «На палете сейчас», «Коробка готова», «Палет готов» (PR 21) |
+| [pallet-confirm.png](pallet-confirm.png) | «Палет готов?»: количество крупно, подтвердить через 5 секунд |
 
 ## Цех (мастер)
 
