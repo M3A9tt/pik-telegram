@@ -52,7 +52,7 @@ TEST_DATABASE_URL=postgresql://pik:pik@localhost:5432/pik_test npm test   # Play
 
 Архитектура — [docs/architecture.md](docs/architecture.md), API — [docs/api.md](docs/api.md),
 данные и миграции — [docs/data-model.md](docs/data-model.md), вход и роли — [docs/auth-and-roles.md](docs/auth-and-roles.md),
-выкладка — [docs/deploy.md](docs/deploy.md).
+выкладка — [docs/deploy.md](docs/deploy.md), как выглядит каждый экран — [docs/screens/](docs/screens/README.md).
 
 ## Планка качества кода
 
@@ -93,6 +93,7 @@ TEST_DATABASE_URL=postgresql://pik:pik@localhost:5432/pik_test npm test   # Play
 - Изменили таблицы, миграции или порядок migrate — [docs/data-model.md](docs/data-model.md).
 - Изменили вход, роли или права — [docs/auth-and-roles.md](docs/auth-and-roles.md).
 - Изменили сборку, переменные окружения или выкладку — [docs/deploy.md](docs/deploy.md).
+- Изменили вид экрана — снимок в [docs/screens/](docs/screens/README.md) (или пометка в PR, что он устарел).
 - Изменили поведение для пользователя — раздел в `README.md` (это описание продукта для людей) и при необходимости [docs/product.md](docs/product.md).
 - Добавили файл или модуль — строку в карту кода выше или в [docs/architecture.md](docs/architecture.md).
 - Появилось новое правило для агентов — этот файл.

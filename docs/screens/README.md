@@ -1,0 +1,65 @@
+# Скриншоты экранов
+
+Как выглядит «Пик» на телефоне (эмуляция iPhone 13, светлая тема) на демо-данных.
+Сняты 2026-12-08 с `main` (коммит `4642e06`). Эталон дизайна у владельца — холст «Пик — полный дизайн»
+(см. [docs/product.md](../product.md#где-смотреть-дизайн)); если снимок расходится с кодом, прав код.
+
+## Подсчёт (рабочий)
+
+| Снимок | Экран |
+| --- | --- |
+| [count-batch.png](count-batch.png) | Подсчёт по партиям: смена, выбор счётчика, партия 27/40, «+1 штука», «Брак», «До нормы», +5/+10 |
+| [count-piece.png](count-piece.png) | Поштучный счётчик (без нормы) |
+| [count-defect-dialog.png](count-defect-dialog.png) | Отметка брака: частые дефекты крупными кнопками, серийник, сканер |
+| [count-operator.png](count-operator.png) | Подсчёт глазами оператора: нижняя панель Подсчёт / Моё / Отчёты |
+| [count-new-counter.png](count-new-counter.png) | Новый счётчик: название, режим, позиция, норма |
+| [count-same-counter-exists.png](count-same-counter-exists.png) | «Такой счётчик уже есть» → «Считать вместе» |
+| [count-shared-counter.png](count-shared-counter.png) | Общий счётчик: кто сколько сделал за смену |
+
+## Отчёты
+
+| Снимок | Экран |
+| --- | --- |
+| [reports-menu.png](reports-menu.png) | Меню «Отчёты» списком и поиск изделия |
+| [reports-defects.png](reports-defects.png) | Отчёт о браке: фильтры фишками, разбивка по причинам |
+| [reports-defect-filters.png](reports-defect-filters.png) | Шторка фильтров брака |
+| [reports-shifts.png](reports-shifts.png) | Смены: время работы и обеда, история, CSV |
+| [reports-batch-totals.png](reports-batch-totals.png) | Итоги партий |
+
+## Цех (мастер)
+
+| Снимок | Экран |
+| --- | --- |
+| [workshop.png](workshop.png) | Табло «Цех»: готово сегодня, брак, на смене, позиции |
+| [workshop-full.png](workshop-full.png) | «Цех» целиком, вся прокрутка |
+| [workshop-people.png](workshop-people.png) | Позиции, перекличка, явка сегодня |
+| [workshop-person-day.png](workshop-person-day.png) | Явка, люди с пиками за день, карточка человека |
+
+## Команда, профиль, обучение
+
+| Снимок | Экран |
+| --- | --- |
+| [team-people.png](team-people.png) | «Команда → Люди»: заявки, сотрудники с номерами станций |
+| [team-invite.png](team-invite.png) | Приглашение в команду |
+| [team-settings.png](team-settings.png) | «Команда → Настройки цеха»: позиции, рабочий день, станции |
+| [team-stations-admin.png](team-stations-admin.png) | Станции постов (администрирование) |
+| [profile-own.png](profile-own.png) | Мой профиль (администратор) |
+| [profile-more.png](profile-more.png) | Профиль ниже: журнал, сводки в Telegram |
+| [profile-operator.png](profile-operator.png) | Профиль оператора |
+| [profile-of-employee.png](profile-of-employee.png) | Профиль сотрудника глазами администратора |
+| [tour.png](tour.png) | Обучение при первом входе |
+
+## Станция поста и таблица по ссылке (без Telegram)
+
+| Снимок | Экран |
+| --- | --- |
+| [station-empty.png](station-empty.png) | Станция: ввод за час, пусто |
+| [station-entry.png](station-entry.png) | Станция: заполненная запись |
+| [station-table.png](station-table.png) | Станция: таблица за сегодня |
+| [board-desktop.png](board-desktop.png) | Таблица станций по ссылке, компьютер |
+| [board-phone.png](board-phone.png) | Таблица станций по ссылке, телефон |
+
+## Обновление снимков
+
+Изменили экран — по возможности замените его снимок здесь в том же PR (как снять — [docs/development.md](../development.md#скриншоты-интерфейса)).
+Не получилось — напишите в PR, какие снимки устарели.
