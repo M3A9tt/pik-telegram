@@ -83,6 +83,14 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
     finally { setBusy(false); setRevision(value => value + 1) }
   }
   const [lastBox, setLastBox] = useState<string>()
+  // «Палет готов» — с проверкой: окно с количеством, подтвердить можно только через 5 секунд.
+  const [confirm, setConfirm] = useState<{ model: QueueModel; left: number }>()
+  useEffect(() => {
+    if (!confirm || confirm.left <= 0) return
+    const timer = window.setTimeout(() => setConfirm(value => value && { ...value, left: value.left - 1 }), 1000)
+    return () => clearTimeout(timer)
+  }, [confirm])
+  const askPallet = (model: QueueModel) => { setError(''); setConfirm({ model, left: 5 }) }
   async function packBox(model: QueueModel) {
     if (busy) return
     setBusy(true); setError(''); setNotice(''); setLastBox(undefined)
@@ -205,11 +213,11 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
           </dl>
           <button type="button" className="primary" disabled={busy || !model.waiting} onClick={() => void packBox(model)}>
             <Package size={20} aria-hidden /> Коробка готова</button>
-          {model.boxes > 0 && <button type="button" className="pallet-ready" disabled={busy} onClick={() => void palletBoxes(model)}>
+          {model.boxes > 0 && <button type="button" className="pallet-ready" disabled={busy} onClick={() => askPallet(model)}>
             Палет готов</button>}
         </> : <>
           <dl className="pallet-live"><div><dt>На палете сейчас</dt><dd>{model.waiting.toLocaleString('ru-RU')} шт</dd></div></dl>
-          <button type="button" className="primary" disabled={busy || !model.waiting} onClick={() => void packAll(model)}>
+          <button type="button" className="primary" disabled={busy || !model.waiting} onClick={() => askPallet(model)}>
             <Package size={20} aria-hidden /> Палет готов</button>
           {model.waiting > 0 && <button type="button" className="link-button" disabled={busy} onClick={() => {
             setCounter(model.id); setSelection(new Set()); setPages([]); setError(''); setNotice(''); setPicking(true)
@@ -280,6 +288,16 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
         {busy ? 'Сохраняем…' : 'Собрать палет' + (selection.size ? ' · ' + selection.size + ' ' + unit : '')}
       </button>
     </div>}
+    {confirm && <Dialog title="Палет готов?" locked={busy} onClose={() => { if (!busy) setConfirm(undefined) }}>
+      <p>Проверьте, что на палете столько же:</p>
+      <p className="pallet-confirm-count"><b>{(confirm.model.useBoxes ? confirm.model.boxed : Math.min(confirm.model.waiting, limit)).toLocaleString('ru-RU')} шт</b>
+        {confirm.model.useBoxes && <span>{boxWord(confirm.model.boxes)}</span>}<small>{confirm.model.name}</small></p>
+      <button className="primary" type="button" disabled={busy || confirm.left > 0} onClick={() => {
+        const model = confirm.model; setConfirm(undefined)
+        void (model.useBoxes ? palletBoxes(model) : packAll(model))
+      }}>{confirm.left > 0 ? `Проверьте количество · ${confirm.left}` : 'Да, палет готов'}</button>
+      <button className="secondary" type="button" disabled={busy} onClick={() => setConfirm(undefined)}>Нет, вернуться</button>
+    </Dialog>}
     {releasing && <Dialog title="Расформировать палет?" locked={busy} onClose={() => { if (!busy) setReleasing(false) }}>
       <p>Комплекты останутся в подсчёте, их можно будет собрать в другой палет.</p>
       {error && <p className="form-error" role="alert">{error}</p>}

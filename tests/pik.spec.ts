@@ -3059,6 +3059,11 @@ test('путь до палета из настроек позиций: годн�
   await page.getByRole('button', { name: 'Палеты', exact: true }).click()
   await palletView.getByRole('button', { name: 'Собрать палет' }).click()
   await model.getByRole('button', { name: 'Палет готов' }).click()
+  // Подтверждение: количество крупно, кнопка «Да» доступна только через 5 секунд.
+  const confirm = page.getByRole('dialog', { name: 'Палет готов?' })
+  await expect(confirm).toContainText('2 шт1 коробка')
+  await expect(confirm.getByRole('button', { name: /Проверьте количество/ })).toBeDisabled()
+  await confirm.getByRole('button', { name: 'Да, палет готов' }).click({ timeout: 8000 })
   await expect(palletView.getByRole('status')).toContainText('1 коробка, 2 шт')
   await expect(model).toContainText('В коробке сейчас1 шт')
   await expect(model.getByRole('button', { name: /Палет готов/ })).toHaveCount(0)

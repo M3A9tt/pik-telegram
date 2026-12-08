@@ -1048,3 +1048,8 @@ label .select-trigger { margin-top: 2px; }
 .person-items li + li { border-top: 1px dashed var(--line-soft); }
 .person-items b { color: var(--ink); font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
 .person-items li > :last-child { justify-self: end; }
+
+.pallet-confirm-count { display: grid; gap: 2px; margin: 4px 0 14px; color: var(--ink); }
+.pallet-confirm-count b { font-family: var(--font-display); font-size: 2.4rem; line-height: 1.1; }
+.pallet-confirm-count span { font-size: 1.1rem; font-weight: 700; }
+.pallet-confirm-count small { color: var(--muted); }
