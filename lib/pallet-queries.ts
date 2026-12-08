@@ -22,10 +22,14 @@ export const freeGoodSql = `
     AND NOT EXISTS (SELECT FROM pallet_items pi WHERE pi.item_id=e.id AND pi.released_at IS NULL)
 `
 
+/** Не лежит в коробке (коробку целиком кладут на палет отдельно). */
+export const looseSql = `AND NOT EXISTS (SELECT FROM box_items bi WHERE bi.item_id=e.id AND bi.released_at IS NULL)`
+
 // Своё оператор пакует сам; изделия с позиций, где настроен путь до палета, пакует любой — палет собирают другие люди.
 export const palletCandidateSql = (counter: string, admin: string, viewer: string) => `
   ${freeGoodSql}
     AND b.counter_id=${counter}
     AND (${admin}::boolean OR e.actor=${viewer} OR b.counter_id IN (${palletSourceSql}))
+    ${looseSql}
 `
 

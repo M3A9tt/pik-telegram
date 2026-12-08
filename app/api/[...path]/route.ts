@@ -8,7 +8,7 @@ import { correctCount, countHistory } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, recordUnits, transaction, undoTap } from '../../../lib/db'
 import { defectSuggestions } from '../../../lib/defect-suggestions'
 import { editItemSerial } from '../../../lib/item-serials'
-import { createPallet, listPallets, palletQueue, palletCandidateIds, palletCandidates, palletContents, releasePallet } from '../../../lib/pallets'
+import { createBox, createPallet, listPallets, palletFromBoxes, palletQueue, releaseBox, palletCandidateIds, palletCandidates, palletContents, releasePallet } from '../../../lib/pallets'
 import { changeRegister, serialRegister } from '../../../lib/serial-register'
 import { editDefect, findDefect, swapDefectNumbers } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
@@ -312,7 +312,7 @@ async function handle(request: NextRequest, context: Context) {
       const input = z.strictObject({
         code: z.string().trim().min(1).max(6), name: z.string().trim().min(1).max(60),
         kind: z.enum(Object.keys(zoneKinds) as [keyof typeof zoneKinds]), repairZone: zoneId.nullable().default(null),
-        palletZone: zoneId.nullable().optional(), position: z.number().int().min(0).max(10000).default(0), archived: z.boolean().default(false),
+        palletZone: zoneId.nullable().optional(), boxes: z.boolean().optional(), position: z.number().int().min(0).max(10000).default(0), archived: z.boolean().default(false),
       }).parse(await body(request))
       return json(await transaction(async client => {
         allow(await member(client, identity.id, true), 'admin')
@@ -379,6 +379,19 @@ async function handle(request: NextRequest, context: Context) {
 
     if (route === 'pallets/queue' && method === 'GET') {
       return json(await palletQueue(db))
+    }
+    if (route === 'boxes' && method === 'POST') {
+      const { counter } = z.object({ counter: id }).parse(await body(request))
+      return json(await transaction(async client => createBox(client, allow(await member(client, identity.id, true), 'operator'), counter)), 201)
+    }
+    if (path[0] === 'boxes' && path.length === 2 && method === 'PATCH') {
+      const box = id.parse(path[1])
+      z.object({ action: z.literal('release') }).parse(await body(request))
+      return json(await transaction(async client => releaseBox(client, allow(await member(client, identity.id, true), 'operator'), box)))
+    }
+    if (route === 'pallets/boxed' && method === 'POST') {
+      const { counter } = z.object({ counter: id }).parse(await body(request))
+      return json(await transaction(async client => palletFromBoxes(client, allow(await member(client, identity.id, true), 'operator'), counter)), 201)
     }
     if (route === 'pallets/candidates/ids' && method === 'GET') {
       allow(user, 'operator')

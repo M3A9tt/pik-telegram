@@ -10,10 +10,15 @@ import { Select } from './select'
 const time = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' })
 const states = { good: 'Годно', defect: 'Брак', removed: 'Снят с учёта' }
 const limit = 500
+function boxWord(count: number) {
+  const tail = count % 10, tens = count % 100
+  return count + ' ' + (tail === 1 && tens !== 11 ? 'коробка' : tail >= 2 && tail <= 4 && (tens < 12 || tens > 14) ? 'коробки' : 'коробок')
+}
 type Data<T> = { entries: T[]; next: string | null }
 type SetData = Data<PalletSet> & { nextNumber: string; total?: number }
 type Contents = { info: Pallet; entries: PalletMember[] }
-type QueueZone = { id: string; name: string; models: { id: string; name: string; waiting: number }[] }
+type QueueModel = { id: string; name: string; waiting: number; boxes: number; boxed: number; useBoxes: boolean }
+type QueueZone = { id: string; name: string; models: QueueModel[] }
 
 export function Pallets({ counters, initialCounter, startCreating, canCreate, onBack }: {
   counters: Counter[]; initialCounter?: string; startCreating: boolean; canCreate: boolean; onBack: () => void
@@ -44,7 +49,7 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
     void api<{ zones: QueueZone[] }>('pallets/queue').then(result => {
       if (!current) return
       setQueue(result.zones)
-      const models = result.zones.flatMap(zone => zone.models).sort((a, b) => b.waiting - a.waiting)
+      const models = result.zones.flatMap(zone => zone.models).filter(model => !model.useBoxes).sort((a, b) => b.waiting - a.waiting)
       setCounter(value => value || models.find(model => model.waiting > 0)?.id || firstCounter)
     }, () => { if (current) setCounter(value => value || firstCounter) })
     return () => { current = false }
@@ -66,14 +71,41 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
     return () => { current = false }
   }, [activePallet, before, counter, creating, key])
 
-  async function packAll(model: { id: string; name: string }) {
+  async function packAll(model: QueueModel) {
     if (busy) return
-    setBusy(true); setError(''); setNotice('')
+    setBusy(true); setError(''); setNotice(''); setLastBox(undefined)
     try {
       const { ids } = await api<{ ids: string[] }>('pallets/candidates/ids?' + new URLSearchParams({ counter: model.id }))
       if (!ids.length) { setRevision(value => value + 1); return }
       const result = await api<{ id: string; number: string }>('pallets', 'POST', { counter: model.id, items: ids })
       setNotice(`Палет №${result.number} готов: ${model.name}, ${ids.length.toLocaleString('ru-RU')} шт.`)
+    } catch (reason) { setError(message(reason)) }
+    finally { setBusy(false); setRevision(value => value + 1) }
+  }
+  const [lastBox, setLastBox] = useState<string>()
+  async function packBox(model: QueueModel) {
+    if (busy) return
+    setBusy(true); setError(''); setNotice(''); setLastBox(undefined)
+    try {
+      const box = await api<{ id: string; number: string; quantity: number }>('boxes', 'POST', { counter: model.id })
+      setNotice(`Коробка №${box.number}: ${model.name}, ${box.quantity.toLocaleString('ru-RU')} шт.`)
+      setLastBox(box.id)
+    } catch (reason) { setError(message(reason)) }
+    finally { setBusy(false); setRevision(value => value + 1) }
+  }
+  async function undoBox() {
+    if (busy || !lastBox) return
+    setBusy(true); setError('')
+    try { await api('boxes/' + lastBox, 'PATCH', { action: 'release' }); setNotice('Коробка отменена, мониторы снова ждут.'); setLastBox(undefined) }
+    catch (reason) { setError(message(reason)) }
+    finally { setBusy(false); setRevision(value => value + 1) }
+  }
+  async function palletBoxes(model: QueueModel) {
+    if (busy) return
+    setBusy(true); setError(''); setNotice(''); setLastBox(undefined)
+    try {
+      const pallet = await api<{ number: string; boxes: number; quantity: number }>('pallets/boxed', 'POST', { counter: model.id })
+      setNotice(`Палет №${pallet.number} готов: ${model.name}, ${boxWord(pallet.boxes)}, ${pallet.quantity.toLocaleString('ru-RU')} шт.`)
     } catch (reason) { setError(message(reason)) }
     finally { setBusy(false); setRevision(value => value + 1) }
   }
@@ -149,19 +181,26 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
         setCreating(true); setPages([]); setError(''); setNotice('')
       }}><Plus size={18} aria-hidden /> Собрать палет</button>}
     </div>}
-    {notice && <p className="serial-notice" role="status">{notice}</p>}
+    {notice && <p className="serial-notice" role="status">{notice}{quick && lastBox && <> <button type="button" className="link-button" disabled={busy} onClick={() => void undoBox()}>Отменить</button></>}</p>}
     {error && !releasing && <p className="form-error" role="alert">{error}</p>}
     {loaded?.error && <p className="form-error" role="alert">{loaded.error}</p>}
     {!loaded && !quick && !(creating && !counter) && <p>Загружаем…</p>}
     {quick && queue?.filter(zone => zone.models.length).map(zone => <section className="pallet-quick" key={zone.id} aria-label={zone.name}>
       <h2>{zone.name}</h2>
       <ul>{zone.models.map(model => <li key={model.id} className="card">
-        <span className="pallet-quick-name"><b>{model.name}</b><small>{model.waiting ? `ждут ${model.waiting.toLocaleString('ru-RU')} шт` : 'пока пусто'}</small></span>
-        <button type="button" className="primary" disabled={busy || !model.waiting} onClick={() => void packAll(model)}>
-          <Package size={20} aria-hidden /> Палет готов{model.waiting ? ' · ' + Math.min(model.waiting, limit).toLocaleString('ru-RU') + ' шт' : ''}</button>
-        {model.waiting > 0 && <button type="button" className="link-button" disabled={busy} onClick={() => {
-          setCounter(model.id); setSelection(new Set()); setPages([]); setError(''); setNotice(''); setPicking(true)
-        }}>Не все — выбрать по одному</button>}
+        <span className="pallet-quick-name"><b>{model.name}</b><small>{model.waiting ? `ждут ${model.waiting.toLocaleString('ru-RU')} шт` : 'новых нет'}</small></span>
+        {model.useBoxes ? <>
+          <button type="button" className="primary" disabled={busy || !model.waiting} onClick={() => void packBox(model)}>
+            <Package size={20} aria-hidden /> Коробка готова{model.waiting ? ' · ' + Math.min(model.waiting, limit).toLocaleString('ru-RU') + ' шт' : ''}</button>
+          {model.boxes > 0 && <button type="button" className="pallet-ready" disabled={busy} onClick={() => void palletBoxes(model)}>
+            Палет готов · {boxWord(model.boxes)}, {model.boxed.toLocaleString('ru-RU')} шт</button>}
+        </> : <>
+          <button type="button" className="primary" disabled={busy || !model.waiting} onClick={() => void packAll(model)}>
+            <Package size={20} aria-hidden /> Палет готов{model.waiting ? ' · ' + Math.min(model.waiting, limit).toLocaleString('ru-RU') + ' шт' : ''}</button>
+          {model.waiting > 0 && <button type="button" className="link-button" disabled={busy} onClick={() => {
+            setCounter(model.id); setSelection(new Set()); setPages([]); setError(''); setNotice(''); setPicking(true)
+          }}>Не все — выбрать по одному</button>}
+        </>}
       </li>)}</ul>
     </section>)}
     {creating && !quick && <>

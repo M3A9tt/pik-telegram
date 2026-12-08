@@ -14,7 +14,9 @@ export const zoneKinds = {
 export type ZoneKind = keyof typeof zoneKinds
 export type Zone = { id: string; code: string; name: string; kind: ZoneKind; repairZone: string | null; position: number; archived: boolean
   /** Годные со счётчиков этой позиции сразу ждут палета на позиции palletZone. */
-  palletZone?: string | null }
+  palletZone?: string | null
+  /** Годные сначала складывают в коробки, на палет идут коробки. */
+  boxes?: boolean }
 export type Batch = {
   id: string; number: number; label: string; target: number | null; good: number; defects: number; mode: CounterMode; modeVersion: number
   lastItem: string | null; lastItemDefect: boolean; lastItemSerial: string | null

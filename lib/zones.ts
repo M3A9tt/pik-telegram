@@ -2,14 +2,14 @@ import type { Pool, PoolClient } from 'pg'
 import { HttpError } from './db'
 import type { Zone, ZoneKind } from './types'
 
-const columns = `id, code, name, kind, repair_zone AS "repairZone", pallet_zone AS "palletZone", position, archived`
+const columns = `id, code, name, kind, repair_zone AS "repairZone", pallet_zone AS "palletZone", boxes, position, archived`
 
 export async function listZones(db: Pool | PoolClient) {
   return (await db.query<Zone>(`SELECT ${columns} FROM zones ORDER BY position, code`)).rows
 }
 
 export async function saveZone(db: PoolClient, input: {
-  id?: string; code: string; name: string; kind: ZoneKind; repairZone: string | null; palletZone?: string | null; position: number; archived: boolean
+  id?: string; code: string; name: string; kind: ZoneKind; repairZone: string | null; palletZone?: string | null; boxes?: boolean; position: number; archived: boolean
 }) {
   if (input.palletZone && input.palletZone === input.id) throw new HttpError(400, 'Палет собирают на другой позиции.')
   if (input.palletZone && !(await db.query('SELECT 1 FROM zones WHERE id=$1', [input.palletZone])).rowCount) throw new HttpError(400, 'Такой позиции нет.')
@@ -22,14 +22,14 @@ export async function saveZone(db: PoolClient, input: {
   try {
     if (input.id) {
       const result = await db.query<Zone>(`UPDATE zones SET code=$2, name=$3, kind=$4, repair_zone=$5, position=$6, archived=$7,
-        pallet_zone=CASE WHEN $9 THEN $8 ELSE pallet_zone END
-        WHERE id=$1 RETURNING ${columns}`, [input.id, input.code, input.name, input.kind, input.repairZone, input.position, input.archived, pallet, input.palletZone !== undefined])
+        pallet_zone=CASE WHEN $9 THEN $8 ELSE pallet_zone END, boxes=COALESCE($10,boxes)
+        WHERE id=$1 RETURNING ${columns}`, [input.id, input.code, input.name, input.kind, input.repairZone, input.position, input.archived, pallet, input.palletZone !== undefined, input.boxes ?? null])
       if (!result.rowCount) throw new HttpError(404, 'Позиция не найдена.')
       return result.rows[0]
     }
-    return (await db.query<Zone>(`INSERT INTO zones (id, code, name, kind, repair_zone, position, archived, pallet_zone)
-      VALUES ('z' || substr(md5(random()::text), 1, 10), $1, $2, $3, $4, $5, $6, $7) RETURNING ${columns}`,
-      [input.code, input.name, input.kind, input.repairZone, input.position, input.archived, pallet])).rows[0]
+    return (await db.query<Zone>(`INSERT INTO zones (id, code, name, kind, repair_zone, position, archived, pallet_zone, boxes)
+      VALUES ('z' || substr(md5(random()::text), 1, 10), $1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${columns}`,
+      [input.code, input.name, input.kind, input.repairZone, input.position, input.archived, pallet, input.boxes ?? false])).rows[0]
   } catch (error) {
     if ((error as { code?: string }).code === '23505') throw new HttpError(409, 'Такой код уже есть у другой позиции.')
     throw error

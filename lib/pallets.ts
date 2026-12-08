@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg'
 import { HttpError, nextPalletNumberSql } from './db'
-import { freeGoodSql, good, palletCandidateSql, statusJoins, palletSourceSql } from './pallet-queries'
+import { freeGoodSql, good, palletCandidateSql, statusJoins, palletSourceSql, looseSql } from './pallet-queries'
 import type { Member, Pallet, PalletMember, PalletSet } from './types'
 import { manager } from './types'
 
@@ -22,21 +22,71 @@ export async function palletCandidates(db: DB, viewer: Member, counter: string, 
   return { entries: rows.slice(0,30), next: rows.length>30 ? rows[29].recordNumber : null, nextNumber: await nextPalletNumber(db), total }
 }
 
-/** Очередь палета по позициям, где его собирают: какие модели (счётчики) и сколько годных ждёт. Путь задаёт администратор у позиций. */
+type QueueModel = { id: string; name: string; waiting: number; boxes: number; boxed: number }
+/**
+ * Очередь палета по позициям, где его собирают: какие модели (счётчики), сколько годных ждёт россыпью
+ * и сколько готовых коробок. Путь и «через коробки» задаёт администратор у позиций.
+ */
 export async function palletQueue(db: DB) {
-  const { rows } = await db.query<{ zone: string; zoneName: string; id: string; name: string; waiting: number }>(`
-    SELECT dest.id AS zone, dest.name AS "zoneName", c.id, c.name, coalesce(w.waiting,0)::int AS waiting
+  const { rows } = await db.query<QueueModel & { zone: string; zoneName: string; useBoxes: boolean }>(`
+    SELECT dest.id AS zone, dest.name AS "zoneName", c.id, c.name, src.boxes AS "useBoxes",
+      coalesce(w.waiting,0)::int AS waiting, coalesce(x.boxes,0)::int AS boxes, coalesce(x.boxed,0)::int AS boxed
     FROM counters c JOIN zones src ON src.id=c.zone_id AND NOT src.archived JOIN zones dest ON dest.id=src.pallet_zone
-    LEFT JOIN (SELECT b.counter_id, count(*) AS waiting ${freeGoodSql} AND b.counter_id IN (${palletSourceSql})
+    LEFT JOIN (SELECT b.counter_id, count(*) AS waiting ${freeGoodSql} ${looseSql} AND b.counter_id IN (${palletSourceSql})
       GROUP BY b.counter_id) w ON w.counter_id=c.id
-    ORDER BY dest.position, dest.id, coalesce(w.waiting,0) DESC, c.name, c.id
+    LEFT JOIN (SELECT bx.counter_id, count(DISTINCT bx.id) AS boxes, count(bi.item_id) AS boxed
+      FROM boxes bx LEFT JOIN box_items bi ON bi.box_id=bx.id AND bi.released_at IS NULL
+      WHERE bx.released_at IS NULL AND bx.pallet_id IS NULL GROUP BY bx.counter_id) x ON x.counter_id=c.id
+    ORDER BY dest.position, dest.id, coalesce(w.waiting,0)+coalesce(x.boxed,0) DESC, c.name, c.id
   `)
-  const zones: { id: string; name: string; models: { id: string; name: string; waiting: number }[] }[] = []
-  for (const row of rows) {
-    if (zones.at(-1)?.id !== row.zone) zones.push({ id: row.zone, name: row.zoneName, models: [] })
-    zones.at(-1)!.models.push({ id: row.id, name: row.name, waiting: row.waiting })
+  const zones: { id: string; name: string; models: (QueueModel & { useBoxes: boolean })[] }[] = []
+  for (const { zone, zoneName, ...model } of rows) {
+    if (zones.at(-1)?.id !== zone) zones.push({ id: zone, name: zoneName, models: [] })
+    zones.at(-1)!.models.push(model)
   }
   return { zones }
+}
+
+/** «Коробка готова»: всё, что ждёт россыпью на этой модели, ложится в новую коробку. Считать не нужно. */
+export async function createBox(db: PoolClient, editor: Member, counter: string) {
+  const locked = await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [counter])
+  if (!locked.rowCount) throw new HttpError(404, 'Счётчик не найден.')
+  const { rows } = await db.query<{ id: string }>(`SELECT e.id ${candidates} ORDER BY e.seq LIMIT 500`, [counter, manager(editor.role), editor.id])
+  if (!rows.length) throw new HttpError(409, 'Класть в коробку нечего: новых годных нет.')
+  const { rows: [box] } = await db.query<{ id: string; number: string }>(
+    'INSERT INTO boxes(counter_id,created_by) VALUES($1,$2) RETURNING id,number::text', [counter, editor.id])
+  await db.query('INSERT INTO box_items(box_id,item_id) SELECT $1,unnest($2::uuid[])', [box.id, rows.map(row => row.id)])
+  return { ...box, quantity: rows.length }
+}
+
+/** Отменить коробку (нажали по ошибке): изделия снова ждут россыпью. Только пока коробка не на палете. */
+export async function releaseBox(db: PoolClient, editor: Member, box: string) {
+  const { rows: [info] } = await db.query<{ counter_id: string; created_by: string }>(
+    'SELECT counter_id,created_by FROM boxes WHERE id=$1 AND released_at IS NULL AND pallet_id IS NULL', [box])
+  if (!info) throw new HttpError(404, 'Коробка не найдена или уже на палете.')
+  if (!manager(editor.role) && editor.id!==info.created_by) throw new HttpError(403, 'Отменить коробку может её автор или администратор.')
+  await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [info.counter_id])
+  await db.query('UPDATE boxes SET released_at=transaction_timestamp() WHERE id=$1', [box])
+  await db.query('UPDATE box_items SET released_at=transaction_timestamp() WHERE box_id=$1 AND released_at IS NULL', [box])
+  return { ok: true }
+}
+
+/** «Палет готов» при работе коробками: все готовые коробки модели (годные в них) — на новый палет. */
+export async function palletFromBoxes(db: PoolClient, editor: Member, counter: string) {
+  const locked = await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [counter])
+  if (!locked.rowCount) throw new HttpError(404, 'Счётчик не найден.')
+  const { rows: ready } = await db.query<{ id: string }>(
+    'SELECT id FROM boxes WHERE counter_id=$1 AND released_at IS NULL AND pallet_id IS NULL', [counter])
+  if (!ready.length) throw new HttpError(409, 'Готовых коробок нет.')
+  const { rows: items } = await db.query<{ id: string }>(`
+    SELECT e.id ${freeGoodSql} AND b.counter_id=$1
+      AND ($2::boolean OR e.actor=$3 OR b.counter_id IN (${palletSourceSql}))
+      AND EXISTS (SELECT FROM box_items bi WHERE bi.item_id=e.id AND bi.released_at IS NULL AND bi.box_id=ANY($4::uuid[]))
+  `, [counter, manager(editor.role), editor.id, ready.map(box => box.id)])
+  if (!items.length) throw new HttpError(409, 'В готовых коробках нет годных изделий.')
+  const pallet = await insertPallet(db, editor, counter, items.map(item => item.id))
+  await db.query('UPDATE boxes SET pallet_id=$1 WHERE id=ANY($2::uuid[])', [pallet.id, ready.map(box => box.id)])
+  return { ...pallet, boxes: ready.length, quantity: items.length }
 }
 
 /** Все свободные годные записи счётчика (или одной партии) одним действием — до 500, старые первыми. */
@@ -88,6 +138,10 @@ export async function createPallet(db: PoolClient, editor: Member, counter: stri
   if (chosen.rows.length !== ids.length) {
     throw new HttpError(409, 'Один из комплектов уже в палете, снят с учёта или недоступен. Обновите список.')
   }
+  return insertPallet(db, editor, counter, ids, expectedNumber)
+}
+
+async function insertPallet(db: PoolClient, editor: Member, counter: string, ids: string[], expectedNumber?: string) {
   // Pallet numbers are shared across counters. Never save under a different number
   // than the operator just saw, even when two counters pack at the same time.
   await db.query('SELECT pg_advisory_xact_lock(741060120)')
@@ -111,5 +165,7 @@ export async function releasePallet(db: PoolClient, editor: Member, pallet: stri
     'UPDATE pallets SET released_at=transaction_timestamp(),released_by=$2 WHERE id=$1 AND released_at IS NULL', [pallet, editor.id])
   if (!result.rowCount) throw new HttpError(409, 'Палет уже расформирован.')
   await db.query('UPDATE pallet_items SET released_at=transaction_timestamp() WHERE pallet_id=$1', [pallet])
+  // Коробки с расформированного палета снова готовы к палету.
+  await db.query('UPDATE boxes SET pallet_id=NULL WHERE pallet_id=$1', [pallet])
   return { ok: true }
 }
