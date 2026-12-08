@@ -152,13 +152,15 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
       'sets',json_build_object('good',counter_totals.set_good,'defects',counter_totals.set_defects,'total',counter_totals.set_good+counter_totals.set_defects)
     ) AS "counterTotals", CASE WHEN current_shift.id IS NOT NULL THEN json_build_object(
       'shiftId',current_shift.id,'closed',shift_totals.closed,
-      -- Общий счётчик: кто ещё считал в нём за эту смену и сколько годных моих. Чужой счёт не отдаём.
+      -- Общий счётчик: сколько за эту смену насчитал каждый, кто в нём считал.
       'mine',(SELECT json_build_object('good',COALESCE(sum(c.good),0),'defects',COALESCE(sum(c.defects),0))
         FROM contributions c WHERE c.actor = $2 AND (c.mode = 'set') = (state.mode = 'set')
         AND c.source_at >= current_shift.started_at AND c.source_at < COALESCE(current_shift.ended_at, statement_timestamp())),
-      'crew',ARRAY(SELECT m.name FROM contributions c JOIN members m ON m.id = c.actor WHERE c.actor <> $2
-        AND c.source_at >= current_shift.started_at AND c.source_at < COALESCE(current_shift.ended_at, statement_timestamp())
-        GROUP BY m.id, m.name ORDER BY min(c.source_at)),
+      'crew',(SELECT COALESCE(json_agg(json_build_object('name',p.name,'good',p.good,'defects',p.defects) ORDER BY p.since),'[]'::json) FROM (
+        SELECT m.name, sum(c.good) AS good, sum(c.defects) AS defects, min(c.source_at) AS since
+        FROM contributions c JOIN members m ON m.id = c.actor WHERE c.actor <> $2 AND (c.mode = 'set') = (state.mode = 'set')
+          AND c.source_at >= current_shift.started_at AND c.source_at < COALESCE(current_shift.ended_at, statement_timestamp())
+        GROUP BY m.id, m.name) p),
       'pieces', json_build_object('good',shift_totals.good,'defects',shift_totals.defects,'total',shift_totals.good+shift_totals.defects),
       'sets', json_build_object('good',shift_totals.sets_good,'defects',shift_totals.sets_defects,'total',shift_totals.sets_good+shift_totals.sets_defects)
     ) END AS "shiftTotals",

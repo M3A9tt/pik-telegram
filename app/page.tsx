@@ -896,20 +896,20 @@ export default function Home() {
   </div>
 }
 
-/** Общий счётчик: моё и всего за смену маленькой таблицей. Чужой личный счёт не показываем. */
+/** Общий счётчик: за смену по каждому, кто в нём считал, и всего — маленькой таблицей. */
 function CrewTotals({ crew, mine, total, closed, onOpen }: {
-  crew: string[]; mine: { good: number; defects: number }; total: { good: number; defects: number }; closed?: number; onOpen: () => void
+  crew: { name: string; good: number; defects: number }[]; mine: { good: number; defects: number }; total: { good: number; defects: number }; closed?: number; onOpen: () => void
 }) {
   const n = (value: number) => value.toLocaleString('ru-RU')
   return <div className="crew-totals">
-    <p className="crew-line"><UsersRound size={16} aria-hidden /> Общий · вы, {crew.join(', ')}</p>
     <table>
       <thead><tr><th scope="col"><button className="shift-total-link" type="button" onClick={onOpen} aria-label="Серийники · За смену">
         <span className="shift-total-title">За смену</span><ChevronRight size={16} aria-hidden /></button></th>
         <th scope="col">Годные</th><th scope="col">Брак</th></tr></thead>
       <tbody>
-        <tr><th scope="row">Моё</th><td>{n(mine.good)}</td><td className="crew-defects">{n(mine.defects)}</td></tr>
-        <tr><th scope="row">Всего</th><td>{n(total.good)}</td><td className="crew-defects">{n(total.defects)}</td></tr>
+        <tr><th scope="row">Вы</th><td>{n(mine.good)}</td><td className="crew-defects">{n(mine.defects)}</td></tr>
+        {crew.map(person => <tr key={person.name}><th scope="row">{person.name}</th><td>{n(person.good)}</td><td className="crew-defects">{n(person.defects)}</td></tr>)}
+        <tr className="crew-total"><th scope="row">Всего</th><td>{n(total.good)}</td><td className="crew-defects">{n(total.defects)}</td></tr>
       </tbody>
     </table>
     {closed !== undefined && <p className="crew-closed">Закрыто партий <b>{n(closed)}</b></p>}
