@@ -153,7 +153,8 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
     ) AS "counterTotals", CASE WHEN current_shift.id IS NOT NULL THEN json_build_object(
       'shiftId',current_shift.id,'closed',shift_totals.closed,
       -- Общий счётчик: кто ещё считал в нём за эту смену и сколько годных моих. Чужой счёт не отдаём.
-      'mine',(SELECT COALESCE(sum(c.good),0) FROM contributions c WHERE c.actor = $2 AND (c.mode = 'set') = (state.mode = 'set')
+      'mine',(SELECT json_build_object('good',COALESCE(sum(c.good),0),'defects',COALESCE(sum(c.defects),0))
+        FROM contributions c WHERE c.actor = $2 AND (c.mode = 'set') = (state.mode = 'set')
         AND c.source_at >= current_shift.started_at AND c.source_at < COALESCE(current_shift.ended_at, statement_timestamp())),
       'crew',ARRAY(SELECT m.name FROM contributions c JOIN members m ON m.id = c.actor WHERE c.actor <> $2
         AND c.source_at >= current_shift.started_at AND c.source_at < COALESCE(current_shift.ended_at, statement_timestamp())

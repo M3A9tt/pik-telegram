@@ -3611,7 +3611,7 @@ test('двое на одной позиции считают в один общ�
   const firstState: CountState = await (await page.request.get(path)).json()
   expect(firstState.batch.lastItem).toBe(mine)
   expect(firstState.shiftTotals?.crew).toEqual(['Второй на тесте'])
-  expect(firstState.shiftTotals?.mine).toBe(1)
+  expect(firstState.shiftTotals?.mine).toEqual({ good: 1, defects: 0 })
   expect((await action(page.request, { kind: 'defect', itemId: theirs, report: { subject: 'Экран', detail: 'Пятно' } })).status()).toBe(409)
   expect((await action(page.request, { kind: 'defect', itemId: mine, report: { subject: 'Экран', detail: 'Пятно' } })).ok()).toBeTruthy()
   // Второй отменяет свой тап, хотя после него в партии был мой брак.
