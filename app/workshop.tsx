@@ -329,7 +329,7 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
   const [open, setOpen] = useState(false)
   // Позиция, где собирают палет (по настройке позиций): сюда сразу приходят годные, здесь их кладут на палеты.
   const grey = report.pallet?.zones.find(item => item.id === zone.id)
-  const value = (stats ? stats.good + stats.setsGood : 0) + (grey?.palletized ?? 0)
+  const value = grey?.palletized ?? (stats ? stats.good + stats.setsGood : 0)
   const intake = zone.kind === 'intake'
   const own = new Set(counters.filter(counter => counter.zone_id === zone.id).map(counter => counter.id))
   // Что именно сделано на позиции: изделие и количество, а не одно число.

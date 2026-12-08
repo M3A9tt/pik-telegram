@@ -7,7 +7,7 @@ import { sampleWindow, sendSampleReports } from '../lib/sample-reports'
 import { test, expect, type APIRequestContext, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { token } from '../playwright.config'
 import { monitorDefectPositions } from '../lib/defect-positions-schema.mjs'
-import type { CountState, Counter, DefectReport, DefectTicket, Member, ShiftState, Summary, WorkshopReport, Zone } from '../lib/types'
+import type { CountState, Counter, DefectReport, DefectTicket, Member, PalletQueue, ShiftState, Summary, WorkshopReport, Zone } from '../lib/types'
 
 /** Поле выбора «Пика»: кнопка открывает лист, в нём пункт по значению или по тексту. */
 async function choose(target: Locator, option: string | { label: string }) {
@@ -3038,11 +3038,17 @@ test('путь до палета из настроек позиций: годн�
   await page.getByRole('button', { name: 'Отчёты', exact: true }).click()
   await page.getByRole('button', { name: 'Палеты', exact: true }).click()
   const palletView = page.getByRole('region', { name: 'Палеты' })
+  const queueRequests: string[] = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (path === '/api/pallets/queue' || path === '/api/pallets/candidates') queueRequests.push(path)
+  })
   await palletView.getByRole('button', { name: 'Собрать палет' }).click()
   // Тест работает через коробки (по умолчанию): «Коробка готова» забирает всё, что ждёт, «Палет готов» — готовые коробки.
   expect((await zones()).find(zone => zone.id === 'test')?.boxes).toBe(true)
   const model = palletView.getByRole('region', { name: 'Серая зона' }).getByRole('listitem').filter({ hasText: 'Монитор 27 ' + actor })
   await expect(model).toContainText('В коробке сейчас2 шт')
+  expect(queueRequests).toEqual(['/api/pallets/queue'])
   await model.getByRole('button', { name: 'Коробка готова' }).click()
   await expect(palletView.getByRole('status')).toContainText('Монитор 27 ' + actor + ', 2 шт')
   await palletView.getByRole('status').getByRole('button', { name: 'Отменить' }).click()
@@ -3063,14 +3069,32 @@ test('путь до палета из настроек позиций: годн�
   const confirm = page.getByRole('dialog', { name: 'Палет готов?' })
   await expect(confirm).toContainText('2 шт1 коробка')
   await expect(confirm.getByRole('button', { name: /Проверьте количество/ })).toBeDisabled()
+  const newBox = await tester.request.post('/api/boxes', { data: { counter: counter.id } })
+  expect(newBox.status(), await newBox.text()).toBe(201)
+  await tap(counter.id)
   await confirm.getByRole('button', { name: 'Да, палет готов' }).click({ timeout: 8000 })
-  await expect(palletView.getByRole('status')).toContainText('1 коробка, 2 шт')
+  await expect(confirm.getByRole('alert')).toContainText('Состав палета изменился')
+  await expect(confirm).toContainText('3 шт2 коробки')
+  await expect(confirm.getByRole('button', { name: /Проверьте количество/ })).toBeDisabled()
+  expect((await pallet()).palletized).toBe(start.palletized)
+  await confirm.getByRole('button', { name: 'Да, палет готов' }).click({ timeout: 8000 })
+  await expect(palletView.getByRole('status')).toContainText('2 коробки, 3 шт')
   await expect(model).toContainText('В коробке сейчас1 шт')
   await expect(model.getByRole('button', { name: /Палет готов/ })).toHaveCount(0)
 
   const end = await pallet()
   expect(end.waiting).toBe(start.waiting + 1)
-  expect(end.palletized).toBe(start.palletized + 2)
+  expect(end.palletized).toBe(start.palletized + 3)
+
+  const greyCounter = await (await tester.request.post('/api/counters', { data: {
+    name: 'Работа серой зоны ' + actor, mode: 'piece', target: null, zoneId: 'grey',
+  } })).json() as Counter
+  await tap(greyCounter.id)
+  const adminPage = await admin.newPage()
+  await adminPage.goto('/')
+  await adminPage.getByRole('navigation').getByRole('button', { name: 'Цех', exact: true }).click()
+  await expect(adminPage.getByRole('article', { name: 'Серая зона' }).locator('.andon-value strong, .andon-value b'))
+    .toHaveText(String(end.zones.find(zone => zone.id === 'grey')!.palletized))
   await tester.close()
   await admin.close()
 })
@@ -3436,7 +3460,7 @@ test('смена начинается с первого «+1» и встаёт �
   const counter: Counter = await (await page.request.post('/api/counters', { data: { name: 'Автосмена ' + actor, target: null, zoneId: 'test' } })).json()
   await page.goto('/')
   await pickCounter(page, counter.id)
-  await expect(page.getByText('Можно сразу считать — смена начнётся с первого «+1»')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Моя смена' })).toContainText('Смена не начата')
   await page.getByRole('button', { name: /1 штука/ }).click()
   await expect(page.getByText('Смена началась с первого нажатия.')).toBeVisible()
   await expect.poll(async () => ((await (await page.request.get('/api/counters/' + counter.id)).json()) as CountState).batch.good, { timeout: 15_000 }).toBe(1)
@@ -3745,4 +3769,152 @@ test('двое на одной позиции считают в один общ�
   await same.getByRole('button', { name: 'Считать вместе' }).click()
   await expect(page.locator('.counter-trigger')).toContainText(name)
   await Promise.all([admin.close(), second.close()])
+})
+
+test('готовый палет сохраняется один раз, отмена коробки ждёт сборку, смена маршрута сохраняет коробки', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  const packer = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(page.context(), admin.request, actor, 'operator', 'Считает мониторы')
+  await enroll(packer, admin.request, actor + 1, 'operator', 'Закрывает коробки')
+  const created = await page.request.post('/api/counters', { data: {
+    name: 'Коробки ' + actor, target: null, zoneId: 'test',
+  } })
+  expect(created.status(), await created.text()).toBe(201)
+  const counter: Counter = await created.json()
+  const counterPath = '/api/counters/' + counter.id
+  async function tap() {
+    const { batch }: CountState = await (await page.request.get(counterPath)).json()
+    const item = randomUUID()
+    const result = await page.request.post(counterPath + '/actions', {
+      data: { id: item, batchId: batch.id, kind: 'unit', tappedAt: Date.now() },
+    })
+    expect(result.ok(), await result.text()).toBeTruthy()
+    return item
+  }
+  async function box() {
+    await tap()
+    const result = await packer.request.post('/api/boxes', { data: { counter: counter.id } })
+    expect(result.status(), await result.text()).toBe(201)
+    const { id, number } = (await result.json()) as { id: string; number: string }
+    return { id, number }
+  }
+
+  const first = await box()
+  const quick = '/api/pallets/quick'
+  const query = quick + '?' + new URLSearchParams({ counter: counter.id, mode: 'boxed' })
+  const { revision } = await (await admin.request.get(query)).json()
+  const data = { counter: counter.id, mode: 'boxed', revision, requestId: randomUUID() }
+  const release = () => packer.request.patch('/api/boxes/' + first.id, { data: { action: 'release' } })
+  const postgres = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  const blocker = await postgres.connect()
+  try {
+    // Сборка уже держит строку счётчика, когда отмена успевает прочитать коробку.
+    await blocker.query('SELECT pg_advisory_lock(741060120)')
+    let packing: ReturnType<APIRequestContext['post']> | undefined
+    let cancelling: ReturnType<APIRequestContext['patch']> | undefined
+    const waitForLock = async (statement: string) =>
+      expect.poll(async () => (await blocker.query(`
+        SELECT 1 FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND wait_event_type='Lock' AND query=$1
+      `, [statement])).rowCount).toBe(1)
+    try {
+      packing = admin.request.post(quick, { data })
+      await waitForLock('SELECT pg_advisory_xact_lock(741060120)')
+      cancelling = release()
+      await waitForLock('SELECT id FROM counters WHERE id=$1 FOR UPDATE')
+    } finally {
+      await blocker.query('SELECT pg_advisory_unlock(741060120)')
+    }
+    const [packed, cancelled] = await Promise.all([packing!, cancelling!])
+    expect(packed.status(), await packed.text()).toBe(201)
+    expect(cancelled.status()).toBe(409)
+    const saved = (await packed.json()) as { id: string; boxes: number; quantity: number }
+    const retry = await admin.request.post(quick, { data })
+    expect(retry.status()).toBe(201)
+    expect(await retry.json()).toEqual(saved)
+    expect((await blocker.query('SELECT pallet_id,released_at FROM boxes WHERE id=$1', [first.id])).rows)
+      .toEqual([{ pallet_id: saved.id, released_at: null }])
+  } finally {
+    blocker.release()
+    await postgres.end()
+  }
+
+  const second = await box()
+  const rejectedItem = await tap()
+  await tap()
+  const mixed = await packer.request.post('/api/boxes', { data: { counter: counter.id } })
+  expect(mixed.status(), await mixed.text()).toBe(201)
+  const defect = await page.request.post('/api/items/' + rejectedItem + '/defect', { data: {
+    id: randomUUID(), subject: 'Экран', detail: 'Пятно',
+  } })
+  expect(defect.ok(), await defect.text()).toBeTruthy()
+
+  const original = (await (await admin.request.get('/api/zones')).json() as Zone[]).find(zone => zone.id === 'test')!
+  const { code, name, kind, repairZone, palletZone, boxes, position, archived } = original
+  const saveRoute = (next: string | null | undefined, useBoxes: boolean | undefined) =>
+    admin.request.patch('/api/zones/test', { data: { code, name, kind, repairZone, palletZone: next, boxes: useBoxes, position, archived } })
+  const queue = async (request: APIRequestContext) => (await (await request.get('/api/pallets/queue')).json()) as PalletQueue
+  try {
+    expect((await saveRoute(palletZone, false)).ok()).toBeTruthy()
+    expect((await packer.request.post('/api/boxes', { data: { counter: counter.id } })).status()).toBe(409)
+    expect((await queue(packer.request)).zones.find(zone => zone.id === 'grey')?.models.find(model => model.id === counter.id))
+      .toMatchObject({ useBoxes: false, boxes: 2, boxed: 2 })
+    expect((await saveRoute(null, false)).ok()).toBeTruthy()
+    expect((await queue(page.request)).zones.flatMap(zone => zone.models).some(model => model.id === counter.id)).toBe(false)
+    expect((await queue(packer.request)).zones.find(zone => zone.id === null)?.models.find(model => model.id === counter.id))
+      .toMatchObject({ boxes: 2, boxed: 2, releasableBoxes: expect.arrayContaining([second]) })
+    expect(await (await page.request.get(query)).json()).toMatchObject({ quantity: 0, boxes: 0 })
+    const ready = await (await packer.request.get(query)).json()
+    const saved = await packer.request.post(quick, { data: { ...data, revision: ready.revision, requestId: randomUUID() } })
+    expect(saved.status(), await saved.text()).toBe(201)
+    expect(await saved.json()).toMatchObject({ boxes: 2, quantity: 2 })
+
+    expect((await saveRoute(palletZone, false)).ok()).toBeTruthy()
+    const loose = await tap()
+    const looseQuery = quick + '?' + new URLSearchParams({ counter: counter.id, mode: 'loose' })
+    const loosePreview = await (await packer.request.get(looseQuery)).json()
+    expect(loosePreview.quantity).toBe(1)
+    expect((await page.request.post(counterPath + '/undo', { data: { itemId: loose } })).ok()).toBeTruthy()
+    await tap()
+    const replacement = await (await packer.request.get(looseQuery)).json()
+    expect(replacement.quantity).toBe(1)
+    expect(replacement.revision).not.toBe(loosePreview.revision)
+    const outdated = await packer.request.post(quick, { data: {
+      counter: counter.id, mode: 'loose', revision: loosePreview.revision, requestId: randomUUID(),
+    } })
+    expect(outdated.status()).toBe(409)
+  } finally {
+    await saveRoute(palletZone, boxes)
+    await Promise.all([admin.close(), packer.close()])
+  }
+})
+
+test('нормализованные названия счётчиков уникальны при совместной работе и правке', async ({ browser, request }) => {
+  const first = await browser.newContext()
+  const second = await browser.newContext()
+  expect((await request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  await enroll(first, request, actor, 'operator', 'Первый счётчик')
+  await enroll(second, request, actor + 1, 'operator', 'Второй счётчик')
+  const name = 'Ёмкость белая ' + actor
+  const same = 'ЕМКОСТЬ\t  БЕЛАЯ ' + actor
+  const create = (person: APIRequestContext, title: string, zoneId: string) =>
+    person.post('/api/counters', { data: { name: title, target: null, zoneId } })
+  const responses = await Promise.all([create(first.request, name, 'test'), create(second.request, same, 'test')])
+  expect(responses.map(response => response.status()).sort()).toEqual([200, 201])
+  const saved: Counter = await responses.find(response => response.status() === 201)!.json()
+  expect((await responses.find(response => response.status() === 200)!.json()).existing.id).toBe(saved.id)
+
+  const moved: Counter = await (await create(second.request, name, 'grey')).json()
+  const other: Counter = await (await create(second.request, 'Другая модель ' + actor, 'test')).json()
+  const edit = (counter: Counter, title: string, zoneId: string) =>
+    second.request.patch('/api/counters/' + counter.id, { data: { name: title, target: null, zoneId } })
+  expect((await edit(moved, name, 'test')).status()).toBe(409)
+  expect((await edit(other, same, 'test')).status()).toBe(409)
+  const bulk = await second.request.post('/api/counters/bulk', { data: {
+    id: randomUUID(), mode: 'piece', target: null, names: [name, same],
+  } })
+  expect(bulk.status()).toBe(400)
+  await Promise.all([first.close(), second.close()])
 })

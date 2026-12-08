@@ -1,6 +1,6 @@
 import type { Pool } from 'pg'
 import { contributionsSql } from './count-contributions'
-import { freeGoodSql } from './pallet-queries'
+import { good, packingRouteJoins, statusJoins, unpackedPalletItemsSql } from './pallet-queries'
 import type { WorkshopReport } from './types'
 
 /**
@@ -49,6 +49,22 @@ export async function workshopReport(db: Pool, input: { from: string; to: string
         ON x.source_at >= $1 AND x.source_at < $2 AND extract(hour FROM x.source_at AT TIME ZONE $4)=h
         AND ($3::uuid IS NOT NULL OR x.counter_id IN (SELECT id FROM counters WHERE final_product))
       GROUP BY h
+    ), pallet_routes AS MATERIALIZED (
+      SELECT dest.id AS zone, c.id
+      FROM counters c ${packingRouteJoins}
+      WHERE ($3::uuid IS NULL OR c.id=$3)
+    ), pallet_unpacked AS MATERIALIZED (
+      ${unpackedPalletItemsSql('SELECT id FROM pallet_routes', false)}
+    ), pallet_waiting AS (
+      SELECT r.zone,count(*) AS waiting
+      FROM pallet_unpacked e JOIN pallet_routes r ON r.id=e.counter_id ${statusJoins}
+      WHERE fix.total>=0 AND ${good}
+      GROUP BY r.zone
+    ), pallet_packed AS (
+      SELECT r.zone,count(*) AS palletized
+      FROM pallet_routes r JOIN pallets p ON p.counter_id=r.id AND p.released_at IS NULL
+      JOIN pallet_items pi ON pi.pallet_id=p.id AND pi.released_at IS NULL
+      WHERE p.created_at >= $1 AND p.created_at < $2 GROUP BY r.zone
     ), active AS (
       SELECT s.actor AS id,s.name,s.job,m.role,s.started_at AS "startedAt",rest.started_at AS "onBreakSince",s.zone_id AS "zoneId",
         (SELECT max(e.recorded_at) FROM events e WHERE e.actor=s.actor AND e.recorded_at >= s.started_at) AS "lastAt"
@@ -127,15 +143,10 @@ export async function workshopReport(db: Pool, input: { from: string; to: string
       -- всего и по позициям, где палет собирают. Палет относится к позиции по текущей настройке позиции его счётчика.
       'pallet',(SELECT jsonb_build_object('waiting',coalesce(sum(waiting),0),'palletized',coalesce(sum(palletized),0),
         'zones',coalesce(jsonb_agg(jsonb_build_object('id',zone,'waiting',waiting,'palletized',palletized) ORDER BY zone) FILTER (WHERE zone IS NOT NULL),'[]'::jsonb))
-        FROM (
-          SELECT src.pallet_zone AS zone,
-            (SELECT count(*) ${freeGoodSql} AND b.counter_id IN (SELECT c.id FROM counters c WHERE c.zone_id IN
-              (SELECT id FROM zones s WHERE s.pallet_zone=src.pallet_zone AND NOT s.archived)) AND ($3::uuid IS NULL OR b.counter_id=$3)) AS waiting,
-            (SELECT count(*) FROM pallet_items pi JOIN pallets p ON p.id=pi.pallet_id JOIN counters c ON c.id=p.counter_id
-              JOIN zones s ON s.id=c.zone_id AND s.pallet_zone=src.pallet_zone
-              WHERE pi.released_at IS NULL AND p.created_at >= $1 AND p.created_at < $2 AND ($3::uuid IS NULL OR p.counter_id=$3)) AS palletized
-          FROM zones src WHERE src.pallet_zone IS NOT NULL AND NOT src.archived GROUP BY src.pallet_zone
-        ) q),
+        FROM (SELECT groups.zone,coalesce(w.waiting,0) AS waiting,coalesce(p.palletized,0) AS palletized
+          FROM (SELECT DISTINCT dest.id AS zone FROM zones src
+            JOIN zones dest ON dest.id=src.pallet_zone AND NOT dest.archived WHERE NOT src.archived) groups
+          LEFT JOIN pallet_waiting w ON w.zone=groups.zone LEFT JOIN pallet_packed p ON p.zone=groups.zone) q),
       'active',coalesce((SELECT jsonb_agg(a ORDER BY a."startedAt",a.id) FROM active a),'[]'::jsonb)
     ) AS report
   `, [input.from, input.to, input.counter ?? null, input.tz ?? 'Europe/Moscow'])

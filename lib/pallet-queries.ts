@@ -11,7 +11,19 @@ export const statusJoins = `
 export const good = "(fix.defects + (d.id IS NOT NULL)::int <= 0 OR w.status='good')"
 
 /** Счётчики позиций, у которых настроен путь до палета («Годные идут на палет в…»): их годные сразу ждут палета. */
-export const palletSourceSql = `SELECT c.id FROM counters c JOIN zones z ON z.id=c.zone_id WHERE z.pallet_zone IS NOT NULL AND NOT z.archived`
+export const packingRouteJoins = `JOIN zones src ON src.id=c.zone_id AND NOT src.archived
+  JOIN zones dest ON dest.id=src.pallet_zone AND NOT dest.archived`
+export const palletSourceSql = `SELECT c.id FROM counters c ${packingRouteJoins}`
+
+export const unpackedSql = `NOT EXISTS (SELECT FROM pallet_items pi WHERE pi.item_id=e.id AND pi.released_at IS NULL)`
+
+/** Вычисляем брак и правки только для ещё не упакованных изделий нужных счётчиков. */
+export const unpackedPalletItemsSql = (sources: string, looseOnly: boolean) => `
+  SELECT e.id,e.seq,b.counter_id
+  FROM (${sources}) source JOIN batches b ON b.counter_id=source.id AND b.deleted_at IS NULL
+  JOIN events e ON e.batch_id=b.id AND e.kind='unit'
+  WHERE ${unpackedSql} ${looseOnly ? looseSql : ''}
+`
 
 /** Годные изделия, которые ещё не в палете. */
 export const freeGoodSql = `
@@ -19,7 +31,7 @@ export const freeGoodSql = `
   JOIN members m ON m.id=e.actor
   ${statusJoins}
   WHERE b.deleted_at IS NULL AND e.kind='unit' AND fix.total>=0 AND ${good}
-    AND NOT EXISTS (SELECT FROM pallet_items pi WHERE pi.item_id=e.id AND pi.released_at IS NULL)
+    AND ${unpackedSql}
 `
 
 /** Не лежит в коробке (коробку целиком кладут на палет отдельно). */

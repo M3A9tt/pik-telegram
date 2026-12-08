@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto'
 import type { PoolClient } from 'pg'
+import { once } from './bulk'
 import { HttpError, nextPalletNumberSql } from './db'
-import { freeGoodSql, good, palletCandidateSql, statusJoins, palletSourceSql, looseSql } from './pallet-queries'
-import type { Member, Pallet, PalletMember, PalletSet } from './types'
+import { good, packingRouteJoins, palletCandidateSql, statusJoins, unpackedPalletItemsSql, unpackedSql } from './pallet-queries'
+import type { Member, Pallet, PalletMember, PalletPackingMode, PalletPreview, PalletQueue, PalletQueueModel, PalletSet } from './types'
 import { manager } from './types'
 
 async function nextPalletNumber(db: DB) {
@@ -22,24 +24,47 @@ export async function palletCandidates(db: DB, viewer: Member, counter: string, 
   return { entries: rows.slice(0,30), next: rows.length>30 ? rows[29].recordNumber : null, nextNumber: await nextPalletNumber(db), total }
 }
 
-type QueueModel = { id: string; name: string; waiting: number; boxes: number; boxed: number }
-/**
- * Очередь палета по позициям, где его собирают: какие модели (счётчики), сколько годных ждёт россыпью
- * и сколько готовых коробок. Путь и «через коробки» задаёт администратор у позиций.
- */
-export async function palletQueue(db: DB) {
-  const { rows } = await db.query<QueueModel & { zone: string; zoneName: string; useBoxes: boolean }>(`
-    SELECT dest.id AS zone, dest.name AS "zoneName", c.id, c.name, src.boxes AS "useBoxes",
-      coalesce(w.waiting,0)::int AS waiting, coalesce(x.boxes,0)::int AS boxes, coalesce(x.boxed,0)::int AS boxed
-    FROM counters c JOIN zones src ON src.id=c.zone_id AND NOT src.archived JOIN zones dest ON dest.id=src.pallet_zone
-    LEFT JOIN (SELECT b.counter_id, count(*) AS waiting ${freeGoodSql} ${looseSql} AND b.counter_id IN (${palletSourceSql})
-      GROUP BY b.counter_id) w ON w.counter_id=c.id
-    LEFT JOIN (SELECT bx.counter_id, count(DISTINCT bx.id) AS boxes, count(bi.item_id) AS boxed
-      FROM boxes bx LEFT JOIN box_items bi ON bi.box_id=bx.id AND bi.released_at IS NULL
-      WHERE bx.released_at IS NULL AND bx.pallet_id IS NULL GROUP BY bx.counter_id) x ON x.counter_id=c.id
-    ORDER BY dest.position, dest.id, coalesce(w.waiting,0)+coalesce(x.boxed,0) DESC, c.name, c.id
-  `)
-  const zones: { id: string; name: string; models: (QueueModel & { useBoxes: boolean })[] }[] = []
+const boxItems = `
+  SELECT bx.id AS box_id,e.id
+  FROM ready_boxes bx JOIN box_items bi ON bi.box_id=bx.id AND bi.released_at IS NULL
+  JOIN events e ON e.id=bi.item_id AND e.kind='unit'
+  JOIN batches b ON b.id=e.batch_id AND b.counter_id=bx.counter_id AND b.deleted_at IS NULL
+  ${statusJoins}
+  WHERE fix.total>=0 AND ${good} AND ${unpackedSql}
+`
+
+export async function palletQueue(db: DB, viewer: Member): Promise<PalletQueue> {
+  const { rows } = await db.query<PalletQueueModel & { zone: string | null; zoneName: string }>(`
+    WITH packing_routes AS (
+      SELECT c.id, dest.id AS zone, dest.name, dest.position, src.boxes
+      FROM counters c ${packingRouteJoins}
+    ), unpacked AS MATERIALIZED (
+      ${unpackedPalletItemsSql('SELECT id FROM packing_routes', true)}
+    ), loose AS (
+      SELECT e.counter_id,count(*)::int AS waiting FROM unpacked e ${statusJoins}
+      WHERE fix.total>=0 AND ${good} GROUP BY e.counter_id
+    ), ready_boxes AS (
+      SELECT bx.id,bx.counter_id,bx.number,bx.created_by
+      FROM boxes bx LEFT JOIN packing_routes r ON r.id=bx.counter_id
+      WHERE bx.released_at IS NULL AND bx.pallet_id IS NULL AND (r.id IS NOT NULL OR $2::boolean OR bx.created_by=$1)
+    ), box_quantities AS (
+      SELECT box_id,count(*)::int AS quantity FROM (${boxItems}) items GROUP BY box_id
+    ), boxed AS (
+      SELECT bx.counter_id,count(q.box_id)::int AS boxes,coalesce(sum(q.quantity),0)::int AS quantity,
+        coalesce(jsonb_agg(jsonb_build_object('id',bx.id,'number',bx.number::text) ORDER BY bx.number)
+          FILTER (WHERE ($2::boolean OR bx.created_by=$1) AND (NOT coalesce(r.boxes,false) OR q.box_id IS NULL)), '[]') AS releasable
+      FROM ready_boxes bx LEFT JOIN box_quantities q ON q.box_id=bx.id
+      LEFT JOIN packing_routes r ON r.id=bx.counter_id GROUP BY bx.counter_id
+    )
+    SELECT r.zone,coalesce(r.name,'Готовые коробки') AS "zoneName",c.id,c.name,
+      coalesce(r.boxes,false) AS "useBoxes",coalesce(w.waiting,0) AS waiting,
+      coalesce(x.boxes,0) AS boxes,coalesce(x.quantity,0) AS boxed,coalesce(x.releasable,'[]') AS "releasableBoxes"
+    FROM counters c LEFT JOIN packing_routes r ON r.id=c.id
+    LEFT JOIN loose w ON w.counter_id=c.id LEFT JOIN boxed x ON x.counter_id=c.id
+    WHERE r.id IS NOT NULL OR x.counter_id IS NOT NULL
+    ORDER BY r.position NULLS LAST,r.zone,coalesce(w.waiting,0)+coalesce(x.quantity,0) DESC,c.name,c.id
+  `, [viewer.id, manager(viewer.role)])
+  const zones: PalletQueue['zones'] = []
   for (const { zone, zoneName, ...model } of rows) {
     if (zones.at(-1)?.id !== zone) zones.push({ id: zone, name: zoneName, models: [] })
     zones.at(-1)!.models.push(model)
@@ -47,10 +72,25 @@ export async function palletQueue(db: DB) {
   return { zones }
 }
 
-/** «Коробка готова»: всё, что ждёт россыпью на этой модели, ложится в новую коробку. Считать не нужно. */
+async function packingRoute(db: DB, counter: string, lock = false) {
+  const { rows: [route] } = await db.query<{ source: string; destination: string; boxes: boolean }>(`
+    WITH source AS MATERIALIZED (
+      SELECT src.id,src.pallet_zone,src.boxes,src.archived
+      FROM counters c JOIN zones src ON src.id=c.zone_id WHERE c.id=$1 ${lock ? 'FOR SHARE OF src' : ''}
+    ), destination AS MATERIALIZED (
+      SELECT dest.id,dest.archived FROM source s JOIN zones dest ON dest.id=s.pallet_zone ${lock ? 'FOR SHARE OF dest' : ''}
+    )
+    SELECT s.id AS source,d.id AS destination,s.boxes
+    FROM source s JOIN destination d ON d.id=s.pallet_zone WHERE NOT s.archived AND NOT d.archived
+  `, [counter])
+  return route
+}
+
+/** «Коробка готова»: годные россыпью ложатся в новую коробку. */
 export async function createBox(db: PoolClient, editor: Member, counter: string) {
   const locked = await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [counter])
   if (!locked.rowCount) throw new HttpError(404, 'Счётчик не найден.')
+  if (!(await packingRoute(db, counter, true))?.boxes) throw new HttpError(409, 'Упаковка в коробки выключена.')
   const { rows } = await db.query<{ id: string }>(`SELECT e.id ${candidates} ORDER BY e.seq LIMIT 500`, [counter, manager(editor.role), editor.id])
   if (!rows.length) throw new HttpError(409, 'Класть в коробку нечего: новых годных нет.')
   const { rows: [box] } = await db.query<{ id: string; number: string }>(
@@ -59,34 +99,67 @@ export async function createBox(db: PoolClient, editor: Member, counter: string)
   return { ...box, quantity: rows.length }
 }
 
-/** Отменить коробку (нажали по ошибке): изделия снова ждут россыпью. Только пока коробка не на палете. */
 export async function releaseBox(db: PoolClient, editor: Member, box: string) {
   const { rows: [info] } = await db.query<{ counter_id: string; created_by: string }>(
-    'SELECT counter_id,created_by FROM boxes WHERE id=$1 AND released_at IS NULL AND pallet_id IS NULL', [box])
-  if (!info) throw new HttpError(404, 'Коробка не найдена или уже на палете.')
-  if (!manager(editor.role) && editor.id!==info.created_by) throw new HttpError(403, 'Отменить коробку может её автор или администратор.')
+    'SELECT counter_id,created_by FROM boxes WHERE id=$1', [box])
+  if (!info) throw new HttpError(404, 'Коробка не найдена.')
+  if (!manager(editor.role) && editor.id!==info.created_by) throw new HttpError(403, 'Отменить коробку может её автор, мастер или администратор.')
   await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [info.counter_id])
-  await db.query('UPDATE boxes SET released_at=transaction_timestamp() WHERE id=$1', [box])
+  const released = await db.query(`
+    UPDATE boxes SET released_at=transaction_timestamp() WHERE id=$1 AND released_at IS NULL AND pallet_id IS NULL
+  `, [box])
+  if (!released.rowCount) throw new HttpError(409, 'Коробку уже отменили или поставили на палет.')
   await db.query('UPDATE box_items SET released_at=transaction_timestamp() WHERE box_id=$1 AND released_at IS NULL', [box])
   return { ok: true }
 }
 
-/** «Палет готов» при работе коробками: все готовые коробки модели (годные в них) — на новый палет. */
-export async function palletFromBoxes(db: PoolClient, editor: Member, counter: string) {
-  const locked = await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [counter])
-  if (!locked.rowCount) throw new HttpError(404, 'Счётчик не найден.')
-  const { rows: ready } = await db.query<{ id: string }>(
-    'SELECT id FROM boxes WHERE counter_id=$1 AND released_at IS NULL AND pallet_id IS NULL', [counter])
-  if (!ready.length) throw new HttpError(409, 'Готовых коробок нет.')
-  const { rows: items } = await db.query<{ id: string }>(`
-    SELECT e.id ${freeGoodSql} AND b.counter_id=$1
-      AND ($2::boolean OR e.actor=$3 OR b.counter_id IN (${palletSourceSql}))
-      AND EXISTS (SELECT FROM box_items bi WHERE bi.item_id=e.id AND bi.released_at IS NULL AND bi.box_id=ANY($4::uuid[]))
-  `, [counter, manager(editor.role), editor.id, ready.map(box => box.id)])
-  if (!items.length) throw new HttpError(409, 'В готовых коробках нет годных изделий.')
-  const pallet = await insertPallet(db, editor, counter, items.map(item => item.id))
-  await db.query('UPDATE boxes SET pallet_id=$1 WHERE id=ANY($2::uuid[])', [pallet.id, ready.map(box => box.id)])
-  return { ...pallet, boxes: ready.length, quantity: items.length }
+async function quickComposition(db: DB, editor: Member, counter: string, mode: PalletPackingMode, lock = false) {
+  const route = await packingRoute(db, counter, lock)
+  if (mode === 'loose' && (!route || route.boxes)) throw new HttpError(409, 'Путь до палета изменился. Откройте сборку снова.')
+  const { rows } = mode === 'boxed'
+    ? await db.query<{ id: string; box_id: string | null }>(`
+        WITH ready_boxes AS (
+          SELECT id,counter_id FROM boxes WHERE counter_id=$1 AND released_at IS NULL AND pallet_id IS NULL
+            AND ($2::boolean OR created_by=$3)
+        )
+        ${boxItems} ORDER BY bx.id,e.id
+      `, [counter, Boolean(route) || manager(editor.role), editor.id])
+    : await db.query<{ id: string; box_id: string | null }>(`
+        WITH unpacked AS MATERIALIZED (${unpackedPalletItemsSql('SELECT $1::uuid AS id', true)})
+        SELECT e.id,NULL AS box_id FROM unpacked e ${statusJoins}
+        WHERE fix.total>=0 AND ${good} ORDER BY e.seq
+      `, [counter])
+  const items = mode === 'loose' ? rows.slice(0,500) : rows
+  const boxes = [...new Set(items.flatMap(item => item.box_id ? [item.box_id] : []))]
+  const revision = createHash('sha256').update(JSON.stringify([counter, mode, route, rows])).digest('hex')
+  return { items: items.map(item => item.id), boxes, preview: { revision, quantity: items.length, boxes: boxes.length } }
+}
+
+export async function previewQuickPallet(db: DB, editor: Member, counter: string, mode: PalletPackingMode): Promise<PalletPreview> {
+  return (await quickComposition(db, editor, counter, mode)).preview
+}
+
+export async function confirmQuickPallet(db: PoolClient, editor: Member, input: {
+  counter: string; mode: PalletPackingMode; revision: string; requestId: string
+}) {
+  return once(db, editor.id, input.requestId, 'pallets', input, async () => {
+    const locked = await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [input.counter])
+    if (!locked.rowCount) throw new HttpError(404, 'Счётчик не найден.')
+    const { items, boxes, preview } = await quickComposition(db, editor, input.counter, input.mode, true)
+    if (preview.revision !== input.revision || !items.length) {
+      throw new HttpError(409, 'Состав палета изменился. Проверьте количество ещё раз.')
+    }
+    const pallet = await insertPallet(db, editor, input.counter, items)
+    if (boxes.length) {
+      await db.query('UPDATE boxes SET pallet_id=$1 WHERE id=ANY($2::uuid[])', [pallet.id, boxes])
+      // Брак не едет на палет. После ремонта изделие сможет снова попасть в очередь.
+      await db.query(`
+        UPDATE box_items SET released_at=transaction_timestamp()
+        WHERE box_id=ANY($1::uuid[]) AND released_at IS NULL AND NOT (item_id=ANY($2::uuid[]))
+      `, [boxes, items])
+    }
+    return { ...pallet, boxes: boxes.length, quantity: items.length }
+  })
 }
 
 /** Все свободные годные записи счётчика (или одной партии) одним действием — до 500, старые первыми. */

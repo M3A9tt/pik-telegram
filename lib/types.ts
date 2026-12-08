@@ -196,3 +196,11 @@ export type PalletSet = {
 export type PalletMember = {
   id: string; recordNumber: string; serial: string | null; status: 'good' | 'defect' | 'removed'
 }
+
+export type PalletPackingMode = 'loose' | 'boxed'
+export type PalletPreview = { revision: string; quantity: number; boxes: number }
+export type PalletQueueModel = {
+  id: string; name: string; waiting: number; boxes: number; boxed: number; useBoxes: boolean
+  releasableBoxes: { id: string; number: string }[]
+}
+export type PalletQueue = { zones: { id: string | null; name: string; models: PalletQueueModel[] }[] }

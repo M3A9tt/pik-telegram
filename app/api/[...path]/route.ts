@@ -3,12 +3,12 @@ import { randomBytes } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { session, sessionToken, setSession, telegramIdentity } from '../../../lib/auth'
-import { createCounters, fillBatches, joinCounter, once, sameCounter } from '../../../lib/bulk'
+import { counterKeySql, createCounters, distinctCounterNames, fillBatches, joinCounter, lockCounterNames, once, sameCounter } from '../../../lib/bulk'
 import { correctCount, countHistory } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, recordUnits, transaction, undoTap } from '../../../lib/db'
 import { defectSuggestions } from '../../../lib/defect-suggestions'
 import { editItemSerial } from '../../../lib/item-serials'
-import { createBox, createPallet, listPallets, palletFromBoxes, palletQueue, releaseBox, palletCandidateIds, palletCandidates, palletContents, releasePallet } from '../../../lib/pallets'
+import { confirmQuickPallet, createBox, createPallet, listPallets, palletQueue, previewQuickPallet, releaseBox, palletCandidateIds, palletCandidates, palletContents, releasePallet } from '../../../lib/pallets'
 import { changeRegister, serialRegister } from '../../../lib/serial-register'
 import { editDefect, findDefect, swapDefectNumbers } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
@@ -37,6 +37,7 @@ const id = z.uuid()
 const text = z.string().trim().min(1).max(80)
 const personName = z.string().trim().min(2).max(80).regex(/\p{L}/u, 'Напишите фамилию.')
 const pageNumber = z.string().regex(/^[1-9]\d{0,18}$/).refine(value => BigInt(value) <= 9223372036854775807n)
+const quickPallet = z.object({ counter: id, mode: z.enum(['loose', 'boxed']) })
 const label = z.string().trim().max(80)
 const target = z.number().int().min(1).max(1_000_000)
 const mode = z.enum(['piece', 'set', 'batch'])
@@ -258,7 +259,7 @@ async function handle(request: NextRequest, context: Context) {
     }
 
     allow(user)
-    if (['summary', 'defects', 'items', 'serial-register', 'pallets', 'counters', 'shifts'].includes(path[0])) {
+    if (['summary', 'defects', 'items', 'serial-register', 'pallets', 'boxes', 'counters', 'shifts'].includes(path[0])) {
       await ensureRepairSchema()
     }
     if (route === 'join-requests' && method === 'GET') {
@@ -378,7 +379,17 @@ async function handle(request: NextRequest, context: Context) {
     }
 
     if (route === 'pallets/queue' && method === 'GET') {
-      return json(await palletQueue(db))
+      return json(await palletQueue(db, user))
+    }
+    if (route === 'pallets/quick' && method === 'GET') {
+      const operator = allow(user, 'operator')
+      const { counter, mode } = quickPallet.parse(Object.fromEntries(request.nextUrl.searchParams))
+      return json(await previewQuickPallet(db, operator, counter, mode))
+    }
+    if (route === 'pallets/quick' && method === 'POST') {
+      const input = quickPallet.extend({ revision: z.string().regex(/^[a-f0-9]{64}$/), requestId: id }).parse(await body(request))
+      return json(await transaction(async client =>
+        confirmQuickPallet(client, allow(await member(client, identity.id, true), 'operator'), input)), 201)
     }
     if (route === 'boxes' && method === 'POST') {
       const { counter } = z.object({ counter: id }).parse(await body(request))
@@ -390,8 +401,8 @@ async function handle(request: NextRequest, context: Context) {
       return json(await transaction(async client => releaseBox(client, allow(await member(client, identity.id, true), 'operator'), box)))
     }
     if (route === 'pallets/boxed' && method === 'POST') {
-      const { counter } = z.object({ counter: id }).parse(await body(request))
-      return json(await transaction(async client => palletFromBoxes(client, allow(await member(client, identity.id, true), 'operator'), counter)), 201)
+      allow(user, 'operator')
+      throw new HttpError(409, 'Откройте «Пик» заново, чтобы проверить количество перед сборкой палета.')
     }
     if (route === 'pallets/candidates/ids' && method === 'GET') {
       allow(user, 'operator')
@@ -708,6 +719,7 @@ async function handle(request: NextRequest, context: Context) {
       const result = await transaction(async client => {
         const creator = allow(await member(client, identity.id, true), 'operator')
         if (input.zoneId) await knownZone(client, input.zoneId)
+        await lockCounterNames(client)
         const existing = await sameCounter(client, input.name, input.zoneId ?? null)
         if (existing) return { existing }
         const [created] = await createCounters(client, creator, [input.name], chosen, input.target, input.scanReminder)
@@ -731,12 +743,11 @@ async function handle(request: NextRequest, context: Context) {
     if (route === 'counters/bulk' && method === 'POST') {
       const input = z.object({ id, names: z.array(text).min(2).max(25), mode, target: target.nullable(), scanReminder: z.boolean().optional() }).parse(await body(request))
       if ((input.mode === 'batch') !== (input.target !== null)) throw new HttpError(400, 'Проверьте тип и норму подсчёта.')
-      if (new Set(input.names.map(name => name.toLowerCase())).size !== input.names.length) {
-        throw new HttpError(400, 'Укажите разные названия счётчиков.')
-      }
       return json(await transaction(async client => {
         const creator = allow(await member(client, identity.id, true), 'operator')
         return once(client, creator.id, input.id, 'counters', input, async () => {
+          if (!await distinctCounterNames(client, input.names)) throw new HttpError(400, 'Укажите разные названия счётчиков.')
+          await lockCounterNames(client)
           for (const name of input.names) {
             if (await sameCounter(client, name, null)) throw new HttpError(409, `Счётчик «${name}» уже есть. Откройте его в списке и считайте в нём.`)
           }
@@ -766,15 +777,21 @@ async function handle(request: NextRequest, context: Context) {
       const input = z.strictObject({ name: text, target: target.nullable(), scanReminder: z.boolean().optional(), zoneId: zoneId.nullable().optional(), finalProduct: z.boolean().optional() }).parse(await body(request))
       return json(await transaction(async client => {
         const editor = allow(await member(client, identity.id, true), 'operator')
-        const current = (await client.query(
-          'SELECT target FROM counters WHERE id=$1 AND ($2::boolean OR owner_id=$3) FOR UPDATE',
-          [counter, manager(editor.role), editor.id],
+        await lockCounterNames(client)
+        const current = (await client.query<{ target: number | null; zone_id: string | null; same_name: boolean }>(
+          `SELECT target, zone_id, ${counterKeySql('name')} = ${counterKeySql('$4')} AS same_name
+           FROM counters WHERE id=$1 AND ($2::boolean OR owner_id=$3) FOR UPDATE`,
+          [counter, manager(editor.role), editor.id, input.name],
         )).rows[0]
         if (!current) throw new HttpError(404, 'Счётчик не найден.')
         if ((input.target === null) !== (current.target === null)) {
           throw new HttpError(409, 'Для другого режима создайте отдельный счётчик.')
         }
         if (input.zoneId) await knownZone(client, input.zoneId)
+        const destination = input.zoneId === undefined ? current.zone_id : input.zoneId
+        if ((!current.same_name || destination !== current.zone_id) && await sameCounter(client, input.name, destination, counter)) {
+          throw new HttpError(409, `Счётчик «${input.name}» уже есть на этой позиции.`)
+        }
         return (await client.query(`UPDATE counters SET name=$2,target=$3,scan_reminder=COALESCE($4,scan_reminder),
           zone_id=CASE WHEN $5::boolean THEN $6 ELSE zone_id END, final_product=COALESCE($7,final_product) WHERE id=$1 RETURNING *`,
           [counter, input.name, input.target, input.scanReminder, input.zoneId !== undefined, input.zoneId ?? null, input.finalProduct ?? null])).rows[0]

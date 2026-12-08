@@ -27,6 +27,7 @@
 | [reports-batch-totals.png](reports-batch-totals.png) | Итоги партий |
 | [pallet-grey-zone.png](pallet-grey-zone.png) | Серая зона: «В коробке сейчас», «На палете сейчас», «Коробка готова», «Палет готов» (PR 21) |
 | [pallet-confirm.png](pallet-confirm.png) | «Палет готов?»: количество крупно, подтвердить через 5 секунд |
+| [pallet-reconfirm.png](pallet-reconfirm.png) | «Палет готов?»: состав изменился, показано новое количество и отсчёт запущен заново |
 
 ## Цех (мастер)
 
