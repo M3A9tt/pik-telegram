@@ -163,6 +163,24 @@ export async function findDefect(viewer: Member, code: string, db: Queryable = d
   return withHistory(db, await findReport(db, viewer, ticket), ticket)
 }
 
+// Брак ищут по серийнику на изделии: номер «Б-Счётчик-N» хранит старое название счётчика после переименования.
+// Серийник штучного брака лежит на событии брака (правка серийника изделия меняет и его), группового — в defect_position_serials.
+export async function findDefectsBySerial(viewer: Member, serial: string, db: Queryable = database()) {
+  const { rows: tickets } = await db.query<Ticket>(`
+    SELECT DISTINCT number,unit FROM (
+      SELECT defect_number AS number,0 AS unit,serial FROM events
+      WHERE kind='defect' AND defect_number IS NOT NULL AND serial IS NOT NULL
+      UNION ALL
+      SELECT defect_number,unit,serial FROM defect_position_serials
+    ) found
+    WHERE upper(serial)=upper($1) OR ($1 ~ '^[0-9]{4}([0-9]{3})?$' AND right(serial,length($1))=$1)
+    ORDER BY number DESC,unit DESC LIMIT 20
+  `, [serial])
+  const reports: DefectReport[] = []
+  for (const ticket of tickets) reports.push(...await defectReports(viewer, { offset: 0 }, ticket, db))
+  return reports
+}
+
 async function reserveNumber(db: PoolClient, target: Ticket, list: string, number: string) {
   const { rows: [prefix] } = await db.query<{ key: string; name: string }>(`
     SELECT l.key,l.name FROM defect_list_ranges r JOIN defect_lists l ON l.key=r.list_key

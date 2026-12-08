@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { ArrowDown, ArrowLeft, ArrowUp, ChevronRight, Clipboard, Clock, MapPin, MonitorSmartphone, Pencil, Plus } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronRight, Clipboard, Clock, MapPin, MonitorSmartphone, Pencil, Plus, ScanBarcode } from 'lucide-react'
 import { DefectExplorer, noDefectFilters, type DefectFilters, type DefectPeriod } from './defect-report'
 import { RatioBar, ReportBadge, type ReportKind } from './art'
 import { ApiError, api, message } from '../lib/client'
@@ -10,7 +10,8 @@ import { manager, repairStatuses, counterModes, roles, type Batch, type BatchClo
 import { cleanDefect, CorrectionReason, defectEntered, DefectGroupsFields, DefectPicker, useDefectGroups } from './defect-entry'
 import { Dialog } from './dialog'
 import { ItemSearch, RepairEditor } from './operations'
-import { SerialInput } from './serial'
+import { lastSerialDigits, SerialInput } from './serial'
+import { BarcodeScanner, scannedSerial } from './scanner'
 import { SerialRegister } from './serial-register'
 import { Pallets } from './pallets'
 import { CountHistory, ShiftHistory, ShiftScheduleForm } from './shifts'
@@ -23,8 +24,8 @@ type Person = Pick<Member, 'id' | 'name' | 'job'>
 function useSubmit() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  async function run(event: FormEvent, action: () => Promise<void>) {
-    event.preventDefault()
+  async function run(event: FormEvent | undefined, action: () => Promise<void>) {
+    event?.preventDefault()
     if (busy) return
     setBusy(true)
     setError('')
@@ -350,22 +351,43 @@ export function AddCountEditor({ edit, onClose, onSaved }: {
 
 function DefectLookup({ updated, onEdit }: { updated?: DefectReport; onEdit: (code: string) => void }) {
   const form = useSubmit()
-  const [match, setMatch] = useState<DefectReport>()
-  const shown = match && updated?.originalCode === match.originalCode &&
-    updated.revision >= match.revision && updated.workflowVersion >= match.workflowVersion ? updated : match
+  const [matches, setMatches] = useState<DefectReport[]>()
+  const [scanning, setScanning] = useState(false)
+  const [camera, setCamera] = useState(false)
+  useEffect(() => setCamera(Boolean(navigator.mediaDevices?.getUserMedia)), [])
+  const shown = matches?.map(match => updated?.originalCode === match.originalCode &&
+    updated.revision >= match.revision && updated.workflowVersion >= match.workflowVersion ? updated : match)
+  async function find(query: string) {
+    setMatches(undefined)
+    // Старые наклейки «Б-Счётчик-N» тоже находятся, но основной поиск — по серийнику на изделии.
+    if (/^[БB]\s*[-‐‑‒–—−]/iu.test(query)) return setMatches([await api<DefectReport>('defects/' + encodeURIComponent(query))])
+    const scanned = scannedSerial(query)
+    const serial = scanned && !/^[0-9]+$/.test(query) ? lastSerialDigits(scanned) : query
+    setMatches(await api<DefectReport[]>('defects?' + new URLSearchParams({ serial })))
+  }
   return <section className="defect-lookup">
     <form className="card form" onSubmit={event => {
-      const code = String(new FormData(event.currentTarget).get('code') ?? '').trim()
-      void form.run(event, async () => {
-        setMatch(undefined)
-        setMatch(await api<DefectReport>('defects/' + encodeURIComponent(code)))
-      })
+      const query = String(new FormData(event.currentTarget).get('code') ?? '').trim()
+      void form.run(event, () => find(query))
     }}>
-      <label>Номер брака<input name="code" placeholder="Б-Мониторы-16" maxLength={110} autoCapitalize="characters" required /></label>
+      <label>Серийник или номер брака
+        <span className="serial-field">
+          <input name="code" placeholder="0000000" maxLength={120} autoComplete="off" required />
+          {camera && <button type="button" className="serial-scan" onClick={() => setScanning(true)}>
+            <ScanBarcode size={20} /> Сканировать
+          </button>}
+        </span>
+      </label>
       <button className="secondary" disabled={form.busy}>Найти брак</button>
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
     </form>
-    {shown && <div aria-label="Результат поиска"><DefectCard item={shown} onEdit={onEdit} /></div>}
+    {scanning && <BarcodeScanner onClose={() => setScanning(false)} onManual={() => setScanning(false)} onDetected={value => {
+      setScanning(false)
+      void form.run(undefined, () => find(value))
+    }} />}
+    {shown && <div aria-label="Результат поиска">
+      {shown.length ? shown.map(item => <DefectCard key={item.originalCode} item={item} onEdit={onEdit} />) : <p>Брака с этим серийником нет.</p>}
+    </div>}
   </section>
 }
 
