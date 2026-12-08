@@ -742,6 +742,7 @@ export default function Home() {
         </section>}
         {tab === 'summary' && <SummaryPanel key={(summaryDuplicate?.defectCode ?? summaryDuplicate?.itemId ?? 'summary') + ':' + summaryView + ':' + (defectPeople ?? []).join()} initialDefectPeople={defectPeople} user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} initialSerialShift={summarySerialShift} latestShift={currentShiftId} initialBatch={summaryBatch} initialDuplicate={summaryDuplicate} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
         {tab === 'workshop' && canSeeWorkshop && <Workshop counters={counters} canMark={manager(user.role)} me={user.id} onOpenProfile={openProfile}
+          onOpenPallets={user.role !== 'viewer' ? () => { setSummaryDuplicate(undefined); setSummaryBatch(undefined); setSummaryView('pallet-grey'); setTab('summary') } : undefined}
           onOpenDefects={people => { setSummaryDuplicate(undefined); setSummaryBatch(undefined); setDefectPeople(people); setSummaryView('defects'); setTab('summary') }} />}
         {tab === 'team' && manager(user.role) && <Team user={user} onOpenProfile={openProfile} onRequests={setJoinRequests} />}
         {tab === 'profile' && <>

@@ -1,5 +1,6 @@
 import type { Pool } from 'pg'
 import { contributionsSql } from './count-contributions'
+import { freeGoodSql, testCountersSql } from './pallet-queries'
 import type { WorkshopReport } from './types'
 
 /**
@@ -118,6 +119,12 @@ export async function workshopReport(db: Pool, input: { from: string; to: string
       'hourlyOutput',(SELECT jsonb_agg(good ORDER BY hour) FROM by_output),
       'schedule',(SELECT jsonb_build_object('starts',to_char(starts,'HH24:MI'),'ends',to_char(ends,'HH24:MI'),
         'lunchStarts',to_char(lunch_starts,'HH24:MI'),'lunchEnds',to_char(lunch_ends,'HH24:MI')) FROM shift_schedule LIMIT 1),
+      -- Серая зона: годные с теста ждут палета (сейчас, за всё время) и сколько изделий легло на палеты за период.
+      'grey',jsonb_build_object(
+        'waiting',(SELECT count(*) ${freeGoodSql} AND b.counter_id IN (${testCountersSql}) AND ($3::uuid IS NULL OR b.counter_id=$3)),
+        'palletized',(SELECT count(*) FROM pallet_items pi JOIN pallets p ON p.id=pi.pallet_id
+          WHERE pi.released_at IS NULL AND p.created_at >= $1 AND p.created_at < $2 AND ($3::uuid IS NULL OR p.counter_id=$3)),
+        'models',(SELECT count(*) FROM (${testCountersSql}) t)),
       'active',coalesce((SELECT jsonb_agg(a ORDER BY a."startedAt",a.id) FROM active a),'[]'::jsonb)
     ) AS report
   `, [input.from, input.to, input.counter ?? null, input.tz ?? 'Europe/Moscow'])

@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg'
 import { HttpError, nextPalletNumberSql } from './db'
-import { good, palletCandidateSql, statusJoins } from './pallet-queries'
+import { freeGoodSql, good, palletCandidateSql, statusJoins, testCountersSql } from './pallet-queries'
 import type { Member, Pallet, PalletMember, PalletSet } from './types'
 import { manager } from './types'
 
@@ -20,6 +20,18 @@ export async function palletCandidates(db: DB, viewer: Member, counter: string, 
   `, [counter, manager(viewer.role), viewer.id, before ?? null])
   const { rows: [{ total }] } = await db.query<{ total: number }>(`SELECT count(*)::int AS total ${candidates}`, [counter, manager(viewer.role), viewer.id])
   return { entries: rows.slice(0,30), next: rows.length>30 ? rows[29].recordNumber : null, nextNumber: await nextPalletNumber(db), total }
+}
+
+/** Серая зона: годные с теста, которые ещё не на палете, по моделям (счётчикам). */
+export async function greyZone(db: DB) {
+  const { rows } = await db.query<{ id: string; name: string; waiting: number }>(`
+    SELECT c.id, c.name, coalesce(w.waiting,0)::int AS waiting
+    FROM counters c LEFT JOIN (SELECT b.counter_id, count(*) AS waiting ${freeGoodSql} AND b.counter_id IN (${testCountersSql})
+      GROUP BY b.counter_id) w ON w.counter_id=c.id
+    WHERE c.id IN (${testCountersSql})
+    ORDER BY coalesce(w.waiting,0) DESC, c.name, c.id
+  `)
+  return { models: rows }
 }
 
 /** Все свободные годные записи счётчика (или одной партии) одним действием — до 500, старые первыми. */

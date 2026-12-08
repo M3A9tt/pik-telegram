@@ -8,7 +8,7 @@ import { correctCount, countHistory } from '../../../lib/corrections'
 import { countEditPermission, countState, database, HttpError, member, record, recordUnits, transaction, undoTap } from '../../../lib/db'
 import { defectSuggestions } from '../../../lib/defect-suggestions'
 import { editItemSerial } from '../../../lib/item-serials'
-import { createPallet, listPallets, palletCandidateIds, palletCandidates, palletContents, releasePallet } from '../../../lib/pallets'
+import { createPallet, greyZone, listPallets, palletCandidateIds, palletCandidates, palletContents, releasePallet } from '../../../lib/pallets'
 import { changeRegister, serialRegister } from '../../../lib/serial-register'
 import { editDefect, findDefect, swapDefectNumbers } from '../../../lib/defects'
 import { decideRequest, joinStatus, joinTeam } from '../../../lib/onboarding'
@@ -377,6 +377,9 @@ async function handle(request: NextRequest, context: Context) {
       }), 201)
     }
 
+    if (route === 'pallets/grey' && method === 'GET') {
+      return json(await greyZone(db))
+    }
     if (route === 'pallets/candidates/ids' && method === 'GET') {
       allow(user, 'operator')
       const { counter, batch } = z.object({ counter: id, batch: z.coerce.number().int().positive().optional() })

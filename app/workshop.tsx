@@ -317,12 +317,15 @@ function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpen
   </li>
 }
 
-function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, counters, now, live, hourRange, onCall, onCallAll }: {
+function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, counters, now, live, hourRange, onCall, onCallAll, onOpenPallets }: {
   zone: Zone; stats?: ZoneStats; lamp: ZoneLamp; people: Person[]; repair?: Zone; repairStats?: ZoneStats; report: Report
   counters: Counter[]; now: number; live: boolean; hourRange: [number, number]; onCall?: (person: Person) => void; onCallAll?: (people: Person[]) => void
+  onOpenPallets?: () => void
 }) {
   const [open, setOpen] = useState(false)
-  const value = stats ? stats.good + stats.setsGood : 0
+  // Серая зона: сюда сразу приходят годные с теста, здесь их кладут на палеты.
+  const grey = zone.kind === 'packing' && report.grey?.models ? report.grey : undefined
+  const value = (stats ? stats.good + stats.setsGood : 0) + (grey?.palletized ?? 0)
   const intake = zone.kind === 'intake'
   const own = new Set(counters.filter(counter => counter.zone_id === zone.id).map(counter => counter.id))
   // Что именно сделано на позиции: изделие и количество, а не одно число.
@@ -334,11 +337,12 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
       <Lamp tone={lamp.tone} />
       <span className="andon-name"><span className="andon-title"><ZoneCode zone={zone} /><b>{zone.name}</b></span>
         <small>{lamp.status}{live && people.length > 0 && ` · ${people.length} ${plural(people.length, 'человек', 'человека', 'человек')}`}</small></span>
-      <span className="andon-value"><b>{number(value)}</b><small>{zoneVerb[zone.kind]}</small></span>
+      <span className="andon-value"><b>{number(value)}</b><small>{grey ? 'на палетах' : zoneVerb[zone.kind]}</small></span>
       <ChevronDown className="andon-chevron" size={18} aria-hidden="true" />
     </button>
     <div className="andon-meta">
       <PeopleDots people={people} />
+      {grey && <span className="andon-grey-wait">ждут палета <b>{number(grey.waiting)}</b></span>}
       {!intake && stats?.hourly && <Sparkline values={stats.hourly} from={hourRange[0]} to={hourRange[1]} />}
       {lamp.defects > 0 && <DefectChip count={lamp.defects} share={lamp.share >= 1 ? lamp.share : undefined} />}
       {lamp.defects > 0 && (repair || stats?.repaired || stats?.scrapped) ? <span className="andon-defect-route">
@@ -349,6 +353,8 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
       <b>{number(item.good + item.setsGood)}</b>{item.defects + item.setsDefects > 0 ? <DefectChip count={item.defects + item.setsDefects} /> : <span />}</li>)}</ul>}
     {open && <div className="andon-detail">
       {intake && !own.size && <p>Нет счётчиков приёмки: создайте счётчик на позиции «Шлюз».</p>}
+      {grey && <p>Годные с теста сразу попадают сюда. Сейчас ждут палета: {number(grey.waiting)}.</p>}
+      {grey && onOpenPallets && <button type="button" className="secondary" onClick={onOpenPallets}>Собрать палет</button>}
       {people.length ? <ul className="people-list">{people.map(person => <PersonRow key={person.id} person={person} now={now} onCall={onCall} showZone={false} />)}</ul>
         : <p>{live ? 'Сейчас на позиции никого нет.' : 'Кто стоял на позиции, видно только за сегодня.'}</p>}
       {onCallAll && working.length > 1 && <button type="button" className="secondary andon-call-all" onClick={() => onCallAll(working)}>
@@ -455,8 +461,8 @@ const filters: { key: Filter; label: string; test: (person: Person) => boolean }
   { key: 'out', label: 'Не на смене', test: person => ['no-shift', 'off', 'absent', 'unknown'].includes(person.state) },
 ]
 
-export function Workshop({ counters, onOpenDefects, onOpenProfile, canMark = false, me }: {
-  counters: Counter[]; onOpenDefects?: (people?: string[]) => void; onOpenProfile?: (id: string) => void; canMark?: boolean; me?: string
+export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets, canMark = false, me }: {
+  counters: Counter[]; onOpenDefects?: (people?: string[]) => void; onOpenProfile?: (id: string) => void; onOpenPallets?: () => void; canMark?: boolean; me?: string
 }) {
   const [counter, setCounter] = useState('')
   const [period, setPeriod] = useState('today')
@@ -616,7 +622,6 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, canMark = fal
   const readyZones = routeZones.filter(zone => zone.kind === 'output' || zone.kind === 'test')
   const zoneValue = (zone: Zone) => (stats.get(zone.id)?.good ?? 0) + (stats.get(zone.id)?.setsGood ?? 0)
   const zoneReady = readyZones.reduce((sum, zone) => sum + zoneValue(zone), 0)
-  const packed = routeZones.filter(zone => zone.kind === 'packing').reduce((sum, zone) => sum + zoneValue(zone), 0)
   // Одно «Готово»: конечные изделия, если их отметили; иначе — позиции выпуска (конвейер и тест). Не ноль из-за пустой настройки.
   const byFinal = Boolean(counter) || Boolean(data.finalNames?.length)
   const allDefects = data.counters.reduce((sum, item) => sum + item.defects + item.setsDefects, 0)
@@ -646,7 +651,8 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, canMark = fal
         {Boolean(totals.setsGood || totals.setsDefects) && <div><dt>Комплекты</dt><dd>{number(totals.setsGood)}<small>брак {totals.setsDefects}</small></dd></div>}
         {live && <div><dt>На смене</dt><dd>{onShift.length}{present !== undefined && <small>из {present}</small>}</dd></div>}
         {live && <div><dt>На обеде</dt><dd>{resting.length}{resting.some(person => person.state === 'long-break') && <small>есть дольше {LONG_BREAK_MIN} мин</small>}</dd></div>}
-        {!counter && packed > 0 && heroReady > packed && <div><dt>Ждут упаковки</dt><dd>{number(heroReady - packed)}</dd></div>}
+        {data.grey && data.grey.models > 0 && <div><dt>Ждут палета</dt><dd>{number(data.grey.waiting)}<small>в серой зоне</small></dd></div>}
+        {data.grey && data.grey.models > 0 && <div><dt>На палетах</dt><dd>{number(data.grey.palletized)}<small>{periodWord}</small></dd></div>}
         {(!live || totals.closed > 0) && <div><dt>Партий</dt><dd>{number(totals.closed)}</dd></div>}
       </dl>
     </section>
@@ -675,7 +681,7 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, canMark = fal
           const here = people.filter(person => person.zone?.id === zone.id)
           return <ZoneRow key={zone.id} zone={zone} stats={stats.get(zone.id)} lamp={lamps.get(zone.id)!} people={here}
             repair={repair} repairStats={repair && stats.get(repair.id)} report={data} counters={counters} now={now} live={live}
-            hourRange={hourRange} onCall={call} onCallAll={callAll && (group => callAll(group, 'quiet'))} />
+            hourRange={hourRange} onCall={call} onCallAll={callAll && (group => callAll(group, 'quiet'))} onOpenPallets={onOpenPallets} />
         })}
       </div>
     </section>}

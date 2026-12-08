@@ -2963,6 +2963,71 @@ test('комплект без серийника учитывается и уд�
   await admin.close()
 })
 
+test('годные с теста сразу ждут палета в серой зоне, палет собирает другой человек', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  const tester = await browser.newContext()
+  await enroll(tester, admin.request, actor, 'operator', 'Тестировщик')
+  await shiftOn(tester.request)
+  await enroll(page.context(), admin.request, actor + 1, 'operator', 'Упаковщик')
+  await shiftOn(page.request)
+  const day = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10)
+  const params = () => new URLSearchParams({ from: new Date(`${day}T00:00:00+03:00`).toISOString(), to: new Date(Date.now() + 60_000).toISOString() })
+  const grey = async () => ((await (await admin.request.get('/api/summary/workshop?' + params())).json()) as WorkshopReport).grey!
+  const start = await grey()
+
+  const created = await tester.request.post('/api/counters', { data: { name: 'Монитор 27 ' + actor, mode: 'piece', target: null, zoneId: 'test' } })
+  expect(created.ok(), await created.text()).toBeTruthy()
+  const counter = (await created.json()) as Counter
+  const own = await tester.request.post('/api/counters', { data: { name: 'Не тест ' + actor, mode: 'piece', target: null, zoneId: 'big' } })
+  const other = (await own.json()) as Counter
+  async function tap(id: string) {
+    const state: CountState = await (await tester.request.get('/api/counters/' + id)).json()
+    const item = randomUUID()
+    const result = await tester.request.post('/api/counters/' + id + '/actions', { data: {
+      id: item, batchId: state.batch.id, modeVersion: state.batch.modeVersion, kind: 'unit', tappedAt: Date.now(),
+    } })
+    expect(result.ok(), await result.text()).toBeTruthy()
+    return item
+  }
+  await tap(counter.id); await tap(counter.id)
+  const bad = await tap(counter.id)
+  const offTest = await tap(other.id)
+  const state: CountState = await (await tester.request.get('/api/counters/' + counter.id)).json()
+  expect((await tester.request.post('/api/counters/' + counter.id + '/actions', { data: {
+    id: randomUUID(), itemId: bad, batchId: state.batch.id, modeVersion: state.batch.modeVersion,
+    kind: 'defect', tappedAt: Date.now(), report: { subject: 'Экран', detail: 'Полоса' },
+  } })).ok()).toBeTruthy()
+
+  // Годные с теста видны в серой зоне всем, чужие изделия не с теста — нет.
+  const models = (await (await page.request.get('/api/pallets/grey')).json()).models as { id: string; waiting: number }[]
+  expect(models.find(model => model.id === counter.id)?.waiting).toBe(2)
+  expect(models.some(model => model.id === other.id)).toBeFalsy()
+  expect((await (await page.request.get('/api/pallets/candidates?counter=' + other.id)).json()).total).toBe(0)
+  expect((await page.request.post('/api/pallets', { data: { counter: other.id, items: [offTest] } })).status()).toBe(409)
+  expect((await grey()).waiting).toBe(start.waiting + 2)
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Отчёты', exact: true }).click()
+  await page.getByRole('button', { name: 'Палеты', exact: true }).click()
+  const palletView = page.getByRole('region', { name: 'Палеты' })
+  await palletView.getByRole('button', { name: 'Собрать палет' }).click()
+  const greyZone = palletView.getByRole('region', { name: 'Серая зона' })
+  await greyZone.getByRole('button', { name: new RegExp('Монитор 27 ' + actor) }).click()
+  await expect(greyZone.getByRole('button', { name: new RegExp('Монитор 27 ' + actor) })).toHaveAttribute('aria-pressed', 'true')
+  await expect(palletView.getByLabel('Счётчик палетов')).toHaveAttribute('data-value', counter.id)
+  await palletView.getByRole('button', { name: /Все свободные · 2 шт/ }).click()
+  await palletView.getByRole('button', { name: 'Собрать палет · 2 шт' }).click()
+  await expect(palletView.getByRole('status')).toContainText('создан')
+
+  const end = await grey()
+  expect(end.waiting).toBe(start.waiting)
+  expect(end.palletized).toBe(start.palletized + 2)
+  await tester.close()
+  await admin.close()
+})
+
 test('палет собирает только выбранные годные комплекты и не меняет счётчики', async ({ page, browser }) => {
   const admin = await browser.newContext()
   expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()

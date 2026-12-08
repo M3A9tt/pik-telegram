@@ -10,12 +10,22 @@ export const statusJoins = `
 `
 export const good = "(fix.defects + (d.id IS NOT NULL)::int <= 0 OR w.status='good')"
 
-export const palletCandidateSql = (counter: string, admin: string, viewer: string) => `
+/** Счётчики позиций «Тест»: их годные изделия сразу идут в серую зону и ждут палета. */
+export const testCountersSql = `SELECT c.id FROM counters c JOIN zones z ON z.id=c.zone_id WHERE z.kind='test' AND NOT z.archived`
+
+/** Годные изделия, которые ещё не в палете. */
+export const freeGoodSql = `
   FROM events e JOIN batches b ON b.id=e.batch_id
   JOIN members m ON m.id=e.actor
   ${statusJoins}
-  WHERE b.counter_id=${counter} AND b.deleted_at IS NULL AND e.kind='unit'
-    AND (${admin}::boolean OR e.actor=${viewer}) AND fix.total>=0 AND ${good}
+  WHERE b.deleted_at IS NULL AND e.kind='unit' AND fix.total>=0 AND ${good}
     AND NOT EXISTS (SELECT FROM pallet_items pi WHERE pi.item_id=e.id AND pi.released_at IS NULL)
+`
+
+// Своё оператор пакует сам; мониторы с теста пакует любой — в серой зоне работают другие люди.
+export const palletCandidateSql = (counter: string, admin: string, viewer: string) => `
+  ${freeGoodSql}
+    AND b.counter_id=${counter}
+    AND (${admin}::boolean OR e.actor=${viewer} OR b.counter_id IN (${testCountersSql}))
 `
 

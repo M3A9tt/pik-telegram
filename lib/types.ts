@@ -165,6 +165,8 @@ export type WorkshopReport = {
   schedule?: { starts: string; ends: string; lunchStarts?: string; lunchEnds?: string }
   /** Сегодняшние просьбы мастера, по последней на человека. Только мастерам и администраторам. */
   nudges?: Nudge[]
+  /** Серая зона: waiting — годные с теста, ещё не на палете; palletized — легло на палеты за период; models — счётчиков на тесте. */
+  grey?: { waiting: number; palletized: number; models: number }
 }
 export type ZoneStats = WorkshopTotals & {
   id: string; people: number; resting: number; lastAt: string | null; repaired: number; scrapped: number; hourly: number[]
