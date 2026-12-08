@@ -60,7 +60,7 @@ export function ZonesAdmin() {
       const repair = String(values.get('repairZone') ?? '')
       const result = await api<Zone>(zone ? 'zones/' + zone.id : 'zones', zone ? 'PATCH' : 'POST', {
         code: String(values.get('code')), name: String(values.get('name')), kind: String(values.get('kind')),
-        repairZone: repair || null, position: Number(values.get('position') || 0), archived: values.has('archived'),
+        repairZone: repair || null, palletZone: String(values.get('palletZone') ?? '') || null, boxes: values.has('boxes'), position: Number(values.get('position') || 0), archived: values.has('archived'),
       })
       setSaved(result.id)
       if (!zone) form.reset()
@@ -82,13 +82,19 @@ export function ZonesAdmin() {
       </Select></label>
       <label>Порядок<input name="position" type="number" min={0} max={10000} defaultValue={zone?.position ?? (zones.at(-1)?.position ?? 0) + 10} /></label>
     </div>
+    <label>Годные идут на палет в<Select name="palletZone" defaultValue={zone?.palletZone ?? ''}>
+      <option value="">Не на палет</option>
+      {zones.filter(item => item.id !== zone?.id && !item.archived && item.kind !== 'repair').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+    </Select></label>
+    <label className="check"><input type="checkbox" name="boxes" defaultChecked={zone?.boxes ?? false} /> Сначала в коробки, потом коробки на палет</label>
   </>
   return <section className="zones-admin">
     <h2>Позиции цеха</h2>
     <p>В «Готово» идут «Выпуск» и «Тест».</p>
+    <p>«Годные идут на палет в…»: куда сразу уходят годные с позиции. С коробками — «Коробка готова», потом «Палет готов».</p>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="list">{zones.map(zone => <details className="card zone-row" key={zone.id}>
-      <summary><ZoneCode zone={zone} /><span><b>{zone.name}</b><small>{zoneKinds[zone.kind]}{zone.archived ? ' · скрыта' : ''}</small></span></summary>
+      <summary><ZoneCode zone={zone} /><span><b>{zone.name}</b><small>{zoneKinds[zone.kind]}{zone.palletZone ? ' · палет: ' + (zones.find(item => item.id === zone.palletZone)?.name ?? '…') + (zone.boxes ? ', через коробки' : '') : ''}{zone.archived ? ' · скрыта' : ''}</small></span></summary>
       <form className="form" onSubmit={event => { event.preventDefault(); void save(event.currentTarget, zone) }}>
         {fields(zone)}
         <label className="check"><input type="checkbox" name="archived" defaultChecked={zone.archived} /> Скрыть позицию</label>

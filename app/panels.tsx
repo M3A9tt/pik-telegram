@@ -487,7 +487,7 @@ function ReportsMenu({ onOpen }: { onOpen: (view: MenuTarget) => void }) {
   </section>
 }
 
-export type ReportView = 'menu' | 'count' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallet-create'
+export type ReportView = 'menu' | 'count' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallet-create' | 'pallet-grey'
 export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounter, initialView, initialBatch, initialDuplicate, initialSerialShift, initialDefectPeople, latestShift, onChanged, onForbidden }: {
   user: Member; counters: Counter[]; canAdjust: boolean; canEdit: boolean; initialCounter?: string; initialView: ReportView; initialDefectPeople?: string[]
   initialBatch?: { id: string; number: number }; initialDuplicate?: DuplicateItem; initialSerialShift?: string; latestShift?: string; onChanged: () => void; onForbidden: (text: string) => void
@@ -499,7 +499,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [pendingSwap, setPendingSwap] = useState(false)
   const [swapError, setSwapError] = useState('')
   const [revision, setRevision] = useState(0)
-  type SummaryView = 'menu' | 'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallets' | 'pallet-create'
+  type SummaryView = 'menu' | 'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallets' | 'pallet-create' | 'pallet-grey'
   const [view, setViewState] = useState<SummaryView>(initialView)
   const setView = (next: SummaryView) => { setViewState(next); window.scrollTo({ top: 0 }) }
   const [defectFilters, setDefectFilters] = useState<DefectFilters>({ ...noDefectFilters, people: initialDefectPeople ?? [],
@@ -520,7 +520,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [error, setError] = useState('')
   useEffect(() => { void api<Person[]>('members').then(setPeople).catch(() => {}) }, [])
   useEffect(() => {
-    if (view === 'menu' || view==='items' || view === 'serials' || view === 'pallets' || view === 'pallet-create') return
+    if (view === 'menu' || view==='items' || view === 'serials' || view === 'pallets' || view === 'pallet-create' || view === 'pallet-grey') return
     let active = true
     // Один запрос за раз: на медленной связи ответ может идти дольше интервала, и запросы копились бы в очередь.
     let loading = false
@@ -611,8 +611,9 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const setShare = state?.sets.total
     ? (state.sets.defects / state.sets.total * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) : '0'
   const share = state?.total ? (state.defects / state.total * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) : '0'
-  if (view === 'pallets' || view === 'pallet-create') return <Pallets counters={counters} initialCounter={initialCounter}
-    startCreating={view === 'pallet-create'} canCreate={user.role !== 'viewer'} onBack={() => setView('menu')} />
+  // Из «Цеха» палет собирают из серой зоны: счётчик выбирается по тому, где больше ждут.
+  if (view === 'pallets' || view === 'pallet-create' || view === 'pallet-grey') return <Pallets counters={counters}
+    initialCounter={view === 'pallet-grey' ? undefined : initialCounter} startCreating={view !== 'pallets'} canCreate={user.role !== 'viewer'} onBack={() => setView('menu')} />
   if (view === 'serials') return <SerialRegister counters={counters}
     initialCounter={initialView === 'serials' ? initialCounter : undefined}
     initialShift={initialView === 'serials' ? initialSerialShift : undefined} latestShift={latestShift}
@@ -824,7 +825,7 @@ export function Team({ user, onOpenProfile, onRequests }: {
     </>}
 
     {view === 'settings' && <div className="list team-settings">
-      <SettingsEntry icon={<MapPin size={21} />} title="Позиции цеха" text="Участки и куда уходит брак" onClick={() => setView('zones')} />
+      <SettingsEntry icon={<MapPin size={21} />} title="Позиции цеха" text="Участки, куда уходит брак и где собирают палет" onClick={() => setView('zones')} />
       <SettingsEntry icon={<Clock size={21} />} title="Рабочий день"
         text={schedule ? `${schedule.starts}–${schedule.ends}${schedule.lunchStarts ? ` · обед ${schedule.lunchStarts}–${schedule.lunchEnds}` : ''}` : 'Начало, конец и обед'}
         onClick={() => setView('schedule')} />

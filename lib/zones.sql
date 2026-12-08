@@ -33,3 +33,37 @@ CREATE TABLE IF NOT EXISTS shift_zones (
   PRIMARY KEY (shift_id, started_at)
 );
 CREATE INDEX IF NOT EXISTS counters_zone ON counters(zone_id);
+
+-- Путь до палета: годные со счётчиков позиции сразу ждут палета на позиции pallet_zone (например, Тест → Серая зона).
+-- Настраивает администратор. Значение по умолчанию ставится один раз — когда колонки ещё нет; потом правки не перетираются.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM information_schema.columns WHERE table_name='zones' AND column_name='pallet_zone') THEN
+    ALTER TABLE zones ADD COLUMN pallet_zone text REFERENCES zones(id);
+    UPDATE zones SET pallet_zone='grey' WHERE kind='test' AND EXISTS (SELECT FROM zones g WHERE g.id='grey');
+  END IF;
+END $$;
+
+-- Коробки: годные складывают в коробку (сколько влезло — 5…30), коробки — на палет. Включается у позиции флагом boxes.
+CREATE TABLE IF NOT EXISTS boxes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  number bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+  counter_id uuid NOT NULL REFERENCES counters(id),
+  created_by text NOT NULL REFERENCES members(id),
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  pallet_id uuid REFERENCES pallets(id),
+  released_at timestamptz
+);
+CREATE TABLE IF NOT EXISTS box_items (
+  box_id uuid NOT NULL REFERENCES boxes(id),
+  item_id uuid NOT NULL,
+  released_at timestamptz,
+  PRIMARY KEY (box_id, item_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS box_items_active_item ON box_items(item_id) WHERE released_at IS NULL;
+CREATE INDEX IF NOT EXISTS boxes_ready ON boxes(counter_id) WHERE released_at IS NULL AND pallet_id IS NULL;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM information_schema.columns WHERE table_name='zones' AND column_name='boxes') THEN
+    ALTER TABLE zones ADD COLUMN boxes boolean NOT NULL DEFAULT false;
+    UPDATE zones SET boxes=true WHERE pallet_zone IS NOT NULL;
+  END IF;
+END $$;

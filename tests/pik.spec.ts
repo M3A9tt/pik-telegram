@@ -2964,6 +2964,117 @@ test('комплект без серийника учитывается и уд�
   await admin.close()
 })
 
+test('путь до палета из настроек позиций: годные с теста ждут палета в серой зоне, палет собирает другой человек', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  const tester = await browser.newContext()
+  await enroll(tester, admin.request, actor, 'operator', 'Тестировщик')
+  await shiftOn(tester.request)
+  await enroll(page.context(), admin.request, actor + 1, 'operator', 'Упаковщик')
+  await shiftOn(page.request)
+  const day = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10)
+  const params = () => new URLSearchParams({ from: new Date(`${day}T00:00:00+03:00`).toISOString(), to: new Date(Date.now() + 60_000).toISOString() })
+  const pallet = async () => ((await (await admin.request.get('/api/summary/workshop?' + params())).json()) as WorkshopReport).pallet!
+  type Queue = { zones: { id: string; models: { id: string; waiting: number }[] }[] }
+  const queue = async () => (await (await page.request.get('/api/pallets/queue')).json()) as Queue
+  const waiting = async (counter: string) => (await queue()).zones.flatMap(zone => zone.models).find(model => model.id === counter)?.waiting
+  const zones = async () => (await (await admin.request.get('/api/zones')).json()) as Zone[]
+  async function route(id: string, palletZone: string | null) {
+    const zone = (await zones()).find(item => item.id === id)!
+    const result = await admin.request.patch('/api/zones/' + id, { data: { code: zone.code, name: zone.name, kind: zone.kind,
+      repairZone: zone.repairZone, position: zone.position, archived: zone.archived, palletZone } })
+    expect(result.ok(), await result.text()).toBeTruthy()
+  }
+  // По умолчанию путь уже настроен: Тест → Серая зона.
+  expect((await zones()).find(zone => zone.id === 'test')?.palletZone).toBe('grey')
+  const start = await pallet()
+
+  const created = await tester.request.post('/api/counters', { data: { name: 'Монитор 27 ' + actor, mode: 'piece', target: null, zoneId: 'test' } })
+  expect(created.ok(), await created.text()).toBeTruthy()
+  const counter = (await created.json()) as Counter
+  const own = await tester.request.post('/api/counters', { data: { name: 'Не тест ' + actor, mode: 'piece', target: null, zoneId: 'big' } })
+  const other = (await own.json()) as Counter
+  async function tap(id: string) {
+    const state: CountState = await (await tester.request.get('/api/counters/' + id)).json()
+    const item = randomUUID()
+    const result = await tester.request.post('/api/counters/' + id + '/actions', { data: {
+      id: item, batchId: state.batch.id, modeVersion: state.batch.modeVersion, kind: 'unit', tappedAt: Date.now(),
+    } })
+    expect(result.ok(), await result.text()).toBeTruthy()
+    return item
+  }
+  await tap(counter.id); await tap(counter.id)
+  const bad = await tap(counter.id)
+  const offTest = await tap(other.id)
+  const state: CountState = await (await tester.request.get('/api/counters/' + counter.id)).json()
+  expect((await tester.request.post('/api/counters/' + counter.id + '/actions', { data: {
+    id: randomUUID(), itemId: bad, batchId: state.batch.id, modeVersion: state.batch.modeVersion,
+    kind: 'defect', tappedAt: Date.now(), report: { subject: 'Экран', detail: 'Полоса' },
+  } })).ok()).toBeTruthy()
+
+  // Годные с теста видны в очереди всем, чужие изделия с позиции без пути до палета — нет.
+  expect(await waiting(counter.id)).toBe(2)
+  expect(await waiting(other.id)).toBeUndefined()
+  expect((await (await page.request.get('/api/pallets/candidates?counter=' + other.id)).json()).total).toBe(0)
+  expect((await page.request.post('/api/pallets', { data: { counter: other.id, items: [offTest] } })).status()).toBe(409)
+  expect((await pallet()).waiting).toBe(start.waiting + 2)
+  expect((await pallet()).zones.find(zone => zone.id === 'grey')?.waiting).toBe(start.zones.find(zone => zone.id === 'grey')!.waiting + 2)
+
+  // Поменялся порядок работы — администратор меняет путь в настройках, без доработки.
+  await route('big', 'grey')
+  expect(await waiting(other.id)).toBe(1)
+  await route('test', null)
+  expect(await waiting(counter.id)).toBeUndefined()
+  // Без пути изделия теста — снова только свои: упаковщик их не видит.
+  expect((await (await page.request.get('/api/pallets/candidates?counter=' + counter.id)).json()).total).toBe(0)
+  await route('test', 'grey')
+  await route('big', null)
+  expect(await waiting(other.id)).toBeUndefined()
+  const selfRoute = await admin.request.patch('/api/zones/grey', { data: { code: 'СЗ', name: 'Серая зона', kind: 'packing', position: 60, palletZone: 'grey' } })
+  expect(selfRoute.status()).toBe(400)
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Отчёты', exact: true }).click()
+  await page.getByRole('button', { name: 'Палеты', exact: true }).click()
+  const palletView = page.getByRole('region', { name: 'Палеты' })
+  await palletView.getByRole('button', { name: 'Собрать палет' }).click()
+  // Тест работает через коробки (по умолчанию): «Коробка готова» забирает всё, что ждёт, «Палет готов» — готовые коробки.
+  expect((await zones()).find(zone => zone.id === 'test')?.boxes).toBe(true)
+  const model = palletView.getByRole('region', { name: 'Серая зона' }).getByRole('listitem').filter({ hasText: 'Монитор 27 ' + actor })
+  await expect(model).toContainText('В коробке сейчас2 шт')
+  await model.getByRole('button', { name: 'Коробка готова' }).click()
+  await expect(palletView.getByRole('status')).toContainText('Монитор 27 ' + actor + ', 2 шт')
+  await palletView.getByRole('status').getByRole('button', { name: 'Отменить' }).click()
+  await expect(palletView.getByRole('status')).toContainText('Коробка отменена')
+  await model.getByRole('button', { name: 'Коробка готова' }).click()
+  await expect(model).toContainText('В коробке сейчас0 шт')
+  await expect(model).toContainText('На палете сейчас2 шт1 коробка')
+  // Следующий монитор с теста ждёт новую коробку, а не попадает в собранную.
+  await tap(counter.id)
+  const next = (await queue()).zones.flatMap(zone => zone.models).find(item => item.id === counter.id) as unknown as { waiting: number; boxes: number; boxed: number }
+  expect(next).toMatchObject({ waiting: 1, boxes: 1, boxed: 2 })
+  await page.reload()
+  await page.getByRole('button', { name: 'Отчёты', exact: true }).click()
+  await page.getByRole('button', { name: 'Палеты', exact: true }).click()
+  await palletView.getByRole('button', { name: 'Собрать палет' }).click()
+  await model.getByRole('button', { name: 'Палет готов' }).click()
+  // Подтверждение: количество крупно, кнопка «Да» доступна только через 5 секунд.
+  const confirm = page.getByRole('dialog', { name: 'Палет готов?' })
+  await expect(confirm).toContainText('2 шт1 коробка')
+  await expect(confirm.getByRole('button', { name: /Проверьте количество/ })).toBeDisabled()
+  await confirm.getByRole('button', { name: 'Да, палет готов' }).click({ timeout: 8000 })
+  await expect(palletView.getByRole('status')).toContainText('1 коробка, 2 шт')
+  await expect(model).toContainText('В коробке сейчас1 шт')
+  await expect(model.getByRole('button', { name: /Палет готов/ })).toHaveCount(0)
+
+  const end = await pallet()
+  expect(end.waiting).toBe(start.waiting + 1)
+  expect(end.palletized).toBe(start.palletized + 2)
+  await tester.close()
+  await admin.close()
+})
+
 test('палет собирает только выбранные годные комплекты и не меняет счётчики', async ({ page, browser }) => {
   const admin = await browser.newContext()
   expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
