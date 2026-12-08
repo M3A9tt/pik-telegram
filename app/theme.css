@@ -1009,3 +1009,18 @@ label .select-trigger { margin-top: 2px; }
 .profile-row-value .defect-chip { margin-left: 8px; vertical-align: 1px; }
 @media (max-width: 599px) { .shift-panel .shift-zone-button svg.zone-badge { display: block; } }
 .shift-zone-button { padding: 0 6px; }
+
+/* Общий счётчик: моё и всего за смену маленькой таблицей. */
+.crew-totals { margin-top: 13px; padding-top: 11px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 13px; }
+.crew-totals table { width: 100%; border-collapse: collapse; }
+.crew-totals th, .crew-totals td { padding: 4px 0; text-align: right; font-weight: 500; }
+.crew-totals th:first-child { text-align: left; }
+.crew-totals td { width: 72px; color: var(--ink); font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums; }
+.crew-totals td.crew-defects { color: var(--defect); }
+.crew-totals tbody th { color: var(--ink); font-weight: 600; }
+.crew-totals tr.crew-total { border-top: 1px solid var(--line); }
+.crew-totals tr.crew-total th { font-weight: 800; }
+.crew-totals .shift-total-link { padding: 0; margin: 0; min-height: 28px; }
+.crew-closed { margin: 6px 0 0; text-align: right; }
+.crew-closed b { color: var(--ink); }
+.same-counter { margin: 0; line-height: 1.5; }

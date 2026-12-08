@@ -24,7 +24,7 @@ export type BatchClosure = { good: number; defects: number; defectType?: string 
 export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string; modeVersion?: number; report?: DefectDetails; serial?: string; closure?: BatchClosure }
 export type LastAddition = Pick<Member, 'name' | 'job'> & { at: string }
 export type CounterTotals = { closed: number; pieces: CountTotals; sets: CountTotals }
-export type ShiftCounts = CounterTotals & { shiftId: string }
+export type ShiftCounts = CounterTotals & { shiftId: string; mine?: { good: number; defects: number }; crew?: { name: string; good: number; defects: number }[] }
 export type CountState = {
   batch: Batch; unit: string[]; close: string[]; breaks: ShiftBreak[]; scanReminder: boolean; lastAddition: LastAddition | null; counterTotals: CounterTotals; shiftTotals?: ShiftCounts; nextPalletNumber?: string; pendingPalletSets?: number
 }
