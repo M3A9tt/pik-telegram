@@ -24,7 +24,7 @@ export async function workshopReport(db: Pool, input: { from: string; to: string
     ), contributions AS (
       ${contributionsSql('$1::timestamptz')}
     ), rolled AS (
-      SELECT counter_id,actor,
+      SELECT counter_id,actor,GROUPING(counter_id,actor) AS g,
         coalesce(sum(good) FILTER (WHERE mode <> 'set'),0) AS good,
         coalesce(sum(defects) FILTER (WHERE mode <> 'set'),0) AS defects,
         coalesce(sum(good) FILTER (WHERE mode = 'set'),0) AS "setsGood",
@@ -34,7 +34,8 @@ export async function workshopReport(db: Pool, input: { from: string; to: string
         coalesce(sum(good + defects) FILTER (WHERE NOT manual),0) AS tapped
       FROM contributions
       WHERE source_at >= $1 AND source_at < $2
-      GROUP BY GROUPING SETS ((), (counter_id), (actor))
+      -- (counter_id, actor): что именно сделал каждый — по изделиям, а не одной суммой.
+      GROUP BY GROUPING SETS ((), (counter_id), (actor), (counter_id, actor))
     ), by_hour AS (
       SELECT h AS hour, coalesce(sum(x.good + x.defects) FILTER (WHERE NOT x.manual),0) AS tapped,
         coalesce(sum(x.good + x.defects) FILTER (WHERE x.manual),0) AS manual
@@ -99,21 +100,24 @@ export async function workshopReport(db: Pool, input: { from: string; to: string
     SELECT jsonb_build_object(
       'zones',coalesce((SELECT jsonb_agg(to_jsonb(z)-'position' ORDER BY z.position,z.id) FROM zone_stats z),'[]'::jsonb),
       -- Общий выпуск — только конечные изделия; по одному выбранному счётчику — он сам.
-      'totals',CASE WHEN $3::uuid IS NOT NULL THEN (SELECT to_jsonb(r)-'counter_id'-'actor' FROM rolled r WHERE r.counter_id IS NULL AND r.actor IS NULL)
+      'totals',CASE WHEN $3::uuid IS NOT NULL THEN (SELECT to_jsonb(r)-'counter_id'-'actor'-'g' FROM rolled r WHERE r.g=3)
         ELSE (SELECT jsonb_build_object('good',coalesce(sum(r.good),0),'defects',coalesce(sum(r.defects),0),
           'setsGood',coalesce(sum(r."setsGood"),0),'setsDefects',coalesce(sum(r."setsDefects"),0),'closed',coalesce(sum(r.closed),0))
-          FROM rolled r JOIN counters c ON c.id=r.counter_id AND c.final_product) END,
+          FROM rolled r JOIN counters c ON c.id=r.counter_id AND c.final_product WHERE r.g=1) END,
       'finalNames',(SELECT coalesce(jsonb_agg(name ORDER BY name),'[]'::jsonb) FROM counters WHERE final_product),
-      'counters',coalesce((SELECT jsonb_agg(to_jsonb(r)-'counter_id'-'actor' ||
+      'counters',coalesce((SELECT jsonb_agg(to_jsonb(r)-'counter_id'-'actor'-'g' ||
         jsonb_build_object('id',c.id,'name',c.name,'final',c.final_product) ORDER BY c.final_product DESC,c.name,c.id)
-        FROM rolled r JOIN counters c ON c.id=r.counter_id),'[]'::jsonb),
-      'people',coalesce((SELECT jsonb_agg(to_jsonb(r)-'counter_id'-'actor' ||
-        jsonb_build_object('id',m.id,'name',m.name,'job',m.job) ORDER BY m.name,m.id)
-        FROM rolled r JOIN members m ON m.id=r.actor),'[]'::jsonb),
+        FROM rolled r JOIN counters c ON c.id=r.counter_id WHERE r.g=1),'[]'::jsonb),
+      'people',coalesce((SELECT jsonb_agg(to_jsonb(r)-'counter_id'-'actor'-'g' ||
+        jsonb_build_object('id',m.id,'name',m.name,'job',m.job,'items',(
+          SELECT coalesce(jsonb_agg(jsonb_build_object('id',i.counter_id,'good',i.good,'defects',i.defects,'setsGood',i."setsGood",'setsDefects',i."setsDefects")
+            ORDER BY i.good + i."setsGood" DESC),'[]'::jsonb)
+          FROM rolled i WHERE i.g=0 AND i.actor=r.actor AND i.counter_id IS NOT NULL)) ORDER BY m.name,m.id)
+        FROM rolled r JOIN members m ON m.id=r.actor WHERE r.g=2),'[]'::jsonb),
       -- По часам МСК: нажатия и внесённое вручную — видно, считают по ходу дня или переносят пачкой под конец.
       'hourly',(SELECT jsonb_agg(tapped ORDER BY hour) FROM by_hour),
       'hourlyManual',(SELECT jsonb_agg(manual ORDER BY hour) FROM by_hour),
-      'manual',(SELECT jsonb_build_object('manual',r.manual,'tapped',r.tapped) FROM rolled r WHERE r.counter_id IS NULL AND r.actor IS NULL),
+      'manual',(SELECT jsonb_build_object('manual',r.manual,'tapped',r.tapped) FROM rolled r WHERE r.g=3),
       -- Готовые конечные изделия по часам: кривая темпа дня и сравнение с прошлым рабочим днём.
       'hourlyOutput',(SELECT jsonb_agg(good ORDER BY hour) FROM by_output),
       'schedule',(SELECT jsonb_build_object('starts',to_char(starts,'HH24:MI'),'ends',to_char(ends,'HH24:MI'),
