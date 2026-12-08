@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg'
+import { HttpError } from './db'
 import type { Member } from './types'
 
 export type AttendanceRow = {
@@ -26,6 +27,7 @@ export async function attendance(db: Pool | PoolClient, day = moscowDay()) {
 }
 
 export async function markAttendance(db: PoolClient, editor: Member, day: string, memberId: string, present: boolean | null) {
+  if (!(await db.query('SELECT 1 FROM members WHERE id=$1', [memberId])).rowCount) throw new HttpError(404, 'Сотрудник не найден.')
   if (present === null) await db.query('DELETE FROM attendance WHERE day=$1 AND member_id=$2', [day, memberId])
   else await db.query(`INSERT INTO attendance (day, member_id, present, marked_by) VALUES ($1,$2,$3,$4)
     ON CONFLICT (day, member_id) DO UPDATE SET present=EXCLUDED.present, marked_by=EXCLUDED.marked_by, marked_at=clock_timestamp()`,

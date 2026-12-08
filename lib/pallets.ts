@@ -36,7 +36,9 @@ export async function palletQueue(db: DB) {
     LEFT JOIN (SELECT b.counter_id, count(*) AS waiting ${freeGoodSql} ${looseSql} AND b.counter_id IN (${palletSourceSql})
       GROUP BY b.counter_id) w ON w.counter_id=c.id
     -- В коробках считаем только годные: столько же и уйдёт на палет, а оператор сверяет это число.
-    LEFT JOIN (SELECT bx.counter_id, count(DISTINCT bx.id) AS boxes, count(bi.item_id) AS boxed, array_agg(DISTINCT bx.id) AS ids
+    -- Коробка, где годных не осталось (весь брак), в очередь не попадает: ставить на палет нечего.
+    LEFT JOIN (SELECT bx.counter_id, count(DISTINCT bx.id) FILTER (WHERE bi.item_id IS NOT NULL) AS boxes, count(bi.item_id) AS boxed,
+      array_agg(DISTINCT bx.id) FILTER (WHERE bi.item_id IS NOT NULL) AS ids
       FROM boxes bx LEFT JOIN box_items bi ON bi.box_id=bx.id AND bi.released_at IS NULL
         AND EXISTS (SELECT 1 ${freeGoodSql} AND e.id=bi.item_id)
       WHERE bx.released_at IS NULL AND bx.pallet_id IS NULL GROUP BY bx.counter_id) x ON x.counter_id=c.id

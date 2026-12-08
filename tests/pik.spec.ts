@@ -3719,6 +3719,17 @@ test('палет сохраняет ровно подтверждённое, к�
     return (await result.json()) as { id: string; quantity: number }
   }
 
+  // Монитор уже в коробке: отменить его тап нельзя, иначе коробка считала бы то, чего нет.
+  await tap()
+  const fresh = (await (await tester.request.get('/api/counters/' + counter.id)).json()) as CountState
+  const packedBox = await box()
+  const undo = await tester.request.post('/api/counters/' + counter.id + '/undo', { data: { itemId: fresh.batch.lastItem } })
+  expect(undo.status(), await undo.text()).toBe(409)
+  // Весь монитор коробки оказался браком: пустая коробка не висит в очереди с кнопкой «Палет готов».
+  const defect = await admin.request.post('/api/items/' + fresh.batch.lastItem + '/defect', { data: { id: randomUUID(), subject: 'Экран', detail: 'Полоса' } })
+  expect(defect.ok(), await defect.text()).toBeTruthy()
+  expect((await model(counter.id)).boxIds).not.toContain(packedBox.id)
+
   // Коробки: на палет идут только коробки из окна подтверждения, закрытая позже ждёт следующего палета.
   await tap()
   const first = await box()
@@ -3776,6 +3787,27 @@ test('палет сохраняет ровно подтверждённое, к�
   expect((await model(counter.id)).waiting).toBe(1)
   await boxes(true)
   await tester.close()
+  await admin.close()
+})
+
+test('явка неизвестному — 404, на обеде массовый ввод закрыт', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  expect((await admin.request.patch('/api/attendance', { data: { day: '2026-12-08', memberId: 'нет-такого', present: true } })).status()).toBe(404)
+
+  await enroll(page.context(), admin.request, actor, 'operator', 'Сборщик')
+  const counter = (await (await page.request.post('/api/counters', { data: { name: 'Обед ' + actor, target: 10 } })).json()) as Counter
+  await shiftOn(page.request)
+  const shift = await (await page.request.get('/api/shift')).json()
+  expect((await page.request.post('/api/shift/actions', { data: { id: randomUUID(), kind: 'pause', expected: shift.version, tappedAt: Date.now() } })).ok()).toBeTruthy()
+  const state = (await (await page.request.get('/api/counters/' + counter.id)).json()) as CountState
+  const fill = await page.request.post('/api/counters/' + counter.id + '/fill', { data: {
+    id: randomUUID(), batchId: state.batch.id, modeVersion: state.batch.modeVersion, close: false, count: 1, defects: 0 } })
+  expect(fill.status(), await fill.text()).toBe(409)
+  await shiftOn(page.request)
+  expect((await page.request.post('/api/counters/' + counter.id + '/fill', { data: {
+    id: randomUUID(), batchId: state.batch.id, modeVersion: state.batch.modeVersion, close: false, count: 1, defects: 0 } })).ok()).toBeTruthy()
   await admin.close()
 })
 

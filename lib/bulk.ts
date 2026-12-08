@@ -81,12 +81,9 @@ export async function fillBatches(db: PoolClient, actor: Member, counterId: stri
   if (batch.target === null || counter.target === null) throw new HttpError(409, 'Массовый ввод доступен для подсчёта по партиям.')
   const shift = (await db.query<{ id: string }>(`
     SELECT s.id FROM shifts s WHERE s.actor=$1 AND s.ended_at IS NULL
-      AND (NOT $2::boolean OR NOT EXISTS (
-        SELECT FROM shift_breaks b WHERE b.shift_id=s.id AND b.ended_at IS NULL
-      ))`, [actor.id, input.close])).rows[0]
-  if (!shift) {
-    throw new HttpError(409, input.close ? 'Начните или продолжите смену перед закрытием партий.' : 'Начните смену перед заполнением партии.')
-  }
+      AND NOT EXISTS (SELECT FROM shift_breaks b WHERE b.shift_id=s.id AND b.ended_at IS NULL)`, [actor.id])).rows[0]
+  // На обеде штуки не добавляются ни «+1», ни массовым вводом.
+  if (!shift) throw new HttpError(409, 'Начните или продолжите смену перед массовым вводом.')
   const count = input.close ? input.count : 1
   const remaining = Math.max(0, batch.target - batch.good - batch.defects)
   if (counter.scan_reminder && (remaining > 0 || count > 1)) {
