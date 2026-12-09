@@ -96,6 +96,8 @@ async function defectReports(viewer: Member, filters: Filters, ticket?: Ticket, 
       COALESCE(work.status,'new') AS status,
       COALESCE(work.version,0) AS "workflowVersion",work.assignee AS "assigneeId",assignee.name AS "assigneeName",
       page.actor AS "reporterId",
+      CASE WHEN page.unit=0 THEN (SELECT COALESCE(jsonb_agg(jsonb_build_object('subject',r.subject,'detail',r.detail) ORDER BY r.position),'[]')
+        FROM defect_reasons r WHERE r.defect_number=page.defect_number) ELSE '[]'::jsonb END AS "moreReasons",
       $3::boolean AS "canEdit",
       ($3::boolean AND ($9::boolean OR page.item_actor IS NULL OR page.item_actor=$10)) AS "canEditSerial",
       1 AS quantity,

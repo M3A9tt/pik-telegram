@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Pool, type PoolClient } from 'pg'
-import type { Action, Batch, CountState, Counter, DuplicateItem, LastAddition, Member, ShiftBreak, ShiftCounts } from './types'
+import type { Action, Batch, CountState, Counter, DefectDetails, DuplicateItem, LastAddition, Member, ShiftBreak, ShiftCounts } from './types'
 import { manager } from './types'
 import { contributionsSql } from './count-contributions'
 import { palletCandidateSql } from './pallet-queries'
@@ -173,6 +173,16 @@ export async function countState(db: Pool | PoolClient, counterId: string, actor
   if (!result.rows[0]) throw new HttpError(404, 'Счётчик не найден')
   const { unit, close, breaks, scanReminder, lastAddition, counterTotals, shiftTotals, nextPalletNumber, pendingPalletSets, ...batch } = result.rows[0]
   return { batch, unit, close, breaks, scanReminder, lastAddition, counterTotals, shiftTotals: shiftTotals ?? undefined, nextPalletNumber: nextPalletNumber ?? undefined, pendingPalletSets: pendingPalletSets ?? undefined }
+}
+
+/** Вторая и дальше причины брака штуки. Повтор действия их не удваивает: ключ — номер брака и место в списке. */
+export async function saveMoreReasons(db: Pick<PoolClient, 'query'>, defectNumber: string, more: DefectDetails[] = []) {
+  if (!more.length) return
+  await db.query(`
+    INSERT INTO defect_reasons (defect_number,position,subject,detail)
+    SELECT $1,position,subject,detail FROM unnest($2::text[],$3::text[]) WITH ORDINALITY AS r(subject,detail,position)
+    ON CONFLICT DO NOTHING
+  `, [defectNumber, more.map(reason => reason.subject), more.map(reason => reason.detail)])
 }
 
 export async function defectCode(db: PoolClient, number: string | null, unit = 0) {
@@ -353,6 +363,7 @@ export async function record(db: PoolClient, counterId: string, actor: Member, a
   if (action.kind === 'unit') await db.query('UPDATE batches SET good = good + 1 WHERE id = $1', [batch.id])
   if (action.kind === 'defect') {
     await db.query('UPDATE batches SET good = good - 1, defects = defects + 1 WHERE id = $1', [batch.id])
+    if (event.defect_number) await saveMoreReasons(db, event.defect_number, action.report?.more)
   }
   if (action.kind === 'close') {
     await db.query(`UPDATE batches SET closed_at=clock_timestamp(),closed_by=$2,closer_name=$3,closer_job=$4,close_defect_note=$5

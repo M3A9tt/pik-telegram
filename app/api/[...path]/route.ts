@@ -50,12 +50,13 @@ const tapTime = z.number().int().min(todayCutoff).max(8_640_000_000_000_000)
 const defectType = z.string().trim().min(1).max(300)
 const defectReport = z.object({ subject: text, detail: z.string().trim().min(1).max(300) })
 const defectGroups = z.array(defectReport.extend({ quantity: quantity.min(1) })).max(30).optional()
+const pieceDefect = defectReport.extend({ more: z.array(defectReport).max(5).optional() })
 const repairStatusesKeys = Object.keys(repairStatuses) as Array<keyof typeof repairStatuses>
 const serialValue = z.string().trim().min(1).max(120).regex(/^[^\u0000-\u001f\u007f]+$/u)
 const action = z.object({
   id, batchId: id, kind: z.enum(['unit', 'defect', 'close']),
   tappedAt: tapTime,
-  itemId: id.optional(), serial: serialValue.optional(), modeVersion: modeVersion.optional(), report: defectReport.optional(),
+  itemId: id.optional(), serial: serialValue.optional(), modeVersion: modeVersion.optional(), report: pieceDefect.optional(),
   closure: z.object({ good: quantity, defects: quantity, defectType: defectType.optional() })
     .refine(value => value.defects > 0 || !value.defectType).optional(),
 }).refine(value => (value.kind === 'defect') === Boolean(value.itemId) && (value.kind === 'defect' || !value.report) && (value.kind === 'close' || !value.closure) && (value.kind !== 'close' || !value.serial))
@@ -464,7 +465,7 @@ async function handle(request: NextRequest, context: Context) {
 
     if (path[0] === 'items' && path[2] === 'defect' && path.length === 3 && method === 'POST') {
       const item = id.parse(path[1])
-      const input = defectReport.extend({ id, serial: serialValue.optional() }).parse(await body(request))
+      const input = pieceDefect.extend({ id, serial: serialValue.optional() }).parse(await body(request))
       return json(await transaction(async client => reportLateDefect(client,allow(await member(client,identity.id,true),'operator'),item,input)))
     }
 

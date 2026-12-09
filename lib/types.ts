@@ -23,9 +23,11 @@ export type Batch = {
 }
 export type Kind = 'unit' | 'defect' | 'close'
 export type DefectDetails = { subject: string; detail: string }
+/** Брак одной штуки: первая причина и, если дефектов несколько, остальные (до пяти). */
+export type PieceDefect = DefectDetails & { more?: DefectDetails[] }
 export type DefectGroup = DefectDetails & { quantity: number }
 export type BatchClosure = { good: number; defects: number; defectType?: string }
-export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string; modeVersion?: number; report?: DefectDetails; serial?: string; closure?: BatchClosure }
+export type Action = { id: string; batchId: string; kind: Kind; tappedAt: number; itemId?: string; modeVersion?: number; report?: PieceDefect; serial?: string; closure?: BatchClosure }
 export type LastAddition = Pick<Member, 'name' | 'job'> & { at: string }
 export type CounterTotals = { closed: number; pieces: CountTotals; sets: CountTotals }
 export type ShiftCounts = CounterTotals & { shiftId: string; mine?: { good: number; defects: number }; crew?: { name: string; good: number; defects: number }[] }
@@ -109,6 +111,8 @@ export type DefectReport = {
   code: string; originalCode: string; removed: boolean; batchDeleted: boolean
   id: string; counterName: string; counterId?: string; zoneId?: string | null; number: number; label: string; mode: CounterMode
   subject: string | null; detail: string | null; serial: string | null; memberName: string; quantity: number; at: string
+  /** Остальные причины, если у штуки несколько дефектов. */
+  moreReasons: DefectDetails[]
 }
 
 export type DefectTicket = DefectReport & {

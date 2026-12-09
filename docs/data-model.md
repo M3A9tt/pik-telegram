@@ -25,6 +25,7 @@ PostgreSQL 16–17 (прод — Neon через Vercel). ORM нет: SQL пиш
 | `defect_lists`, `defect_counter_lists`, `defect_list_ranges`, `defect_list_aliases`, `defect_list_positions`, `defect_position_serials` | Нумерация брака по счётчикам (номер вида `Б-Мониторы-16`) и единицы группового брака |
 | `defect_ticket_aliases`, `defect_public_ranges`, `defect_public_aliases`, `defect_public_cursor` | Старые и сквозные номера брака, ручная нумерация; функция `assign_defect_number()` |
 | `defect_ticket_edits` | История правок карточки брака |
+| `defect_reasons` | Вторая и дальше причины брака одной штуки (первая — в `events.defect_subject/defect_detail`), до 5, `position` с 1 |
 | `defect_workflow`, `defect_accounting_exclusions` | Ремонт: статус (`new`, `repair`, `inspection`, `good`, `scrapped`), ответственный; снятие с учёта |
 | `defect_alerts` | Когда уже отправлен сигнал о высоком браке (не чаще раза в день на счётчик) |
 
@@ -70,7 +71,7 @@ PostgreSQL 16–17 (прод — Neon через Vercel). ORM нет: SQL пиш
    SQL пропускается, версия всё равно записывается).
 2. **Идемпотентные схемы** — выполняются каждый раз после нумерованных: `shift-schedule.sql`, `zones.sql`, `undo.sql`,
    `workshop-subscribers.sql`, `roles.sql`, `attendance.sql`, `final-products.sql`, `item-notes.sql`, `roll-call.sql`,
-   `nudges.sql`, `telemetry.sql`, `defect-alerts.sql`, `perf.sql`, `pallets.sql`, `stations.sql`.
+   `nudges.sql`, `telemetry.sql`, `defect-alerts.sql`, `perf.sql`, `pallets.sql`, `stations.sql`, `defect-reasons.sql`.
 
 Дополнительно `lib/repair-readiness.ts` (`ensureRepairSchema`) при первом запросе к отчётам проверяет и при нужде
 дописывает схему ремонта — на случай базы, где миграции применили не полностью.
