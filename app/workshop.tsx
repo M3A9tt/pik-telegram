@@ -321,13 +321,25 @@ function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpen
   </li>
 }
 
-/** Кто сделал изделие: фамилия и сколько годных. В свёрнутой позиции — первые трое, остальные по нажатию на позицию. */
+/**
+ * Кто сделал изделие: полоса долей (каждый — свой отрезок, внесённое со станции — жёлтым) и под ней люди,
+ * их числа — ровно под числом изделия. В свёрнутой позиции видны первые трое, остальные — серым «ещё N».
+ */
 function Makers({ makers, all }: { makers: NonNullable<Report['makers']>; all: boolean }) {
   if (!makers.length) return null
   const shown = all ? makers : makers.slice(0, 3)
-  // Черта стоит слева у каждого; у первого в строке её прячет сдвиг списка за край (так и при переносе строки).
-  return <small className="andon-makers"><span>{shown.map((maker, index) => <span key={maker.name + index}>
-    {maker.station && <StationMark size={15} />}{maker.name} <b>{number(maker.good)}</b></span>)}{shown.length < makers.length && <span>ещё {makers.length - shown.length}</span>}</span></small>
+  const rest = makers.slice(shown.length).reduce((sum, maker) => sum + maker.good, 0)
+  const total = makers.reduce((sum, maker) => sum + maker.good, 0)
+  return <>
+    {makers.length > 1 && total > 0 && <span className="makers-bar" aria-hidden="true">{shown.filter(maker => maker.good > 0).map((maker, index) =>
+      <i key={maker.name + index} className={maker.station ? 'makers-station' : ''} style={{ flexGrow: maker.good }} />)}
+      {rest > 0 && <i className="makers-rest" style={{ flexGrow: rest }} />}</span>}
+    {shown.map((maker, index) => <span key={maker.name + index} className="maker">
+      <span className="maker-name">{maker.station ? <StationMark size={17} /> : <i className="maker-key" />}{maker.name}</span>
+      <b>{number(maker.good)}</b><span /></span>)}
+    {shown.length < makers.length && <span className="maker maker-more"><span className="maker-name"><i className="maker-key makers-rest" />ещё {makers.length - shown.length}</span>
+      <b>{number(rest)}</b><span /></span>}
+  </>
 }
 
 function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, counters, now, live, hourRange, onCall, onCallAll, onOpenPallets }: {
