@@ -5,9 +5,9 @@ import { ArrowDown, ArrowLeft, ArrowUp, ChevronRight, Clipboard, Clock, MapPin, 
 import { DefectExplorer, noDefectFilters, type DefectFilters, type DefectPeriod } from './defect-report'
 import { RatioBar, ReportBadge, type ReportKind } from './art'
 import { ApiError, api, message } from '../lib/client'
-import { manager, repairStatuses, counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type DefectTicket, type DuplicateItem, type Counter, type JoinRequest, type Member, type Role, type ShiftSchedule, type ShiftState, type Summary } from '../lib/types'
+import { manager, repairStatuses, counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type PieceDefect, type DefectTicket, type DuplicateItem, type Counter, type JoinRequest, type Member, type Role, type ShiftSchedule, type ShiftState, type Summary } from '../lib/types'
 
-import { cleanDefect, CorrectionReason, defectEntered, DefectGroupsFields, DefectPicker, useDefectGroups } from './defect-entry'
+import { cleanDefect, CorrectionReason, DefectGroupsFields, PieceDefectFields, useDefectGroups, usePieceDefect } from './defect-entry'
 import { Dialog } from './dialog'
 import { ItemSearch, RepairEditor } from './operations'
 import { lastSerialDigits, SerialInput } from './serial'
@@ -74,9 +74,9 @@ function defectDetails(fields: FormData): DefectDetails {
   return { subject: String(fields.get('subject') ?? '').trim(), detail: String(fields.get('detail') ?? '').trim() }
 }
 
-export function DefectEditor({ counter, sets, serial, onClose, onSave }: { counter: string; sets: boolean; serial?: string; onClose: () => void; onSave: (report: DefectDetails, scannedSerial?: string) => void }) {
+export function DefectEditor({ counter, sets, serial, onClose, onSave }: { counter: string; sets: boolean; serial?: string; onClose: () => void; onSave: (report: PieceDefect, scannedSerial?: string) => void }) {
   const form = useSubmit()
-  const [defect, setDefect] = useState({ subject: '', detail: '' })
+  const defect = usePieceDefect()
   const formRef = useRef<HTMLFormElement>(null)
   const scanned = () => String(formRef.current ? new FormData(formRef.current).get('serial') ?? '' : '').trim() || undefined
   return <Dialog title="Отметить брак?" onClose={onClose}>
@@ -84,16 +84,17 @@ export function DefectEditor({ counter, sets, serial, onClose, onSave }: { count
     <form className="form" ref={formRef} onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
-        if (!defectEntered(defect)) return
-        onSave(cleanDefect(defect), String(fields.get('serial') ?? '').trim() || undefined)
+        if (!defect.report) return
+        onSave(defect.report, String(fields.get('serial') ?? '').trim() || undefined)
       })
     }}>
-      <DefectPicker counter={counter} value={defect} onChange={setDefect} onQuick={item => onSave(cleanDefect(item), scanned())} />
+      {/* Частый дефект пишется одним нажатием, пока причины не набирают «+» или «Ещё причина». */}
+      <PieceDefectFields counter={counter} entry={defect} onQuick={defect.more.rows.length ? undefined : item => onSave(cleanDefect(item), scanned())} />
       <SerialInput initial={serial} readOnly={Boolean(serial)} />
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <div className="dialog-actions">
         <button type="button" className="secondary" onClick={onClose}>Отмена</button>
-        <button className="primary" disabled={form.busy || !defectEntered(defect)}>Подтвердить</button>
+        <button className="primary" disabled={form.busy || !defect.ready}>Подтвердить</button>
       </div>
     </form>
   </Dialog>
@@ -400,6 +401,7 @@ function DefectCard({ item, onEdit, onUp, onDown, moving }: {
       <strong className="defect-number">№ {item.code}</strong>
       <b>{item.subject || 'Предмет брака не указан'}</b>
       {item.detail && <p>{item.detail}</p>}
+      {item.moreReasons.map((reason, index) => <p key={index}><b>{reason.subject}</b> · {reason.detail}</p>)}
       <small>{item.serial ? `Серийный номер · ${item.serial}` : 'Серийный номер не указан'}</small>
       <span className={'defect-status' + (item.status === 'good' ? ' defect-good' : '')}>
         {repairStatuses[item.status]}
@@ -460,6 +462,9 @@ function DefectTicketEditor({ code, user, onClose, onSaved, onRepair }: {
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <button className="primary" disabled={form.busy || !ticket.canEdit}>Сохранить запись</button>
     </form>}
+    {!!ticket?.moreReasons.length && <section aria-label="Ещё причины">
+      {ticket.moreReasons.map((reason, index) => <p key={index}>Причина {index + 2} · <b>{reason.subject}</b> · {reason.detail}</p>)}
+    </section>}
     {ticket && !ticket.canEdit && <p>{ticket.serial ? `Серийный номер · ${ticket.serial}` : 'Серийный номер не указан'}</p>}
     {ticket && <RepairEditor ticket={ticket} user={user} onSaved={updated => { setTicket(updated); onRepair(updated) }} />}
     {!!ticket?.history.length && <details className="defect-history">

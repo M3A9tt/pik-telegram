@@ -6,7 +6,7 @@ import { Activity, Barcode, ChartLine, Factory, ListChecks, ChevronDown, Chevron
 import { HomeScreenHint } from './home-screen'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
 import { manager } from '../lib/types'
-import type { Batch, BatchClosure, CountEdit, CountState, Counter, CounterTotals, DefectDetails, DuplicateItem, JoinForm, JoinRequest, Kind, Lunch, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
+import type { Batch, BatchClosure, CountEdit, CountState, Counter, CounterTotals, DuplicateItem, JoinForm, JoinRequest, Kind, Lunch, Member, PieceDefect, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
 import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, EditMemberButton, SummaryPanel, Team, type ReportView } from './panels'
 import { Workshop, WorkshopSubscription } from './workshop'
 import { SerialCountEditor } from './serial'
@@ -472,7 +472,7 @@ export default function Home() {
     if (run && run.count > 1) track('tap_series', { kind: run.kind, count: run.count, seconds: Math.round((run.last - run.first) / 100) / 10 })
     series.current = { kind, count: amount, first: now, last: now }
   }
-  function add(kind: Kind, batchId: string, itemId?: string, report?: DefectDetails, closure?: BatchClosure, serial?: string, amount = 1) {
+  function add(kind: Kind, batchId: string, itemId?: string, report?: PieceDefect, closure?: BatchClosure, serial?: string, amount = 1) {
     if (!queueReady || !counterId || !states[counterId] || !shift || !user || onBreak(projectShift(shift, queueRef.current, user))) return
     // Смена не начата — первое «+1» начинает её само: позиция берётся из изделия, иначе вчерашняя.
     const current = projectShift(shift, queueRef.current, user)
