@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { RejectedAction } from '../lib/action-store'
 import { api, message } from '../lib/client'
 import { repairActions, repairStatuses, type Counter, type DefectTicket, type ItemHistory, type Member } from '../lib/types'
-import { cleanDefect, defectEntered, DefectPicker } from './defect-entry'
+import { cleanDefect, defectEntered, DefectPicker, MoreReasons, useMoreReasons } from './defect-entry'
 import { Dialog } from './dialog'
 import { lastSerialDigits, SerialInput } from './serial'
 import { useZones, ZoneCode } from './zones'
@@ -81,7 +81,7 @@ export function ItemSearch({ onDefect, initialItem }: { onDefect:(code:string)=>
       <div>{item.operator} · {new Date(item.at).toLocaleString('ru-RU')}{item.mode === 'batch' && ` · Партия №${item.batch}`}</div>
       {item.removed && <div>Снято с учёта</div>}
       {item.defects.map(code=><button className="link-button" key={code} onClick={()=>onDefect(code)}>{code}</button>)}
-      {item.canReport && <button className="link-button" onClick={()=>setActive(item)}>Оформить поздний брак</button>}
+      {item.canReport && <button className="link-button" onClick={()=>setActive(item)}>Перевести в брак</button>}
       {item.canEditSerial && <button className="link-button" onClick={() => setSerialEdit(item)}>Изменить 7 цифр</button>}
       {item.serialEdits.length > 0 && <details><summary>История серийного номера</summary>
         <ul>{item.serialEdits.map((edit, index) => <li key={index}>
@@ -181,7 +181,7 @@ export function PickDefectTap({ counter, onClose, onSaved }: {
       {item.serial && <small>Серийный номер · {item.serial}</small>}
       {item.removed && <small>Снято с учёта</small>}
       {item.defects.length > 0 && <small>Брак · {item.defects.join(', ')}</small>}
-      {item.canReport && <button className="link-button" onClick={() => setActive(item)}>Отметить этот пик как брак</button>}
+      {item.canReport && <button className="link-button" onClick={() => setActive(item)}>Перевести в брак</button>}
       {item.canEditSerial && <button className="link-button" onClick={() => setSerialEdit(item)}>{item.serial ? 'Изменить 7 цифр' : 'Добавить 7 цифр'}</button>}
     </article>)}</div>
     {(offset > 0 || result?.more) && <div className="pagination">
@@ -216,7 +216,8 @@ function LateDefect({ item,onClose,onSaved }: { item:ItemHistory; onClose:()=>vo
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
   const [defect, setDefect] = useState({ subject: '', detail: '' })
-  return <Dialog title="Оформить поздний брак" onClose={onClose}>
+  const more = useMoreReasons()
+  return <Dialog title="Перевести в брак" onClose={onClose}>
     <p>Пик №{item.number} · {item.operator} · {new Date(item.at).toLocaleString('ru-RU')} · {item.counter}
       {item.mode === 'batch' && ` · Партия №${item.batch}`}{item.serial && ` · ${item.serial}`}</p>
     <form className="form" onSubmit={event=>{
@@ -225,15 +226,16 @@ function LateDefect({ item,onClose,onSaved }: { item:ItemHistory; onClose:()=>vo
       setBusy(true)
       setError('')
       void api<{ defectCode?: string }>('items/'+item.id+'/defect','POST',{
-        id, ...cleanDefect(defect),
+        id, ...cleanDefect(defect), more: more.more,
         serial: String(form.get('serial') ?? '').trim() || undefined,
       })
         .then(result => onSaved(result.defectCode)).catch(error=>setError(message(error))).finally(()=>setBusy(false))
     }}>
       <DefectPicker counter={item.counterId} value={defect} onChange={setDefect} />
+      <MoreReasons counter={item.counterId} entry={more} />
       {!item.serial && <SerialInput />}
       {error && <p role="alert">{error}</p>}
-      <button className="primary" disabled={busy || !defectEntered(defect)}>Оформить брак</button>
+      <button className="primary" disabled={busy || !defectEntered(defect) || !more.ready}>Перевести в брак</button>
     </form>
   </Dialog>
 }

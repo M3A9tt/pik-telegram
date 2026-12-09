@@ -1669,8 +1669,10 @@ test('старый пик можно выбрать вручную, а отчё�
   const newer = await addTap(colleague.request, first)
   const other = await addTap(colleague.request, second)
   const ticket = { id: randomUUID(), subject: 'Деталь соседнего счётчика', detail: 'Смята кромка' }
-  const forbidden = await colleague.request.post('/api/items/' + chosen + '/defect', { data: ticket })
-  expect(forbidden.status()).toBe(403)
+  // Годное в брак переводит любой оператор, не только автор пика.
+  const { items: visible }: { items: { id: string; canReport: boolean }[] } =
+    await (await colleague.request.get('/api/items?counter=' + first.id)).json()
+  expect(visible.find(item => item.id === chosen)?.canReport).toBe(true)
   const recorded = await colleague.request.post('/api/items/' + other + '/defect', { data: ticket })
   expect(recorded.ok()).toBeTruthy()
   expect(await recorded.json()).toMatchObject({ defectCode: 'Б-' + second.name + '-1' })
@@ -1680,10 +1682,10 @@ test('старый пик можно выбрать вручную, а отчё�
   await countAction(page, 'Брак из сохранённых пиков')
   const history = page.getByRole('dialog')
   await expect(history.getByRole('article').first()).toContainText('Коллега с другим счётчиком')
-  await expect(history.getByRole('article').first().getByRole('button')).toHaveCount(0)
-  await history.getByRole('button', { name: 'Отметить этот пик как брак' }).click()
+  await expect(history.getByRole('article').first().getByRole('button', { name: 'Перевести в брак' })).toBeVisible()
+  await history.getByRole('article').last().getByRole('button', { name: 'Перевести в брак' }).click()
   await fillDefect(history, 'Выбранная деталь', 'Трещина')
-  await history.getByRole('button', { name: 'Оформить брак' }).click()
+  await history.getByRole('button', { name: 'Перевести в брак' }).click()
   await expect(page.locator('.recent-defect')).toContainText('Б-' + first.name + '-1')
   const { items }: { items: { id: string; defects: string[] }[] } =
     await (await page.request.get('/api/items?counter=' + first.id)).json()
@@ -2036,7 +2038,6 @@ test('поздний брак по серийному номеру возвра�
     operator:'Автор позднего брака',counter:first.name,batch:1,removed:false,defects:[],corrections:[]})])})
   const data = {id:randomUUID(),subject:'Экран',detail:'Скол после проверки'}
   const mutation='/api/items/'+itemId+'/defect'
-  expect((await operator.request.post(mutation,{data})).status()).toBe(403)
   const accepted=await page.request.post(mutation,{data})
   expect(accepted.ok(),await accepted.text()).toBeTruthy()
   expect((await page.request.post(mutation,{data})).ok()).toBeTruthy()
@@ -3909,4 +3910,83 @@ test('двое на одной позиции считают в один общ�
   await same.getByRole('button', { name: 'Считать вместе' }).click()
   await expect(page.locator('.counter-trigger')).toContainText(name)
   await Promise.all([admin.close(), second.close()])
+})
+
+test('после теста годный монитор переводит в брак упаковщик: несколько причин, монитор выходит из коробки', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  const tester = await browser.newContext()
+  const viewer = await browser.newContext()
+  await enroll(tester, admin.request, actor, 'operator', 'Тестировщик мониторов')
+  await enroll(page.context(), admin.request, actor + 1, 'operator', 'Упаковщик мониторов')
+  await enroll(viewer, admin.request, actor + 2, 'viewer', 'Наблюдатель за браком')
+  await Promise.all([shiftOn(tester.request), shiftOn(page.request)])
+  const counter: Counter = await (await tester.request.post('/api/counters', { data: { name: 'Монитор 27 ' + actor, mode: 'piece', target: null, zoneId: 'test' } })).json()
+  const serial = 'SN-' + String(actor).slice(-7)
+  const state: CountState = await (await tester.request.get('/api/counters/' + counter.id)).json()
+  const itemId = randomUUID()
+  const tapped = await tester.request.post('/api/counters/' + counter.id + '/actions', { data: {
+    id: itemId, batchId: state.batch.id, modeVersion: state.batch.modeVersion, kind: 'unit', serial, tappedAt: Date.now(),
+  } })
+  expect(tapped.ok(), await tapped.text()).toBeTruthy()
+  const box = await page.request.post('/api/boxes', { data: { counter: counter.id } })
+  expect(box.status(), await box.text()).toBe(201)
+  const model = async () => ((await (await page.request.get('/api/pallets/queue')).json()) as { zones: { models: { id: string; boxed: number; waiting: number }[] }[] })
+    .zones.flatMap(zone => zone.models).find(item => item.id === counter.id)!
+  expect(await model()).toMatchObject({ boxed: 1, waiting: 0 })
+
+  // Наблюдатель только смотрит.
+  expect((await viewer.request.post('/api/items/' + itemId + '/defect', { data: { id: randomUUID(), subject: 'Экран', detail: 'Полоса' } })).status()).toBe(403)
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Отчёты', exact: true }).click()
+  await page.getByRole('button', { name: 'Поиск изделия' }).click()
+  await page.getByRole('textbox', { name: /Последние 7 или 4 цифры/ }).fill(serial.slice(-7))
+  await page.getByRole('button', { name: 'Найти изделие' }).click()
+  await page.getByRole('article').filter({ hasText: counter.name }).getByRole('button', { name: 'Перевести в брак' }).click()
+  const dialog = page.getByRole('dialog')
+  await fillDefect(dialog, 'Матрица', 'Битый пиксель')
+  await dialog.getByRole('button', { name: 'Ещё причина' }).click()
+  await expect(dialog.getByRole('button', { name: 'Перевести в брак' })).toBeDisabled()
+  await fillDefect(dialog.getByRole('group', { name: 'Причина 2' }), 'Корпус', 'Царапина на рамке')
+  await dialog.getByRole('button', { name: 'Перевести в брак' }).click()
+  await expect(dialog).toHaveCount(0)
+
+  // Брак вынут из коробки и не ждёт палета; у тестировщика годный стал браком.
+  expect(await model()).toMatchObject({ boxed: 0, waiting: 0 })
+  const after: CountState = await (await tester.request.get('/api/counters/' + counter.id)).json()
+  expect(after.batch).toMatchObject({ good: 0, defects: 1 })
+  const [found]: DefectReport[] = await (await viewer.request.get('/api/defects?serial=' + serial)).json()
+  expect(found).toMatchObject({ subject: 'Матрица', detail: 'Битый пиксель', memberName: 'Упаковщик мониторов',
+    moreReasons: [{ subject: 'Корпус', detail: 'Царапина на рамке' }] })
+  // Вторая причина попадает в частые дефекты счётчика.
+  const suggestions = await (await page.request.get('/api/counters/' + counter.id + '/defect-suggestions?q=')).json()
+  expect(suggestions).toEqual(expect.arrayContaining([{ subject: 'Корпус', detail: 'Царапина на рамке' }]))
+
+  // В отчёте о браке видны обе причины, и в разбивке считается каждая.
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Отчёты', exact: true }).click()
+  await page.getByRole('button', { name: 'Брак', exact: true }).click()
+  await onlyProduct(page, counter.name)
+  await expect(page.getByRole('article').filter({ hasText: found.code })).toContainText('Царапина на рамке')
+  const bars = page.getByRole('region', { name: 'Брак по причинам' })
+  await expect(bars).toContainText('Битый пиксель')
+  await expect(bars).toContainText('Царапина на рамке')
+
+  // Брак сразу после пика тоже принимает несколько причин; повтор того же действия их не удваивает.
+  const next: CountState = await (await tester.request.get('/api/counters/' + counter.id)).json()
+  const unit = randomUUID()
+  expect((await tester.request.post('/api/counters/' + counter.id + '/actions', { data: {
+    id: unit, batchId: next.batch.id, modeVersion: next.batch.modeVersion, kind: 'unit', tappedAt: Date.now(),
+  } })).ok()).toBeTruthy()
+  const live = { id: randomUUID(), batchId: next.batch.id, modeVersion: next.batch.modeVersion, kind: 'defect', itemId: unit, tappedAt: Date.now(),
+    report: { subject: 'Подсветка', detail: 'Не включается', more: [{ subject: 'Кнопки', detail: 'Залипает питание' }, { subject: 'Корпус', detail: 'Царапина на рамке' }] } }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const saved = await tester.request.post('/api/counters/' + counter.id + '/actions', { data: live })
+    expect(saved.ok(), await saved.text()).toBeTruthy()
+  }
+  const reports: Summary = await (await tester.request.get('/api/summary?detail=defects&counter=' + counter.id)).json()
+  expect(reports.defectReports.find(item => item.subject === 'Подсветка')?.moreReasons).toEqual(live.report.more)
+  await Promise.all([admin.close(), tester.close(), viewer.close()])
 })

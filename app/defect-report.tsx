@@ -19,6 +19,8 @@ type Split = 'reason' | 'product' | 'person' | 'zone'
 const splits: [Split, string][] = [['reason', 'Причины'], ['product', 'Изделия'], ['person', 'Люди'], ['zone', 'Позиции']]
 
 const reasonOf = (item: DefectReport) => item.detail?.trim() || item.subject?.trim() || 'Причина не указана'
+/** У одной штуки бывает несколько дефектов: в разбивке считается каждая причина. */
+const reasonsOf = (item: DefectReport) => [reasonOf(item), ...(item.moreReasons ?? []).map(reason => reason.detail.trim() || reason.subject.trim())]
 const PAGE = 30
 
 export function DefectExplorer({ reports, more, counters, zones, period, onPeriod, from, to, onDates, filters, onFilters, renderCard, loading }: {
@@ -37,20 +39,23 @@ export function DefectExplorer({ reports, more, counters, zones, period, onPerio
     (skip === 'products' || !filters.products.length || filters.products.includes(item.counterId ?? '')) &&
     (skip === 'people' || !filters.people.length || filters.people.includes(item.reporterId)) &&
     (skip === 'zones' || !filters.zones.length || filters.zones.some(id => inZone(item, id))) &&
-    (skip === 'reasons' || !filters.reasons.length || filters.reasons.includes(reasonOf(item))) &&
+    (skip === 'reasons' || !filters.reasons.length || reasonsOf(item).some(reason => filters.reasons.includes(reason))) &&
     (skip === 'statuses' || !filters.statuses.length || filters.statuses.includes(statusOf(item.status)))
   const visible = reports.filter(item => match(item))
   const counted = visible.filter(item => !item.removed)
 
   // Варианты для фильтров берём из самих записей за период: в списке только то, что реально встречалось.
   const options = useMemo(() => {
-    const count = <T,>(key: (item: DefectReport) => T | undefined) => {
+    const count = <T,>(key: (item: DefectReport) => T | T[] | undefined) => {
       const map = new Map<T, number>()
-      for (const item of reports) { const value = key(item); if (value !== undefined && !item.removed) map.set(value, (map.get(value) ?? 0) + 1) }
+      for (const item of reports) {
+        if (item.removed) continue
+        for (const value of ([] as (T | undefined)[]).concat(key(item))) if (value !== undefined) map.set(value, (map.get(value) ?? 0) + 1)
+      }
       return [...map].sort((a, b) => b[1] - a[1])
     }
     return {
-      reasons: count(reasonOf).map(([value]) => value),
+      reasons: count(reasonsOf).map(([value]) => value),
       products: count(item => item.counterId).map(([id]) => id),
       people: count(item => item.reporterId).map(([id]) => [id, reports.find(item => item.reporterId === id)!.memberName] as const),
     }
@@ -58,10 +63,10 @@ export function DefectExplorer({ reports, more, counters, zones, period, onPerio
   const usedZones = zones.filter(zone => !zone.archived && (reports.some(item => inZone(item, zone.id)) || filters.zones.includes(zone.id)))
 
   const bars = useMemo(() => {
-    const key = (item: DefectReport) => split === 'reason' ? reasonOf(item) : split === 'product' ? item.counterName
-      : split === 'person' ? item.memberName : zoneOf(item)?.name ?? 'Без позиции'
+    const keys = (item: DefectReport) => split === 'reason' ? reasonsOf(item) : [split === 'product' ? item.counterName
+      : split === 'person' ? item.memberName : zoneOf(item)?.name ?? 'Без позиции']
     const map = new Map<string, number>()
-    for (const item of counted) map.set(key(item), (map.get(key(item)) ?? 0) + 1)
+    for (const item of counted) for (const key of keys(item)) map.set(key, (map.get(key) ?? 0) + 1)
     const rows = [...map].sort((a, b) => b[1] - a[1])
     return rows.length > 6 ? [...rows.slice(0, 5), ['Остальное', rows.slice(5).reduce((sum, [, n]) => sum + n, 0)] as [string, number]] : rows
   }, [counted, split]) // eslint-disable-line react-hooks/exhaustive-deps

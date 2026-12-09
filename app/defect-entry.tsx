@@ -71,6 +71,32 @@ export function DefectPicker({ counter, value, onChange, onQuick }: {
   </div>
 }
 
+type Reason = DefectDetails & { key: number }
+
+/** Ещё дефекты той же штуки: на мониторе их бывает несколько. Каждая причина выбирается так же, как первая. */
+export function useMoreReasons() {
+  const [rows, setRows] = useState<Reason[]>([])
+  return {
+    rows,
+    ready: rows.every(defectEntered),
+    more: rows.length ? rows.map(cleanDefect) : undefined,
+    add: () => setRows(current => [...current, { ...blank, key: Math.max(0, ...current.map(row => row.key)) + 1 }]),
+    update: (key: number, value: DefectDetails) => setRows(current => current.map(row => row.key === key ? { ...value, key } : row)),
+    remove: (key: number) => setRows(current => current.filter(row => row.key !== key)),
+  }
+}
+
+export function MoreReasons({ counter, entry }: { counter: string; entry: ReturnType<typeof useMoreReasons> }) {
+  return <>
+    {entry.rows.map((row, index) => <fieldset key={row.key} className="defect-group">
+      <legend>Причина {index + 2}</legend>
+      <DefectPicker counter={counter} value={row} onChange={value => entry.update(row.key, value)} />
+      <button type="button" className="link-button" onClick={() => entry.remove(row.key)}>Убрать причину</button>
+    </fieldset>)}
+    {entry.rows.length < 5 && <button type="button" className="link-button" onClick={entry.add}>Ещё причина</button>}
+  </>
+}
+
 type GroupDraft = DefectGroup & { key: number }
 const first = { ...blank, key: 0, quantity: 0 }
 

@@ -1,8 +1,8 @@
 import type { PoolClient } from 'pg'
-import { defectCode, HttpError, member } from './db'
+import { defectCode, HttpError, member, saveMoreReasons } from './db'
 import { editItemSerial } from './item-serials'
 import { findDefect, findReport, resolveTicket } from './defects'
-import { repairActions, type DefectDetails, type ItemHistory, type Member, type RepairStep, manager } from './types'
+import { repairActions, type ItemHistory, type PieceDefect, type Member, type RepairStep, manager } from './types'
 
 type DB = Pick<PoolClient, 'query'>
 type Unit = {
@@ -33,7 +33,7 @@ export async function searchItems(db: DB, viewer: Member, filters: { serial?: st
         WHERE w.defect_number=v.defect_number ORDER BY w.version DESC LIMIT 1) AS repair,
       b.deleted_at IS NOT NULL OR COALESCE(fix.total,0)<0 AS removed,
       (v.id IS NULL AND b.deleted_at IS NULL AND b.good>0 AND NOT COALESCE(fix."removedGood",false) AND
-        ($2::boolean OR ($3::boolean AND u.actor=$4))) AS "canReport",
+        ($2::boolean OR $3::boolean)) AS "canReport",
       ARRAY(SELECT 'Б-' || l.name || '-' || COALESCE(
         (SELECT number FROM defect_list_positions WHERE defect_number=v.defect_number AND unit=0),
         (SELECT list_number FROM defect_ticket_edits WHERE defect_number=v.defect_number AND unit=0 ORDER BY revision DESC LIMIT 1),
@@ -61,15 +61,14 @@ export async function searchItems(db: DB, viewer: Member, filters: { serial?: st
   return { items: rows.slice(0,30), more: rows.length>30 }
 }
 
-export async function reportLateDefect(db: PoolClient, author: Member, itemId: string, request: DefectDetails & { id: string; serial?: string }) {
+export async function reportLateDefect(db: PoolClient, author: Member, itemId: string, request: PieceDefect & { id: string; serial?: string }) {
   const { rows: [item] } = await db.query<Unit>(`
     SELECT e.batch_id,b.counter_id,e.actor,e.serial FROM events e JOIN batches b ON b.id=e.batch_id
     WHERE e.id=$1 AND e.kind='unit'
   `, [itemId])
   if (!item) throw new HttpError(404, 'Изделие не найдено.')
-  if (!manager(author.role) && (author.role !== 'operator' || author.id !== item.actor)) {
-    throw new HttpError(403, 'Брак может оформить исходный оператор или администратор.')
-  }
+  // Брак после теста часто находит не тот, кто проверял (упаковщик, ОТК): годное переводит в брак любой оператор.
+  if (!manager(author.role) && author.role !== 'operator') throw new HttpError(403, 'Наблюдатель не может оформить брак.')
   await db.query('SELECT id FROM counters WHERE id=$1 FOR UPDATE', [item.counter_id])
   const { rows: [past] } = await db.query<{ defect_number: string }>(`
     SELECT defect_number FROM events WHERE id=$1 AND item_id=$2 AND actor=$3
@@ -93,6 +92,11 @@ export async function reportLateDefect(db: PoolClient, author: Member, itemId: s
     SELECT $1,$2,$3,'defect',$4,clock_timestamp(),$5,$6,serial FROM events WHERE id=$4 RETURNING defect_number
   `, [request.id,item.batch_id,author.id,itemId,request.subject,request.detail])
   await db.query('UPDATE batches SET good=good-1,defects=defects+1 WHERE id=$1',[item.batch_id])
+  await saveMoreReasons(db, defect.defect_number, request.more)
+  // Брак вынимают из коробки, пока она не на палете: иначе после ремонта он вернулся бы в старую коробку.
+  // Коробку изделия собирали на том же счётчике, его блокировка уже взята.
+  await db.query(`UPDATE box_items bi SET released_at=transaction_timestamp() FROM boxes bx
+    WHERE bi.item_id=$1 AND bi.released_at IS NULL AND bx.id=bi.box_id AND bx.pallet_id IS NULL`, [itemId])
   return { ok:true, defectCode: await defectCode(db, defect.defect_number) }
 }
 
