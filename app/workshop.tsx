@@ -252,7 +252,7 @@ function PeopleDots({ people }: { people: Person[] }) {
 
 const hhmm = (at: string | number) => new Date(at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
 
-/** Коротко о дне человека: полоса смены (работа и обед) и что сделано по счётчикам. */
+/** Коротко о дне человека: когда смена и обеды; что сделано — уже в строке человека. */
 function PersonDay({ person, onOpenProfile, onOpenDefects }: {
   person: Person; onOpenProfile?: (id: string) => void; onOpenDefects?: (people?: string[]) => void
 }) {
@@ -269,28 +269,23 @@ function PersonDay({ person, onOpenProfile, onOpenDefects }: {
     return () => { active = false }
   }, [person.id])
   const shift = day?.shift && (!day.shift.endedAt || new Date(day.shift.endedAt).toDateString() === new Date().toDateString()) ? day.shift : null
-  const start = shift ? Date.parse(shift.startedAt) : 0
-  const end = shift ? (shift.endedAt ? Date.parse(shift.endedAt) : Date.now()) : 0
-  const span = Math.max(1, end - start)
-  const pos = (at: number) => `${Math.max(0, Math.min(100, (at - start) / span * 100))}%`
   return <div className="person-day">
     {error ? <p className="person-day-note">{error}</p> : !day ? <p className="person-day-note">Загружаем…</p> : <>
-      {shift ? <div className="person-day-line">
-        <span className="day-bar" role="img" aria-label={`Смена с ${hhmm(start)}${shift.breaks.length ? ', обеды: ' + shift.breaks.map(item => hhmm(item.startedAt) + '–' + (item.endedAt ? hhmm(item.endedAt) : 'сейчас')).join(', ') : ''}`}>
-          {shift.breaks.map(item => <i key={item.startedAt} className="day-break"
-            style={{ left: pos(Date.parse(item.startedAt)), width: `calc(${pos(item.endedAt ? Date.parse(item.endedAt) : end)} - ${pos(Date.parse(item.startedAt))})` }} />)}
-        </span>
-        <small><span>{hhmm(start)}</span><span>{shift.endedAt ? hhmm(end) : 'сейчас'}</span></small>
-      </div> : <p className="person-day-note">Сегодня смены не было</p>}
-      {day.day.counters.length > 0 && <ul className="person-day-items">{day.day.counters.map(item => <li key={item.id}>
-        <span>{item.name}</span><b>{number(item.good)}</b>{item.defects > 0 ? <DefectChip count={item.defects} /> : <span />}
-      </li>)}</ul>}
+      <p className="person-day-note">{shift ? `Смена с ${hhmm(shift.startedAt)}${shift.endedAt ? ' до ' + hhmm(shift.endedAt) : ''}`
+        + (shift.breaks.length ? ' · обед ' + shift.breaks.map(item => hhmm(item.startedAt) + '–' + (item.endedAt ? hhmm(item.endedAt) : 'сейчас')).join(', ') : '')
+        : 'Сегодня смены не было'}</p>
       <div className="person-day-actions">
         {onOpenProfile && <button type="button" className="secondary" onClick={() => onOpenProfile(person.id)}>Профиль</button>}
         {onOpenDefects && day.day.defects + day.day.setsDefects > 0 && <button type="button" className="secondary" onClick={() => onOpenDefects([person.id])}>Брак: {person.name}</button>}
       </div>
     </>}
   </div>
+}
+
+/** Что человек сделал — по изделиям, чтобы рядом с именем не стояло голое число. */
+function madeBy(person: Person, counters: Counter[], only?: Set<string>) {
+  return person.items.filter(item => !only || only.has(item.id)).map(item => ({ id: item.id, name: counters.find(counter => counter.id === item.id)?.name ?? '—',
+    good: item.good + item.setsGood, defects: item.defects + item.setsDefects })).filter(item => item.good + item.defects > 0)
 }
 
 function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpenDefects, items }: {
@@ -305,8 +300,8 @@ function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpen
   const main = <>
     <Lamp tone={stateTone[person.state]} />
     <span className="person-main">
-      <span className="person-name"><b>{person.name}</b>{showZone && <ZoneCode zone={person.zone} small />}</span>
-      <small>{person.status}{note && <span className={'person-nudge nudge-' + note.tone}>{note.text}</span>}</small>
+      <span className="person-name"><b>{person.name}</b></span>
+      <small>{showZone && person.zone ? person.zone.name + ' · ' : ''}{person.status}{note && <span className={'person-nudge nudge-' + note.tone}>{note.text}</span>}</small>
     </span>
     {(person.good > 0 || person.defects > 0) && items?.length !== 1 && <span className="person-out"><b>{number(person.good)}</b><small className="person-good">{plural(person.good, 'годная', 'годных', 'годных')}</small>
       {person.defects > 0 && <DefectChip count={person.defects} />}</span>}
@@ -386,8 +381,7 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
       {intake && !own.size && <p>Нет счётчиков приёмки: создайте счётчик на позиции «Шлюз».</p>}
       {grey && onOpenPallets && <button type="button" className="secondary" onClick={onOpenPallets}>Собрать палет</button>}
       {people.length ? <ul className="people-list">{people.map(person => <PersonRow key={person.id} person={person} now={now} onCall={onCall} showZone={false}
-        items={person.items.filter(item => own.has(item.id)).map(item => ({ id: item.id, name: counters.find(counter => counter.id === item.id)?.name ?? '—',
-          good: item.good + item.setsGood, defects: item.defects + item.setsDefects })).filter(item => item.good + item.defects > 0)} />)}</ul>
+        items={madeBy(person, counters, own)} />)}</ul>
         : !station.length && <p>{live ? 'Сейчас на позиции никого нет.' : 'Кто стоял на позиции, видно только за сегодня.'}</p>}
       {station.length > 0 && <>
         <h3 className="andon-sub">Со станции</h3>
@@ -736,7 +730,7 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
         })}
       </div>}
       {people.length ? <ul className="card people-list">{shown.map(person => <PersonRow key={person.id} person={person} now={now} onCall={live ? call : undefined}
-        onOpenProfile={canMark ? onOpenProfile : undefined} onOpenDefects={onOpenDefects} />)}</ul>
+        items={madeBy(person, counters)} onOpenProfile={canMark ? onOpenProfile : undefined} onOpenDefects={onOpenDefects} />)}</ul>
         : <p className="card empty">{live ? 'Сегодня никто не начинал смену.' : 'За период никто не считал.'}</p>}
     </section>
 
