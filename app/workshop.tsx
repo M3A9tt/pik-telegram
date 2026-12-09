@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { BellRing, ChevronDown, Send } from 'lucide-react'
 import { api, message } from '../lib/client'
-import { nudgeAnswers, nudgeTexts, type Counter, type Nudge, type NudgeKind, type ProfileView, type WorkshopReport, type WorkshopTotals, type Zone, type ZoneStats } from '../lib/types'
+import { nudgeAnswers, nudgeTexts, type Counter, type Nudge, type NudgeKind, type ProfileView, type WorkshopReport, type WorkshopTotals, type StationPerson, type Zone, type ZoneStats } from '../lib/types'
 import { DefectChip, StationMark } from './art'
 import { useZones, workZones, ZoneCode, zoneVerb } from './zones'
 import { Attendance, type AttendanceRow } from './attendance'
@@ -330,6 +330,22 @@ function Makers({ makers, all }: { makers: NonNullable<Report['makers']>; all: b
     {maker.station && <StationMark size={15} />}{maker.name} <b>{number(maker.good)}</b></span>)}{shown.length < makers.length && <span>ещё {makers.length - shown.length}</span>}</span></small>
 }
 
+/** Человек, который вносил на станции поста: часто его нет в «Пике», есть только номер с обедов. */
+function StationPersonRow({ person }: { person: StationPerson }) {
+  const { items } = person
+  return <li className="person tone-run">
+    <Lamp tone="run" />
+    <span className="person-main">
+      <span className="person-name"><b>{person.name}</b>{person.number !== null && <small className="station-person-number">№ {person.number}</small>}</span>
+      <small>последняя запись в {hhmm(person.lastAt)}</small>
+    </span>
+    {items.length !== 1 && <span className="person-out"><b>{number(person.good)}</b><small className="person-good">{plural(person.good, 'годная', 'годных', 'годных')}</small>
+      {person.defects > 0 && <DefectChip count={person.defects} />}</span>}
+    <ul className="person-items">{items.map(item => <li key={item.id}><span>{item.name}</span>
+      <b>{number(item.good)}</b>{item.defects > 0 ? <DefectChip count={item.defects} /> : <span />}</li>)}</ul>
+  </li>
+}
+
 function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, counters, now, live, hourRange, onCall, onCallAll, onOpenPallets }: {
   zone: Zone; stats?: ZoneStats; lamp: ZoneLamp; people: Person[]; repair?: Zone; repairStats?: ZoneStats; report: Report
   counters: Counter[]; now: number; live: boolean; hourRange: [number, number]; onCall?: (person: Person) => void; onCallAll?: (people: Person[]) => void
@@ -345,6 +361,7 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
   const made = report.counters.filter(item => own.has(item.id) && item.good + item.setsGood + item.defects + item.setsDefects > 0)
     .sort((a, b) => b.good + b.setsGood - a.good - a.setsGood)
   const working = people.filter(person => person.working || person.state === 'quiet')
+  const station = stats?.stationPeople ?? []
   return <article className={'andon-row tone-' + lamp.tone + (open ? ' open' : '')} aria-label={zone.name}>
     <button type="button" className="andon-head" aria-expanded={open} onClick={() => setOpen(!open)}>
       <Lamp tone={lamp.tone} />
@@ -371,7 +388,11 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
       {people.length ? <ul className="people-list">{people.map(person => <PersonRow key={person.id} person={person} now={now} onCall={onCall} showZone={false}
         items={person.items.filter(item => own.has(item.id)).map(item => ({ id: item.id, name: counters.find(counter => counter.id === item.id)?.name ?? '—',
           good: item.good + item.setsGood, defects: item.defects + item.setsDefects })).filter(item => item.good + item.defects > 0)} />)}</ul>
-        : <p>{live ? 'Сейчас на позиции никого нет.' : 'Кто стоял на позиции, видно только за сегодня.'}</p>}
+        : !station.length && <p>{live ? 'Сейчас на позиции никого нет.' : 'Кто стоял на позиции, видно только за сегодня.'}</p>}
+      {station.length > 0 && <>
+        <h3 className="andon-sub">Со станции</h3>
+        <ul className="people-list">{station.map(person => <StationPersonRow key={`${person.name}|${person.number}`} person={person} />)}</ul>
+      </>}
       {onCallAll && working.length > 1 && <button type="button" className="secondary andon-call-all" onClick={() => onCallAll(working)}>
         <BellRing size={17} /> Спросить всех на позиции</button>}
     </div>}

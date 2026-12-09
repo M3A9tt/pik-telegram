@@ -357,6 +357,17 @@ test('номер с обедов на станции: первый ввод за
   await page.getByLabel('Годных').fill('5')
   await page.getByLabel('Брак').press('Enter')
   await expect(page.getByRole('status')).toContainText(`Записано: Первовводов Иван · ${counterName}`)
+
+  // Человек только с обедов (без «Пика») виден по имени: в «Цехе» на позиции и в отчёте «Записи станций».
+  const day = new Date(Date.now() - 24 * 3_600_000).toISOString(), until = new Date(Date.now() + 3_600_000).toISOString()
+  const shop = await (await request.get(`/api/summary/workshop?from=${encodeURIComponent(day)}&to=${encodeURIComponent(until)}`)).json()
+  const blanks = shop.zones.find((zone: { id: string }) => zone.id === 'blanks')
+  expect(blanks.stationPeople.find((person: { number: number }) => person.number === 1077)).toMatchObject({
+    name: 'Первовводов Иван', good: 5, items: [{ name: counterName, good: 5, defects: 0 }] })
+  const entries = await (await request.get('/api/stations/entries')).json()
+  expect(entries.entries.some((entry: { counterName: string; memberName: string }) =>
+    entry.counterName === counterName && entry.memberName === 'Первовводов Иван')).toBeTruthy()
+  expect((await request.get(`/api/stations/entries?day=${entries.today}`)).ok()).toBeTruthy()
   // Занятый номер так не перезаписать.
   expect((await station.request.post('/api/station/people', { data: { number: 1077, name: 'Чужой Человек' } })).status()).toBe(409)
 
@@ -374,5 +385,10 @@ test('номер с обедов на станции: первый ввод за
   // Номер сотрудника «Пика» через список вручную не перебить.
   await giveNumber('900100', 1098)
   expect((await request.post('/api/stations/people', { data: { number: 1098, name: 'Кто-то' } })).status()).toBe(409)
+  // В Telegram человек подписан без фамилии — станция и «Цех» показывают «Фамилия Имя» из списка обедов.
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  await db.query(`INSERT INTO station_people (number, name) VALUES (1098, 'Админов Пётр') ON CONFLICT (number) DO UPDATE SET name=EXCLUDED.name`)
+  await db.end()
+  expect(await (await station.request.get('/api/station/people/1098')).json()).toEqual({ name: 'Админов Пётр' })
   await station.close()
 })

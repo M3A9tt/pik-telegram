@@ -73,3 +73,14 @@ test('давно открытое приложение со старыми да�
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Открыть мой профиль' })).toBeVisible()
 })
+
+test('вошедший однажды открывает «Пик» без данных запуска и без cookie — по сохранённому входу', async ({ page }) => {
+  await openWithoutCookies(page, telegram(900100))
+  await expect(page.getByRole('button', { name: 'Открыть мой профиль' })).toBeVisible()
+  // Тот же телефон, но «Пик» открыт значком или ссылкой: Telegram не прислал данные запуска.
+  await page.addInitScript(() => { window.Telegram = { WebApp: { initData: '', ready() {}, expand() {} } } })
+  await page.route('https://t.me/**', route => route.fulfill({ contentType: 'text/html', body: 'Telegram' }))
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Открыть мой профиль' })).toBeVisible()
+  expect(page.url()).toBe('http://localhost:4387/')
+})

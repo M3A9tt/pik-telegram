@@ -21,6 +21,7 @@
 | Снимок | Экран |
 | --- | --- |
 | [reports-menu.png](reports-menu.png) | Меню «Отчёты» списком и поиск изделия |
+| [reports-station-entries.png](reports-station-entries.png) | «Отчёты» → «Записи станций»: каждая запись дня с именем |
 | [reports-defects.png](reports-defects.png) | Отчёт о браке: фильтры фишками, разбивка по причинам |
 | [reports-defect-filters.png](reports-defect-filters.png) | Шторка фильтров брака |
 | [reports-defect-serial.png](reports-defect-serial.png) | Поиск брака по серийнику: 7 цифр или сканер, карточки брака этого изделия |
@@ -38,6 +39,7 @@
 | [workshop-makers.png](workshop-makers.png) | Позиции: под изделием через черту — кто сделал и сколько, значок станции у внесённого со станции |
 | [workshop-people.png](workshop-people.png) | Позиции, перекличка, явка сегодня |
 | [workshop-person-day.png](workshop-person-day.png) | Явка, люди; карточка человека — что именно сделал, по изделиям |
+| [workshop-station-people.png](workshop-station-people.png) | Позиция открыта: «Со станции» — кто вносил на станции, по изделиям |
 
 ## Команда, профиль, обучение
 

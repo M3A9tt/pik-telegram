@@ -105,7 +105,7 @@ export function StationMark({ size = 16 }: { size?: number }) {
   </svg>
 }
 
-export type ReportKind = 'batches' | 'shifts' | 'defects' | 'serials' | 'pallets' | 'edits' | 'search'
+export type ReportKind = 'batches' | 'shifts' | 'defects' | 'serials' | 'pallets' | 'edits' | 'stations' | 'search'
 const reportPaths: Record<ReportKind, string> = {
   batches: 'M20 8 8 14l12 6 12-6zM8 20l12 6 12-6M8 26l12 6 12-6',
   shifts: 'M32 20a12 12 0 1 1-24 0 12 12 0 0 1 24 0zM20 13v7l5 3',
@@ -113,6 +113,7 @@ const reportPaths: Record<ReportKind, string> = {
   serials: 'M9 11v18M13 11v18M18 11v18M21 11v18M26 11v18M31 11v18',
   pallets: 'M11 9h18v15H11zM20 9v6M6 27h28M8 27v5M20 27v5M32 27v5M6 32h28',
   edits: 'M26 8l6 6-15 15H11v-6zM23 11l6 6M9 33h22',
+  stations: 'M8 10h24v15H8zM20 25v6M14 31h12',
   search: 'M27 18a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM24.5 24.5 32 32',
 }
 /** Значок отчёта — в том же стиле, что значки позиций. */
