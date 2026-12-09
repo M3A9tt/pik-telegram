@@ -36,7 +36,6 @@
 | --- | --- |
 | [workshop.png](workshop.png) | Табло «Цех»: готово сегодня, брак, на смене, позиции |
 | [workshop-full.png](workshop-full.png) | «Цех» целиком, вся прокрутка |
-| [workshop-ready.png](workshop-ready.png) | Нажали на «Готово»: изделия и кто сколько сделал |
 | [workshop-makers.png](workshop-makers.png) | Позиции: под изделием кто сделал сколько, полоса по выработке, значок станции у внесённого со станции |
 | [workshop-people.png](workshop-people.png) | Вкладка «Люди»: перекличка, явка, под человеком — что сделал по изделиям |
 | [workshop-person-day.png](workshop-person-day.png) | «Люди»: строка человека раскрыта — смена и обед словами, профиль, брак |

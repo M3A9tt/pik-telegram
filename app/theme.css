@@ -428,16 +428,8 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .pulse-open:disabled { cursor: default; opacity: 1; }
 .pulse-number-line { display: inline-flex; align-items: center; gap: 6px; }
 .pulse-chevron { flex: none; color: var(--muted); }
+.crew .chips, .crew .people-list { scroll-margin-top: 16px; }
 .pulse-cell-open { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; cursor: pointer; }
-.andon-items.ready-items { padding: 0; margin: 0; }
-/* Окно «Готово»: изделие — строка табло (название и число крупно), под ним люди с полосами, лучший сверху. */
-.ready-items > li { row-gap: 3px; padding: 16px 0 18px; border-top: var(--stroke) solid var(--line); }
-.ready-items > li:first-child { border-top: 0; padding-top: 2px; }
-.ready-items > li > span:first-child { padding-bottom: 6px; font: 700 18px/1.2 var(--font-sans); }
-.andon-items.ready-items > li > b { padding-bottom: 6px; font: 800 26px/1 var(--font-display); letter-spacing: -.02em; }
-.ready-items .maker-name { padding-top: 9px; font-size: 15px; font-weight: 600; }
-.andon-items.ready-items .maker > b { padding-top: 9px; font-size: 15px; }
-.ready-items .maker-track { height: 9px; border-radius: 5px; }
 .pulse-label { color: var(--muted); font-size: 13px; font-weight: 700; }
 .pulse-number { font: 800 clamp(48px, 15vw, 76px)/.95 var(--font-mono); letter-spacing: -.06em; font-variant-numeric: tabular-nums; margin: 2px 0 6px -2px; }
 .pulse-delta { font-size: 15px; font-weight: 800; }

@@ -522,10 +522,14 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
   const [compose, setCompose] = useState<Compose>()
   const [sentNote, setSentNote] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
-  const [readyOpen, setReadyOpen] = useState(false)
   // Люди и настройки — отдельными разделами: до них не надо листать через все позиции.
   const [view, setViewState] = useState<WorkshopView>(lastWorkshopView)
   const setView = (next: WorkshopView) => { lastWorkshopView = next; setViewState(next) }
+  // Большое «Готово» ведёт во вкладку «Люди», сразу к списку «кто что сделал» (мимо переклички и явки).
+  const openPeople = () => {
+    setView('people'); setFilter('all')
+    requestAnimationFrame(() => document.querySelector('.crew .chips, .crew .people-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  }
   const zones = useZones()
   const key = period + ':' + counter
   const data = report?.key === key ? report.data : undefined
@@ -686,11 +690,6 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
   const heroReady = byFinal ? ready : zoneReady
   const heroDefects = byFinal ? defects : allDefects
   const heroMade = byFinal ? made : heroReady + allDefects
-  // Из чего сложилось «Готово»: те же счётчики, что в числе, — по изделиям и людям.
-  const readyIds = new Set(counter ? [counter] : byFinal ? data.counters.filter(item => item.final).map(item => item.id)
-    : counters.filter(item => readyZones.some(zone => zone.id === item.zone_id)).map(item => item.id))
-  const readyItems = data.counters.filter(item => readyIds.has(item.id) && item.good + item.setsGood + item.defects + item.setsDefects > 0)
-    .sort((a, b) => b.good + b.setsGood - a.good - a.setsGood)
   const hourRange: [number, number] = [Math.max(0, Math.floor(chartFrom)), Math.min(24, Math.ceil(chartTo))]
   const shown = people.filter(filters.find(item => item.key === filter)!.test)
   const palletZones = (data.pallet?.zones ?? []).map(item => all.find(zone => zone.id === item.id)).filter(Boolean)
@@ -705,9 +704,9 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
       {/* Полоса-сигнал на всю ширину: цвет — состояние цеха, под ним — почему так. */}
       {verdict.text !== CALM && <div className="pulse-verdict"><Lamp tone={verdict.tone} /><p><b>{verdict.text}</b></p></div>}
       <div className="pulse-figure">
-        <button type="button" className="pulse-open" disabled={!readyItems.length} onClick={() => setReadyOpen(true)}>
+        <button type="button" className="pulse-open" disabled={!heroReady} onClick={openPeople}>
           <span className="pulse-label">Готово {periodWord}</span>
-          <span className="pulse-number-line"><b className="pulse-number">{number(heroReady)}</b>{readyItems.length > 0 && <ChevronRight className="pulse-chevron" size={26} aria-hidden="true" />}</span>
+          <span className="pulse-number-line"><b className="pulse-number">{number(heroReady)}</b>{heroReady > 0 && <ChevronRight className="pulse-chevron" size={26} aria-hidden="true" />}</span>
         </button>
         {delta !== undefined && <span className={'pulse-delta ' + (delta >= 0 ? 'up' : 'down')}>
           {delta === 0 ? `Столько же, сколько ${baseline!.label} к ${time(now)}`
@@ -726,12 +725,6 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
         {(!live || totals.closed > 0) && <div><dt>Партий</dt><dd>{number(totals.closed)}</dd></div>}
       </dl>
     </section>
-
-    {readyOpen && <Dialog title={readyItems.length > 1 ? `Готово ${periodWord}: ${number(heroReady)}` : `Готово ${periodWord}`} onClose={() => setReadyOpen(false)}>
-      <ul className="andon-items ready-items">{readyItems.map(item => <li key={item.id}><span>{item.name}</span>
-        <b>{number(item.good + item.setsGood)}</b>{item.defects + item.setsDefects > 0 ? <DefectChip count={item.defects + item.setsDefects} /> : <span />}
-        <Makers makers={(data.makers ?? []).filter(maker => maker.counterId === item.id)} all /></li>)}</ul>
-    </Dialog>}
 
     {live && !counter && (signals.length > 0 || sentNote) && <section className="signals" aria-label="Сигналы">
       {signals.length ? <ul>{signals.map(signal => <li key={signal.key} className={'signal tone-' + signal.tone}>
