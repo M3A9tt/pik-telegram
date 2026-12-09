@@ -7,7 +7,7 @@ import { RatioBar, ReportBadge, type ReportKind } from './art'
 import { ApiError, api, message } from '../lib/client'
 import { manager, repairStatuses, counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type PieceDefect, type DefectTicket, type DuplicateItem, type Counter, type JoinRequest, type Member, type Role, type ShiftSchedule, type ShiftState, type Summary } from '../lib/types'
 
-import { cleanDefect, CorrectionReason, defectEntered, DefectGroupsFields, DefectPicker, MoreReasons, useDefectGroups, useMoreReasons } from './defect-entry'
+import { cleanDefect, CorrectionReason, DefectGroupsFields, PieceDefectFields, useDefectGroups, usePieceDefect } from './defect-entry'
 import { Dialog } from './dialog'
 import { ItemSearch, RepairEditor } from './operations'
 import { lastSerialDigits, SerialInput } from './serial'
@@ -76,8 +76,7 @@ function defectDetails(fields: FormData): DefectDetails {
 
 export function DefectEditor({ counter, sets, serial, onClose, onSave }: { counter: string; sets: boolean; serial?: string; onClose: () => void; onSave: (report: PieceDefect, scannedSerial?: string) => void }) {
   const form = useSubmit()
-  const [defect, setDefect] = useState({ subject: '', detail: '' })
-  const more = useMoreReasons()
+  const defect = usePieceDefect()
   const formRef = useRef<HTMLFormElement>(null)
   const scanned = () => String(formRef.current ? new FormData(formRef.current).get('serial') ?? '' : '').trim() || undefined
   return <Dialog title="Отметить брак?" onClose={onClose}>
@@ -85,18 +84,17 @@ export function DefectEditor({ counter, sets, serial, onClose, onSave }: { count
     <form className="form" ref={formRef} onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
-        if (!defectEntered(defect) || !more.ready) return
-        onSave({ ...cleanDefect(defect), more: more.more }, String(fields.get('serial') ?? '').trim() || undefined)
+        if (!defect.report) return
+        onSave(defect.report, String(fields.get('serial') ?? '').trim() || undefined)
       })
     }}>
-      {/* Частый дефект пишется одним нажатием, только пока причина одна. */}
-      <DefectPicker counter={counter} value={defect} onChange={setDefect} onQuick={more.rows.length ? undefined : item => onSave(cleanDefect(item), scanned())} />
-      <MoreReasons counter={counter} entry={more} />
+      {/* Частый дефект пишется одним нажатием, пока причины не набирают «+» или «Ещё причина». */}
+      <PieceDefectFields counter={counter} entry={defect} onQuick={defect.more.rows.length ? undefined : item => onSave(cleanDefect(item), scanned())} />
       <SerialInput initial={serial} readOnly={Boolean(serial)} />
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <div className="dialog-actions">
         <button type="button" className="secondary" onClick={onClose}>Отмена</button>
-        <button className="primary" disabled={form.busy || !defectEntered(defect) || !more.ready}>Подтвердить</button>
+        <button className="primary" disabled={form.busy || !defect.ready}>Подтвердить</button>
       </div>
     </form>
   </Dialog>

@@ -3988,5 +3988,23 @@ test('после теста годный монитор переводит в б
   }
   const reports: Summary = await (await tester.request.get('/api/summary?detail=defects&counter=' + counter.id)).json()
   expect(reports.defectReports.find(item => item.subject === 'Подсветка')?.moreReasons).toEqual(live.report.more)
+
+  // Частые дефекты набираются «+»: несколько причин без ввода текста, запись — по «Подтвердить».
+  const testerPage = await tester.newPage()
+  await testerPage.goto('/')
+  await pickCounter(testerPage, counter.id)
+  await testerPage.getByRole('button', { name: '1 штука' }).click()
+  await testerPage.getByRole('button', { name: 'Брак', exact: true }).click()
+  const quick = testerPage.getByRole('dialog')
+  const chip = (text: string) => quick.locator('.defect-suggestion').filter({ hasText: text })
+  await chip('Царапина на рамке').getByRole('button', { name: 'Добавить ещё причину' }).click()
+  await chip('Битый пиксель').getByRole('button').first().click()
+  await expect(quick).toBeVisible()
+  await expect(quick.getByLabel('Выбранные причины')).toContainText('Битый пиксель')
+  await quick.getByRole('button', { name: 'Подтвердить' }).click()
+  await expect(testerPage.locator('.recent-defect')).toBeVisible()
+  const quickReports: Summary = await (await tester.request.get('/api/summary?detail=defects&counter=' + counter.id)).json()
+  expect(quickReports.defectReports.map(item => [item.subject, item.moreReasons.map(reason => reason.subject)]))
+    .toContainEqual(['Корпус', ['Матрица']])
   await Promise.all([admin.close(), tester.close(), viewer.close()])
 })

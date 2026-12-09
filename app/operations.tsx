@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { RejectedAction } from '../lib/action-store'
 import { api, message } from '../lib/client'
 import { repairActions, repairStatuses, type Counter, type DefectTicket, type ItemHistory, type Member } from '../lib/types'
-import { cleanDefect, defectEntered, DefectPicker, MoreReasons, useMoreReasons } from './defect-entry'
+import { PieceDefectFields, usePieceDefect } from './defect-entry'
 import { Dialog } from './dialog'
 import { lastSerialDigits, SerialInput } from './serial'
 import { useZones, ZoneCode } from './zones'
@@ -215,8 +215,7 @@ function LateDefect({ item,onClose,onSaved }: { item:ItemHistory; onClose:()=>vo
   const [id] = useState(()=>crypto.randomUUID())
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
-  const [defect, setDefect] = useState({ subject: '', detail: '' })
-  const more = useMoreReasons()
+  const defect = usePieceDefect()
   return <Dialog title="Перевести в брак" onClose={onClose}>
     <p>Пик №{item.number} · {item.operator} · {new Date(item.at).toLocaleString('ru-RU')} · {item.counter}
       {item.mode === 'batch' && ` · Партия №${item.batch}`}{item.serial && ` · ${item.serial}`}</p>
@@ -226,16 +225,15 @@ function LateDefect({ item,onClose,onSaved }: { item:ItemHistory; onClose:()=>vo
       setBusy(true)
       setError('')
       void api<{ defectCode?: string }>('items/'+item.id+'/defect','POST',{
-        id, ...cleanDefect(defect), more: more.more,
+        id, ...defect.report,
         serial: String(form.get('serial') ?? '').trim() || undefined,
       })
         .then(result => onSaved(result.defectCode)).catch(error=>setError(message(error))).finally(()=>setBusy(false))
     }}>
-      <DefectPicker counter={item.counterId} value={defect} onChange={setDefect} />
-      <MoreReasons counter={item.counterId} entry={more} />
+      <PieceDefectFields counter={item.counterId} entry={defect} />
       {!item.serial && <SerialInput />}
       {error && <p role="alert">{error}</p>}
-      <button className="primary" disabled={busy || !defectEntered(defect) || !more.ready}>Перевести в брак</button>
+      <button className="primary" disabled={busy || !defect.ready}>Перевести в брак</button>
     </form>
   </Dialog>
 }
