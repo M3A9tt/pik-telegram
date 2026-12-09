@@ -317,25 +317,23 @@ function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpen
 }
 
 /**
- * Кто сделал изделие: полоса долей (каждый — свой отрезок, внесённое со станции — жёлтым) и под ней люди,
- * их числа — ровно под числом изделия. В свёрнутой позиции видны первые трое, остальные — серым «ещё N».
+ * Кто сделал изделие: у каждого своя полоса, длина — от лучшего за период, так что лидер и отстающие видны сразу.
+ * Внесённое со станции — значок станции и жёлто-чёрная полоса. Числа — в колонке числа изделия, брак — в колонке брака.
+ * В свёрнутой позиции видны первые трое, остальные одной строкой «ещё N».
  */
 function Makers({ makers, all }: { makers: NonNullable<Report['makers']>; all: boolean }) {
   if (!makers.length) return null
   const shown = all ? makers : makers.slice(0, 3)
-  const rest = makers.slice(shown.length).reduce((sum, maker) => sum + maker.good, 0)
-  const total = makers.reduce((sum, maker) => sum + maker.good, 0)
-  // Доля — в колонке, где у изделия фишка брака: глаз сразу видит, кто сделал бóльшую часть.
-  const share = (good: number) => makers.length > 1 && total > 0 ? `${Math.round(good / total * 100)} %` : ''
+  const rest = makers.slice(shown.length)
+  const top = Math.max(1, ...makers.map(maker => maker.good))
   return <>
-    {makers.length > 1 && total > 0 && <span className="makers-bar" aria-hidden="true">{shown.filter(maker => maker.good > 0).map((maker, index) =>
-      <i key={maker.name + index} className={maker.station ? 'makers-station' : ''} style={{ flexGrow: maker.good }} />)}
-      {rest > 0 && <i className="makers-rest" style={{ flexGrow: rest }} />}</span>}
-    {shown.map((maker, index) => <span key={maker.name + index} className="maker">
-      <span className="maker-name">{maker.station ? <StationMark size={17} /> : <i className="maker-key" />}{maker.name}</span>
-      <b>{number(maker.good)}</b><small className="maker-share">{share(maker.good)}</small></span>)}
-    {shown.length < makers.length && <span className="maker maker-more"><span className="maker-name"><i className="maker-key makers-rest" />ещё {makers.length - shown.length}</span>
-      <b>{number(rest)}</b><small className="maker-share">{share(rest)}</small></span>}
+    {shown.map((maker, index) => <span key={maker.name + index} className={'maker' + (maker.station ? ' maker-station' : '')}>
+      <span className="maker-name">{maker.station && <StationMark size={17} />}<span>{maker.name}</span></span>
+      <b>{number(maker.good)}</b>{maker.defects > 0 ? <DefectChip count={maker.defects} /> : <span />}
+      <i className="maker-track" aria-hidden="true"><i style={{ width: `${Math.max(2, maker.good / top * 100)}%` }} /></i>
+    </span>)}
+    {rest.length > 0 && <span className="maker maker-more"><span className="maker-name">ещё {rest.length}</span>
+      <b>{number(rest.reduce((sum, maker) => sum + maker.good, 0))}</b><span /></span>}
   </>
 }
 
@@ -729,7 +727,7 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
       </dl>
     </section>
 
-    {readyOpen && <Dialog title={`Готово ${periodWord}: ${number(heroReady)}`} onClose={() => setReadyOpen(false)}>
+    {readyOpen && <Dialog title={readyItems.length > 1 ? `Готово ${periodWord}: ${number(heroReady)}` : `Готово ${periodWord}`} onClose={() => setReadyOpen(false)}>
       <ul className="andon-items ready-items">{readyItems.map(item => <li key={item.id}><span>{item.name}</span>
         <b>{number(item.good + item.setsGood)}</b>{item.defects + item.setsDefects > 0 ? <DefectChip count={item.defects + item.setsDefects} /> : <span />}
         <Makers makers={(data.makers ?? []).filter(maker => maker.counterId === item.id)} all /></li>)}</ul>
