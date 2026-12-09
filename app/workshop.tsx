@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { BellRing, ChevronDown, Send } from 'lucide-react'
+import { BellRing, ChevronDown, ChevronRight, Send } from 'lucide-react'
 import { api, message } from '../lib/client'
 import { nudgeAnswers, nudgeTexts, type Counter, type Nudge, type NudgeKind, type ProfileView, type WorkshopReport, type WorkshopTotals, type StationPerson, type Zone, type ZoneStats } from '../lib/types'
 import { DefectChip, StationMark } from './art'
@@ -522,6 +522,7 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
   const [compose, setCompose] = useState<Compose>()
   const [sentNote, setSentNote] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
+  const [readyOpen, setReadyOpen] = useState(false)
   const zones = useZones()
   const key = period + ':' + counter
   const data = report?.key === key ? report.data : undefined
@@ -676,6 +677,11 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
   const heroReady = byFinal ? ready : zoneReady
   const heroDefects = byFinal ? defects : allDefects
   const heroMade = byFinal ? made : heroReady + allDefects
+  // Из чего сложилось «Готово»: те же счётчики, что в числе, — по изделиям и людям.
+  const readyIds = new Set(counter ? [counter] : byFinal ? data.counters.filter(item => item.final).map(item => item.id)
+    : counters.filter(item => readyZones.some(zone => zone.id === item.zone_id)).map(item => item.id))
+  const readyItems = data.counters.filter(item => readyIds.has(item.id) && item.good + item.setsGood + item.defects + item.setsDefects > 0)
+    .sort((a, b) => b.good + b.setsGood - a.good - a.setsGood)
   const hourRange: [number, number] = [Math.max(0, Math.floor(chartFrom)), Math.min(24, Math.ceil(chartTo))]
   const shown = people.filter(filters.find(item => item.key === filter)!.test)
   const palletZones = (data.pallet?.zones ?? []).map(item => all.find(zone => zone.id === item.id)).filter(Boolean)
@@ -689,15 +695,19 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
       {/* Полоса-сигнал на всю ширину: цвет — состояние цеха, под ним — почему так. */}
       {verdict.text !== CALM && <div className="pulse-verdict"><Lamp tone={verdict.tone} /><p><b>{verdict.text}</b></p></div>}
       <div className="pulse-figure">
-        <span className="pulse-label">Готово {periodWord}</span>
-        <b className="pulse-number">{number(heroReady)}</b>
+        <button type="button" className="pulse-open" disabled={!readyItems.length} onClick={() => setReadyOpen(true)}>
+          <span className="pulse-label">Готово {periodWord}</span>
+          <span className="pulse-number-line"><b className="pulse-number">{number(heroReady)}</b>{readyItems.length > 0 && <ChevronRight className="pulse-chevron" size={26} aria-hidden="true" />}</span>
+        </button>
         {delta !== undefined && <span className={'pulse-delta ' + (delta >= 0 ? 'up' : 'down')}>
           {delta === 0 ? `Столько же, сколько ${baseline!.label} к ${time(now)}`
             : `На ${number(Math.abs(delta))} ${delta > 0 ? 'больше' : 'меньше'}, чем ${baseline!.label} к ${time(now)}`}</span>}
         {projection !== undefined && <span className="pulse-projection">К {time(dayEnd)} будет около {number(projection)}, если темп как {baseline!.label}</span>}
       </div>
       <dl className="pulse-strip">
-        <div className={heroDefects && percent(heroDefects, heroMade) >= DEFECT_SHARE ? 'hot' : ''}><dt>Брак</dt><dd>{number(heroDefects)}<small>{percent(heroDefects, heroMade).toLocaleString('ru-RU')} %</small></dd></div>
+        <div className={heroDefects && percent(heroDefects, heroMade) >= DEFECT_SHARE ? 'hot' : ''}><dt>Брак</dt><dd>{onOpenDefects && heroDefects > 0
+          ? <button type="button" className="pulse-cell-open" aria-label="Открыть брак" onClick={() => onOpenDefects()}>{number(heroDefects)}</button> : number(heroDefects)}
+          <small>{percent(heroDefects, heroMade).toLocaleString('ru-RU')} %</small></dd></div>
         {Boolean(totals.setsGood || totals.setsDefects) && <div><dt>Комплекты</dt><dd>{number(totals.setsGood)}<small>брак {totals.setsDefects}</small></dd></div>}
         {live && <div><dt>На смене</dt><dd>{onShift.length}{present !== undefined && <small>из {present}</small>}</dd></div>}
         {live && <div><dt>На обеде</dt><dd>{resting.length}{resting.some(person => person.state === 'long-break') && <small>есть дольше {LONG_BREAK_MIN} мин</small>}</dd></div>}
@@ -706,6 +716,12 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
         {(!live || totals.closed > 0) && <div><dt>Партий</dt><dd>{number(totals.closed)}</dd></div>}
       </dl>
     </section>
+
+    {readyOpen && <Dialog title={`Готово ${periodWord}: ${number(heroReady)}`} onClose={() => setReadyOpen(false)}>
+      <ul className="andon-items ready-items">{readyItems.map(item => <li key={item.id}><span>{item.name}</span>
+        <b>{number(item.good + item.setsGood)}</b>{item.defects + item.setsDefects > 0 ? <DefectChip count={item.defects + item.setsDefects} /> : <span />}
+        <Makers makers={(data.makers ?? []).filter(maker => maker.counterId === item.id)} all /></li>)}</ul>
+    </Dialog>}
 
     {live && !counter && (signals.length > 0 || sentNote) && <section className="signals" aria-label="Сигналы">
       {signals.length ? <ul>{signals.map(signal => <li key={signal.key} className={'signal tone-' + signal.tone}>

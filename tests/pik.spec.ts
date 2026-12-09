@@ -2322,6 +2322,11 @@ test('мастер получает выпуск цеха и включает р
   const output = page.getByRole('region', { name: 'Выпуск за период' })
   await expect(output).toBeInViewport()
   await expect(output).toContainText('Готово')
+  // Большое число ведёт к тому, из чего оно сложилось: изделия и кто их сделал.
+  await output.getByRole('button', { name: /Готово сегодня/ }).click()
+  const ready = page.getByRole('dialog', { name: /Готово сегодня/ })
+  await expect(ready.getByRole('listitem').filter({ hasText: 'Выпуск участка' })).toContainText(/Оператор сводки\s*2/)
+  await ready.getByRole('button', { name: 'Закрыть' }).click()
   await expect(page.getByRole('heading', { name: 'Сводки в Telegram' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Открыть мой профиль' }).click()
   await expect(page.getByRole('link', { name: 'Открыть чат бота и нажать «Старт»' })).toHaveAttribute('href', 'https://t.me/pik_test_bot')

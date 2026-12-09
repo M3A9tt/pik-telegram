@@ -424,6 +424,14 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .pulse-verdict { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--ink); font-size: 16px; font-weight: 800; }
 .pulse.tone-alarm .pulse-verdict { color: var(--defect-strong); }
 .pulse-figure { display: grid; gap: 2px; }
+.pulse-open { display: grid; gap: 2px; justify-items: start; padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+.pulse-open:disabled { cursor: default; opacity: 1; }
+.pulse-number-line { display: inline-flex; align-items: center; gap: 6px; }
+.pulse-chevron { flex: none; color: var(--muted); }
+.pulse-cell-open { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; cursor: pointer; }
+.andon-items.ready-items { padding: 0; margin: 0; }
+.ready-items > li { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+.ready-items > li:last-child { border-bottom: 0; }
 .pulse-label { color: var(--muted); font-size: 13px; font-weight: 700; }
 .pulse-number { font: 800 clamp(48px, 15vw, 76px)/.95 var(--font-mono); letter-spacing: -.06em; font-variant-numeric: tabular-nums; margin: 2px 0 6px -2px; }
 .pulse-delta { font-size: 15px; font-weight: 800; }
