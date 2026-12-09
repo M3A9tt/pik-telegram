@@ -19,7 +19,7 @@ import { profile } from '../../../lib/profiles'
 import { deliverWorkshopReport, receivesWorkshop, remindShiftEnds, telegramSend, validWorkshopScheduler } from '../../../lib/workshop-delivery'
 import { reportZone, workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
-import { addStationCounter, addStationEntry, claimStationNumber, listStationNumbers, removeStationNumber, saveStationNumber, createStation, importStationNumbers, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, setStationsEnabled, stationBoard, stationPerson, stationsEnabled, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
+import { addStationCounter, addStationEntry, claimStationNumber, dayEntries, listStationNumbers, removeStationNumber, saveStationNumber, createStation, importStationNumbers, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, setStationsEnabled, stationBoard, stationPerson, stationsEnabled, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
 import { boardLink, closeBoard, openBoard, publicBoard } from '../../../lib/station-board'
 import { followCounterZone, listZones, moveShift, saveZone } from '../../../lib/zones'
 import { alertDefects } from '../../../lib/defect-alerts'
@@ -808,6 +808,11 @@ async function handle(request: NextRequest, context: Context) {
       if (!await stationsEnabled(db)) return json({ enabled: false, stations: [], entries: [] })
       const [stations, entries] = await Promise.all([listStations(db), todayEntries(db)])
       return json({ enabled: true, stations, entries })
+    }
+
+    if (route === 'stations/entries' && method === 'GET') {
+      allow(user, 'admin')
+      return json(await dayEntries(db, request.nextUrl.searchParams.get('day')))
     }
 
     if (path[0] === 'stations' && method !== 'GET' && !await stationsEnabled(db)) {

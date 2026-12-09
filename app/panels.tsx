@@ -17,7 +17,7 @@ import { SerialRegister } from './serial-register'
 import { Pallets } from './pallets'
 import { CountHistory, ShiftHistory, ShiftScheduleForm } from './shifts'
 import { useZones, workZones, ZonesAdmin } from './zones'
-import { StationsAdmin } from './stations-admin'
+import { StationEntries, StationsAdmin } from './stations-admin'
 import { Select } from './select'
 
 type Person = Pick<Member, 'id' | 'name' | 'job'>
@@ -487,11 +487,12 @@ function DefectTicketEditor({ code, user, onClose, onSaved, onRepair }: {
 const reportTitles: Record<string, string> = {
   count: 'Партии', 'batch-total': 'Партии', shift: 'Смены', defects: 'Брак', corrections: 'Правки подсчёта', items: 'Поиск изделия',
 }
-type MenuTarget = 'count' | 'shift' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallets'
+type MenuTarget = 'count' | 'shift' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallets' | 'stations'
 const reportGroups: { title: string; items: { view: MenuTarget; icon: ReportKind; title: string; text?: string }[] }[] = [
   { title: 'Выпуск', items: [
     { view: 'count', icon: 'batches', title: 'Партии', text: 'открытые, закрытые, итоги' },
     { view: 'shift', icon: 'shifts', title: 'Смены', text: 'кто, сколько и сколько часов' },
+    { view: 'stations', icon: 'stations', title: 'Записи станций', text: 'почасовой ввод с ПК постов' },
   ] },
   { title: 'Брак', items: [{ view: 'defects', icon: 'defects', title: 'Брак', text: 'фильтры и разбивка по причинам' }] },
   { title: 'История учёта', items: [
@@ -502,13 +503,13 @@ const reportGroups: { title: string; items: { view: MenuTarget; icon: ReportKind
 ]
 
 /** «Отчёты»: один список вместо ленты кнопок; поиск изделия — строкой сверху. */
-function ReportsMenu({ onOpen }: { onOpen: (view: MenuTarget) => void }) {
+function ReportsMenu({ onOpen, stations }: { onOpen: (view: MenuTarget) => void; stations: boolean }) {
   return <section className="reports">
     <h1>Отчёты</h1>
     <button type="button" className="reports-search" aria-label="Поиск изделия" onClick={() => onOpen('items')}><ReportBadge kind="search" size={28} />Изделие, серийник или номер брака</button>
     {reportGroups.map(group => <div key={group.title} className="reports-group">
       <h2>{group.title}</h2>
-      <div className="card reports-list">{group.items.map(item => <button type="button" key={item.view} className="reports-row" aria-label={item.title} onClick={() => onOpen(item.view)}>
+      <div className="card reports-list">{group.items.filter(item => stations || item.view !== 'stations').map(item => <button type="button" key={item.view} className="reports-row" aria-label={item.title} onClick={() => onOpen(item.view)}>
         <ReportBadge kind={item.icon} /><span><b>{item.title}</b>{item.text && <small>{item.text}</small>}</span><ChevronRight size={18} aria-hidden="true" />
       </button>)}</div>
     </div>)}
@@ -527,7 +528,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [pendingSwap, setPendingSwap] = useState(false)
   const [swapError, setSwapError] = useState('')
   const [revision, setRevision] = useState(0)
-  type SummaryView = 'menu' | 'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallets' | 'pallet-create' | 'pallet-grey'
+  type SummaryView = 'menu' | 'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallets' | 'pallet-create' | 'pallet-grey' | 'stations'
   const [view, setViewState] = useState<SummaryView>(initialView)
   const setView = (next: SummaryView) => { setViewState(next); window.scrollTo({ top: 0 }) }
   useBack(view !== 'menu' && (() => { setView('menu'); setOffset(0); setMovingDefects(false) }))
@@ -549,7 +550,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [error, setError] = useState('')
   useEffect(() => { void api<Person[]>('members').then(setPeople).catch(() => {}) }, [])
   useEffect(() => {
-    if (view === 'menu' || view==='items' || view === 'serials' || view === 'pallets' || view === 'pallet-create' || view === 'pallet-grey') return
+    if (view === 'menu' || view==='items' || view === 'serials' || view === 'pallets' || view === 'pallet-create' || view === 'pallet-grey' || view === 'stations') return
     let active = true
     // Один запрос за раз: на медленной связи ответ может идти дольше интервала, и запросы копились бы в очередь.
     let loading = false
@@ -651,7 +652,8 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
 
   const back = <button type="button" className="link-button report-back" aria-label="Назад к отчётам" onClick={() => { setView('menu'); setOffset(0); setMovingDefects(false) }}>
     <ArrowLeft size={17} /> Отчёты</button>
-  if (view === 'menu') return <ReportsMenu onOpen={next => { setOffset(0); setView(next) }} />
+  if (view === 'stations') return <StationEntries onBack={() => setView('menu')} />
+  if (view === 'menu') return <ReportsMenu stations={manager(user.role)} onOpen={next => { setOffset(0); setView(next) }} />
 
   return <section>
     {back}

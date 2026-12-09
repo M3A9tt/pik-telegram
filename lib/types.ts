@@ -182,7 +182,11 @@ export type ZoneStats = WorkshopTotals & {
   id: string; people: number; resting: number; lastAt: string | null; repaired: number; scrapped: number; hourly: number[]
   /** На позиции работает станция поста; stationAt — последняя её запись за период. */
   station?: boolean; stationAt?: string | null
+  /** Кто вносил на станциях за период, по изделиям. number — номер с обедов. */
+  stationPeople?: StationPerson[] | null
 }
+export type StationPerson = { name: string; number: number | null; good: number; defects: number; lastAt: string
+  items: { id: string; name: string; good: number; defects: number }[] }
 
 export type SerialRegisterEntry = {
   id: string; serial: string | null; recordNumber: string | null; at: string; counter: string; operator: string

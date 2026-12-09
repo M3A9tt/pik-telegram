@@ -1,6 +1,7 @@
 import type { Pool } from 'pg'
 import { contributionsSql } from './count-contributions'
 import { freeGoodSql } from './pallet-queries'
+import { stationNameSql } from './stations'
 import type { WorkshopReport } from './types'
 
 /**
@@ -83,6 +84,21 @@ export async function workshopReport(db: Pool, input: { from: string; to: string
         SELECT DISTINCT ON (defect_number,unit) defect_number,status,at FROM defect_workflow ORDER BY defect_number,unit,version DESC
       ) w JOIN zone_defects d ON d.defect_number=w.defect_number
       WHERE w.at >= $1 AND w.at < $2 AND w.status IN ('good','scrapped')
+    ), station_rows AS (
+      -- Записи станций по людям: у людей только с обедов нет участника «Пика», и в «Людях» их не видно.
+      -- Имя — «Фамилия Имя» из списка обедов по номеру (stationNameSql), а не номер.
+      SELECT c.zone_id, coalesce(${stationNameSql('lunch.name', 'm.name')}, se.person_name, '—') AS name, se.person_number AS number, c.id AS counter, c.name AS counter_name,
+        sum(se.good)::int AS good, sum(se.defects)::int AS defects, max(se.recorded_at) AS last_at
+      FROM station_entries se JOIN counters c ON c.id=se.counter_id LEFT JOIN members m ON m.id=se.member_id
+        LEFT JOIN station_people lunch ON lunch.number=se.person_number
+      WHERE c.zone_id IS NOT NULL AND se.removed_at IS NULL AND se.hour_start >= $1 AND se.hour_start < $2 AND $3::uuid IS NULL
+      GROUP BY c.zone_id, 2, 3, c.id, c.name
+    ), station_people AS (
+      SELECT zone_id, jsonb_agg(to_jsonb(p)-'zone_id' ORDER BY p.good DESC, p.name) AS people FROM (
+        SELECT zone_id, name, number, sum(good)::int AS good, sum(defects)::int AS defects, max(last_at) AS "lastAt",
+          jsonb_agg(jsonb_build_object('id',counter,'name',counter_name,'good',good,'defects',defects) ORDER BY good DESC) AS items
+        FROM station_rows GROUP BY zone_id, name, number) p
+      GROUP BY zone_id
     ), zone_stats AS (
       SELECT z.id, z.position, coalesce(t.good,0) AS good, coalesce(t.defects,0) AS defects,
         coalesce(t."setsGood",0) AS "setsGood", coalesce(t."setsDefects",0) AS "setsDefects", coalesce(t.closed,0) AS closed,
@@ -94,8 +110,10 @@ export async function workshopReport(db: Pool, input: { from: string; to: string
         -- Пост со станцией: людей со сменой там может не быть, живость видна по последней почасовой записи.
         EXISTS (SELECT FROM stations st WHERE st.zone_id=z.id AND st.revoked_at IS NULL AND st.paired_at IS NOT NULL) AS station,
         (SELECT max(se.recorded_at) FROM station_entries se JOIN stations st ON st.id=se.station_id
-          WHERE st.zone_id=z.id AND se.removed_at IS NULL AND se.recorded_at >= $1 AND se.recorded_at < $2) AS "stationAt"
+          WHERE st.zone_id=z.id AND se.removed_at IS NULL AND se.recorded_at >= $1 AND se.recorded_at < $2) AS "stationAt",
+        sp.people AS "stationPeople"
       FROM zones z LEFT JOIN zone_totals t ON t.zone_id=z.id LEFT JOIN zone_hours h ON h.zone_id=z.id
+        LEFT JOIN station_people sp ON sp.zone_id=z.id
       WHERE NOT z.archived AND $3::uuid IS NULL
     )
     SELECT jsonb_build_object(

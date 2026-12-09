@@ -1,7 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server.js'
 
-const sessionAge = 7 * 24 * 60 * 60
+// Телефоны у рабочих личные; отключённый человек теряет доступ сразу (members.active проверяется на каждом запросе).
+const sessionAge = 60 * 24 * 60 * 60
 /**
  * Сколько живут подписанные данные запуска Telegram. Telegram выдаёт их при открытии мини-приложения и не обновляет,
  * пока оно открыто: свёрнутое на полсмены приложение, «Обновить страницу» или перезапуск WebView телефоном
