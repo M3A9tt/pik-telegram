@@ -827,6 +827,10 @@ nav button[aria-current]:active .nav-icon { background: var(--accent); filter: b
 .profile-number { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; margin-bottom: 12px; background: var(--ink) !important; color: var(--accent); }
 .profile-number span { color: #e9e6dc; font-weight: 650; }
 .profile-number strong { font: 800 30px/1 var(--font-mono); letter-spacing: .02em; color: var(--accent); }
+.station-link-open { margin-bottom: 12px; font-weight: 650; }
+.station-link { margin-bottom: 12px; }
+.station-link h2 { margin: 0; font-size: 17px; }
+.station-link-fields { display: grid; grid-template-columns: 1fr 96px; gap: 10px; }
 
 /* Подсказка «Значок „Пика“ на телефон» на экране подсчёта */
 .home-hint { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 12px; align-items: center; padding: 14px; margin-bottom: 12px; }
@@ -986,7 +990,7 @@ label .select-trigger { margin-top: 2px; }
 .station-number-add { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: end; }
 .station-number-add button { grid-column: 1 / -1; }
 .station-number-list { list-style: none; margin: 0; padding: 0; display: grid; }
-.station-number-list li { display: grid; grid-template-columns: 52px 1fr auto; gap: 8px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line-soft, #e4e1d8); }
+.station-number-list li { display: grid; grid-template-columns: 52px 1fr auto auto; gap: 8px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line-soft, #e4e1d8); }
 .station-number-list li:first-child { border-top: 0; }
 .station-number-list b { font-variant-numeric: tabular-nums; }
 .station-number-list span, .station-number-name { display: grid; min-width: 0; overflow-wrap: anywhere; text-align: left; }

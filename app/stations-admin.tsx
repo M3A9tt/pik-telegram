@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowLeft, Clipboard, ExternalLink, Plus, Trash2 } from 'lucide-react'
+import { ArrowLeft, Clipboard, ExternalLink, KeyRound, Plus, Trash2 } from 'lucide-react'
 import { api, message } from '../lib/client'
 import type { StationEntry, StationSummary } from '../lib/stations'
 import type { BoardLink } from '../lib/station-board'
@@ -223,6 +223,11 @@ function StationNumbers() {
           : <button type="button" className="station-number-name" disabled={busy} aria-label={`Изменить ${item.number}: ${item.name}`}
             onClick={() => { setNumber(String(item.number)); setName(item.name) }}>
             {item.name}{sources[item.source] && <small>{sources[item.source]}</small>}</button>}
+        {item.pin ? <button type="button" className="icon-button" disabled={busy} aria-label={`Сбросить пин ${item.number}`} onClick={() => {
+          if (window.confirm(`Сбросить пин номера ${item.number} (${item.name})? Новый пин он задаст на станции.`)) {
+            void run(() => api<StationNumber[]>(`stations/pins/${item.number}`, 'DELETE'))
+          }
+        }}><KeyRound size={18} aria-hidden /></button> : <span aria-hidden />}
         <button type="button" className="icon-button" disabled={busy} aria-label={`Удалить номер ${item.number}`} onClick={() => {
           if (window.confirm(`Удалить номер ${item.number} (${item.name})? На станции он перестанет работать.`)) {
             void run(() => api<StationNumber[]>(`stations/people/${item.number}`, 'DELETE'))

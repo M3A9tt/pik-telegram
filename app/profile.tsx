@@ -46,6 +46,38 @@ function ShiftChip({ shift, active, now }: { shift: Shift | null; active: boolea
   return <span className="profile-chip on"><i aria-hidden />На смене с {clock(shift.startedAt)} · {duration(now - Date.parse(shift.startedAt))}</span>
 }
 
+/** Номер и пин со станции поста один раз связывают записи станции с этим Telegram. */
+function StationLink({ onLinked }: { onLinked: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [number, setNumber] = useState('')
+  const [pin, setPin] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  if (!open) return <button type="button" className="card profile-row station-link-open" onClick={() => setOpen(true)}>
+    <span>Связать номер станции</span><ChevronRight size={18} aria-hidden />
+  </button>
+  return <form className="card form station-link" aria-label="Номер станции" onSubmit={event => {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError('')
+    void api('stations/link', 'POST', { number: Number(number), pin })
+      .then(onLinked)
+      .catch(problem => { setError(message(problem)); setPin('') })
+      .finally(() => setBusy(false))
+  }}>
+    <h2>Номер станции</h2>
+    <div className="station-link-fields">
+      <label>Номер<input inputMode="numeric" autoComplete="off" autoFocus value={number}
+        onChange={event => setNumber(event.target.value.replace(/\D/g, '').slice(0, 7))} /></label>
+      <label>Пин<input inputMode="numeric" type="password" autoComplete="off" value={pin}
+        onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 4))} /></label>
+    </div>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <button type="submit" className="primary" disabled={busy || !number || pin.length !== 4}>Связать</button>
+  </form>
+}
+
 export function Profile({ id, own, onBack, onTour, onJournal, rejected = 0, actions }: {
   id: string; own: boolean; onBack: () => void; onTour?: () => void; onJournal?: () => void; rejected?: number; actions?: ReactNode
 }) {
@@ -118,6 +150,7 @@ export function Profile({ id, own, onBack, onTour, onJournal, rejected = 0, acti
       {data.person.stationNumber !== null && <div className="card profile-number">
         <span>{own ? 'Ваш номер на станции поста' : 'Номер на станции поста'}</span><strong>{data.person.stationNumber}</strong>
       </div>}
+      {own && data.stations && data.person.stationNumber === null && <StationLink onLinked={() => setRevision(value => value + 1)} />}
 
       <section className="card profile-today" aria-label="Сегодня">
         <div className="profile-today-top">

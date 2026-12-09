@@ -44,11 +44,12 @@
 | --- | --- |
 | `POST /api/station/pair` | `{ code }` — привязать компьютер по коду, выдаёт cookie станции |
 | `GET /api/station` | Счётчики позиции станции и записи за сегодня |
-| `POST /api/station/entries` | Почасовая запись: номер сотрудника, счётчик, час, годные, брак, причина |
-| `DELETE /api/station/entries/:id?number=` | Удалить свою запись (автор, 15 минут) |
-| `POST /api/station/counters` | Новый счётчик со станции |
-| `GET /api/station/people/:number` | Имя по личному номеру |
-| `POST /api/station/people` | Занять свободный номер: `{ number, name }` |
+| `POST /api/station/entries` | Почасовая запись: номер и пин сотрудника, счётчик, час, годные, брак, причина |
+| `DELETE /api/station/entries/:id` | `{ number, pin }` — удалить свою запись (автор, 15 минут) |
+| `POST /api/station/counters` | Новый счётчик со станции (`number`, `pin`) |
+| `GET /api/station/people/:number` | Имя по личному номеру и есть ли у номера пин: `{ name, pin }` |
+| `POST /api/station/pin` | `{ number, pin }` — проверить пин (4 цифры); пина ещё нет — введённый становится пином: `{ set }`. Неверно — 403, после 5 ошибок номер закрыт на 15 минут — 429 |
+| `POST /api/station/people` | Занять свободный номер: `{ number, name, pin }` |
 
 ## Вход в команду
 
@@ -147,7 +148,9 @@
 | `POST /api/stations/:id/code` | мастер+ | Код привязки (8 символов, 15 минут) |
 | `DELETE /api/stations/:id` | мастер+ | Отключить станцию |
 | `GET`/`POST`/`DELETE /api/stations/board` | мастер+ | Ссылка на таблицу: узнать, открыть (новая), закрыть |
-| `GET /api/stations/people` | админ | Личные номера сотрудников |
+| `GET /api/stations/people` | админ | Личные номера сотрудников; `pin` — задан ли пин |
+| `DELETE /api/stations/pins/:number` | админ | Сбросить забытый пин: новый человек задаст на станции |
+| `POST /api/stations/link` | любой участник | `{ number, pin }` — связать номер станции со своим Telegram: номер становится его, записи станции под этим номером без «Пика» переходят к нему. Номер другого сотрудника — 409 |
 | `POST /api/stations/people` | админ | Задать номер сотруднику |
 | `DELETE /api/stations/people/:number` | админ | Снять номер |
 | `POST /api/stations/numbers` | админ | Сопоставить номера из текста (список с обедов); `apply: false` — только проверка |
