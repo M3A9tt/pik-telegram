@@ -41,7 +41,7 @@ TEST_DATABASE_URL=postgresql://pik:pik@localhost:5432/pik_test npm test   # Play
 | Где | Что |
 | --- | --- |
 | `app/page.tsx` | Всё мини-приложение на одной клиентской странице: вкладки Подсчёт / Цех / Моё / Отчёты / Команда |
-| `app/*.tsx` | Экраны и компоненты (`panels.tsx` — отчёты и команда, `workshop.tsx` — табло «Цех», `shifts.tsx`, `profile.tsx`, `back-swipe.tsx` — свайп «Назад» …) |
+| `app/*.tsx` | Экраны и компоненты (`panels.tsx` — отчёты, команда и настройки цеха, `workshop.tsx` — табло «Цех» с вкладками Позиции / Люди / Настройки, `shifts.tsx`, `profile.tsx`, `back-swipe.tsx` — свайп «Назад» …) |
 | `app/api/[...path]/route.ts` | **Весь** JSON API одним обработчиком: разбор пути, zod-проверка, права, вызов `lib/` |
 | `app/api/telegram-login/[step]` | Вход из обычного браузера через Telegram OAuth |
 | `app/station`, `app/board/[token]` | Станция поста (компьютер без Telegram) и таблица станций по ссылке |
