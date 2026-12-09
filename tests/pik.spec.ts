@@ -2566,6 +2566,8 @@ test('позиции цеха: смена на позиции, переход, �
   // Под изделием подписано, кто его сделал, даже не раскрывая позицию.
   await expect(map.getByRole('article', { name: 'Большой конвейер' }).getByRole('listitem').filter({ hasText: 'Панели БК ' + actor }))
     .toContainText('Оператор позиции 4')
+  // Нажатое на телефоне — без значка станции.
+  await expect(map.getByRole('article', { name: 'Большой конвейер' }).getByRole('img', { name: 'со станции' })).toHaveCount(0)
   await Promise.all([admin.close(), master.close()])
 })
 

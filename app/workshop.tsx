@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { BellRing, ChevronDown, Send } from 'lucide-react'
 import { api, message } from '../lib/client'
 import { nudgeAnswers, nudgeTexts, type Counter, type Nudge, type NudgeKind, type ProfileView, type WorkshopReport, type WorkshopTotals, type Zone, type ZoneStats } from '../lib/types'
-import { DefectChip } from './art'
+import { DefectChip, StationMark } from './art'
 import { useZones, workZones, ZoneCode, zoneVerb } from './zones'
 import { Attendance, type AttendanceRow } from './attendance'
 import { RollCallPanel } from './roll-call'
@@ -325,8 +325,9 @@ function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpen
 function Makers({ makers, all }: { makers: NonNullable<Report['makers']>; all: boolean }) {
   if (!makers.length) return null
   const shown = all ? makers : makers.slice(0, 3)
-  return <small className="andon-makers">{shown.map((maker, index) => <span key={maker.name + index}>
-    {maker.name} <b>{number(maker.good)}</b></span>)}{shown.length < makers.length && <span>ещё {makers.length - shown.length}</span>}</small>
+  // Черта стоит слева у каждого; у первого в строке её прячет сдвиг списка за край (так и при переносе строки).
+  return <small className="andon-makers"><span>{shown.map((maker, index) => <span key={maker.name + index}>
+    {maker.station && <StationMark size={15} />}{maker.name} <b>{number(maker.good)}</b></span>)}{shown.length < makers.length && <span>ещё {makers.length - shown.length}</span>}</span></small>
 }
 
 function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, counters, now, live, hourRange, onCall, onCallAll, onOpenPallets }: {

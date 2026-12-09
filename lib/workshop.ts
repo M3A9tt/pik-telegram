@@ -57,11 +57,12 @@ export async function workshopReport(db: Pool, input: { from: string; to: string
       WHERE s.ended_at IS NULL
     ), makers AS (
       -- Кто сделал каждое изделие. Станция вносит и за людей без Telegram: их нет в members, берём номер и фамилию из записи.
-      SELECT x.counter_id, m.name, m.station_number AS number, sum(x.good)::int AS good, sum(x.defects)::int AS defects
+      -- station: внесено со станции (у таких строк нет партии, batch_closed пустой) — отдельно от нажатого на телефоне.
+      SELECT x.counter_id, m.name, m.station_number AS number, x.batch_closed IS NULL AS station, sum(x.good)::int AS good, sum(x.defects)::int AS defects
       FROM contributions x JOIN members m ON m.id=x.actor
-      WHERE x.source_at >= $1 AND x.source_at < $2 GROUP BY x.counter_id, m.id
+      WHERE x.source_at >= $1 AND x.source_at < $2 GROUP BY x.counter_id, m.id, x.batch_closed IS NULL
       UNION ALL
-      SELECT s.counter_id, s.person_name, s.person_number, sum(s.good)::int, sum(s.defects)::int
+      SELECT s.counter_id, s.person_name, s.person_number, true, sum(s.good)::int, sum(s.defects)::int
       FROM station_entries s
       WHERE s.member_id IS NULL AND s.removed_at IS NULL AND s.counter_id IN (SELECT counter_id FROM scoped_batches)
         AND s.hour_start >= $1 AND s.hour_start < $2
@@ -126,7 +127,7 @@ export async function workshopReport(db: Pool, input: { from: string; to: string
             ORDER BY i.good + i."setsGood" DESC),'[]'::jsonb)
           FROM rolled i WHERE i.g=0 AND i.actor=r.actor AND i.counter_id IS NOT NULL)) ORDER BY m.name,m.id)
         FROM rolled r JOIN members m ON m.id=r.actor WHERE r.g=2),'[]'::jsonb),
-      'makers',coalesce((SELECT jsonb_agg(jsonb_build_object('counterId',k.counter_id,'name',k.name,'number',k.number,'good',k.good,'defects',k.defects)
+      'makers',coalesce((SELECT jsonb_agg(jsonb_build_object('counterId',k.counter_id,'name',k.name,'number',k.number,'station',k.station,'good',k.good,'defects',k.defects)
         ORDER BY k.good DESC,k.name) FROM makers k WHERE k.good + k.defects > 0),'[]'::jsonb),
       -- По часам МСК: нажатия и внесённое вручную — видно, считают по ходу дня или переносят пачкой под конец.
       'hourly',(SELECT jsonb_agg(tapped ORDER BY hour) FROM by_hour),
