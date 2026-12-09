@@ -8,7 +8,7 @@ import { BackSwipe } from './back-swipe'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
 import { manager } from '../lib/types'
 import type { Batch, BatchClosure, CountEdit, CountState, Counter, CounterTotals, DuplicateItem, JoinForm, JoinRequest, Kind, Lunch, Member, PieceDefect, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
-import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, EditMemberButton, SummaryPanel, Team, type ReportView } from './panels'
+import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, EditMemberButton, SummaryPanel, Team, WorkshopSettings, type ReportView } from './panels'
 import { Workshop, WorkshopSubscription } from './workshop'
 import { SerialCountEditor } from './serial'
 import { Profile } from './profile'
@@ -769,6 +769,7 @@ export default function Home() {
         </section>}
         {tab === 'summary' && <SummaryPanel key={(summaryDuplicate?.defectCode ?? summaryDuplicate?.itemId ?? 'summary') + ':' + summaryView + ':' + (defectPeople ?? []).join()} initialDefectPeople={defectPeople} user={user} counters={counters} canAdjust={Boolean(canAdjust)} canEdit={canEdit} initialCounter={user.role === 'viewer' ? undefined : counterId} initialView={summaryView} initialSerialShift={summarySerialShift} latestShift={currentShiftId} initialBatch={summaryBatch} initialDuplicate={summaryDuplicate} onChanged={() => { version.current++; void refresh().catch(error => notify({ text: message(error), tone: 'error' })) }} onForbidden={setFatal} />}
         {tab === 'workshop' && canSeeWorkshop && <Workshop counters={counters} canMark={manager(user.role)} me={user.id} onOpenProfile={openProfile}
+          settings={manager(user.role) ? <WorkshopSettings user={user} /> : undefined}
           onOpenPallets={user.role !== 'viewer' ? () => { setSummaryDuplicate(undefined); setSummaryBatch(undefined); setSummaryView('pallet-grey'); setTab('summary') } : undefined}
           onOpenDefects={people => { setSummaryDuplicate(undefined); setSummaryBatch(undefined); setDefectPeople(people); setSummaryView('defects'); setTab('summary') }} />}
         {tab === 'team' && manager(user.role) && <Team user={user} onOpenProfile={openProfile} onRequests={setJoinRequests} />}

@@ -252,7 +252,7 @@ function PeopleDots({ people }: { people: Person[] }) {
 
 const hhmm = (at: string | number) => new Date(at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
 
-/** Коротко о дне человека: полоса смены (работа и обед) и что сделано по счётчикам. */
+/** Коротко о дне человека: когда смена и обеды; что сделано — уже в строке человека. */
 function PersonDay({ person, onOpenProfile, onOpenDefects }: {
   person: Person; onOpenProfile?: (id: string) => void; onOpenDefects?: (people?: string[]) => void
 }) {
@@ -269,28 +269,23 @@ function PersonDay({ person, onOpenProfile, onOpenDefects }: {
     return () => { active = false }
   }, [person.id])
   const shift = day?.shift && (!day.shift.endedAt || new Date(day.shift.endedAt).toDateString() === new Date().toDateString()) ? day.shift : null
-  const start = shift ? Date.parse(shift.startedAt) : 0
-  const end = shift ? (shift.endedAt ? Date.parse(shift.endedAt) : Date.now()) : 0
-  const span = Math.max(1, end - start)
-  const pos = (at: number) => `${Math.max(0, Math.min(100, (at - start) / span * 100))}%`
   return <div className="person-day">
     {error ? <p className="person-day-note">{error}</p> : !day ? <p className="person-day-note">Загружаем…</p> : <>
-      {shift ? <div className="person-day-line">
-        <span className="day-bar" role="img" aria-label={`Смена с ${hhmm(start)}${shift.breaks.length ? ', обеды: ' + shift.breaks.map(item => hhmm(item.startedAt) + '–' + (item.endedAt ? hhmm(item.endedAt) : 'сейчас')).join(', ') : ''}`}>
-          {shift.breaks.map(item => <i key={item.startedAt} className="day-break"
-            style={{ left: pos(Date.parse(item.startedAt)), width: `calc(${pos(item.endedAt ? Date.parse(item.endedAt) : end)} - ${pos(Date.parse(item.startedAt))})` }} />)}
-        </span>
-        <small><span>{hhmm(start)}</span><span>{shift.endedAt ? hhmm(end) : 'сейчас'}</span></small>
-      </div> : <p className="person-day-note">Сегодня смены не было</p>}
-      {day.day.counters.length > 0 && <ul className="person-day-items">{day.day.counters.map(item => <li key={item.id}>
-        <span>{item.name}</span><b>{number(item.good)}</b>{item.defects > 0 ? <DefectChip count={item.defects} /> : <span />}
-      </li>)}</ul>}
+      <p className="person-day-note">{shift ? `Смена с ${hhmm(shift.startedAt)}${shift.endedAt ? ' до ' + hhmm(shift.endedAt) : ''}`
+        + (shift.breaks.length ? ' · обед ' + shift.breaks.map(item => hhmm(item.startedAt) + '–' + (item.endedAt ? hhmm(item.endedAt) : 'сейчас')).join(', ') : '')
+        : 'Сегодня смены не было'}</p>
       <div className="person-day-actions">
         {onOpenProfile && <button type="button" className="secondary" onClick={() => onOpenProfile(person.id)}>Профиль</button>}
         {onOpenDefects && day.day.defects + day.day.setsDefects > 0 && <button type="button" className="secondary" onClick={() => onOpenDefects([person.id])}>Брак: {person.name}</button>}
       </div>
     </>}
   </div>
+}
+
+/** Что человек сделал — по изделиям, чтобы рядом с именем не стояло голое число. */
+function madeBy(person: Person, counters: Counter[], only?: Set<string>) {
+  return person.items.filter(item => !only || only.has(item.id)).map(item => ({ id: item.id, name: counters.find(counter => counter.id === item.id)?.name ?? '—',
+    good: item.good + item.setsGood, defects: item.defects + item.setsDefects })).filter(item => item.good + item.defects > 0)
 }
 
 function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpenDefects, items }: {
@@ -305,8 +300,8 @@ function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpen
   const main = <>
     <Lamp tone={stateTone[person.state]} />
     <span className="person-main">
-      <span className="person-name"><b>{person.name}</b>{showZone && <ZoneCode zone={person.zone} small />}</span>
-      <small>{person.status}{note && <span className={'person-nudge nudge-' + note.tone}>{note.text}</span>}</small>
+      <span className="person-name"><b>{person.name}</b></span>
+      <small>{showZone && person.zone ? person.zone.name + ' · ' : ''}{person.status}{note && <span className={'person-nudge nudge-' + note.tone}>{note.text}</span>}</small>
     </span>
     {(person.good > 0 || person.defects > 0) && items?.length !== 1 && <span className="person-out"><b>{number(person.good)}</b><small className="person-good">{plural(person.good, 'годная', 'годных', 'годных')}</small>
       {person.defects > 0 && <DefectChip count={person.defects} />}</span>}
@@ -376,8 +371,7 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
       {intake && !own.size && <p>Нет счётчиков приёмки: создайте счётчик на позиции «Шлюз».</p>}
       {grey && onOpenPallets && <button type="button" className="secondary" onClick={onOpenPallets}>Собрать палет</button>}
       {people.length ? <ul className="people-list">{people.map(person => <PersonRow key={person.id} person={person} now={now} onCall={onCall} showZone={false}
-        items={person.items.filter(item => own.has(item.id)).map(item => ({ id: item.id, name: counters.find(counter => counter.id === item.id)?.name ?? '—',
-          good: item.good + item.setsGood, defects: item.defects + item.setsDefects })).filter(item => item.good + item.defects > 0)} />)}</ul>
+        items={madeBy(person, counters, own)} />)}</ul>
         : !station.length && <p>{live ? 'Сейчас на позиции никого нет.' : 'Кто стоял на позиции, видно только за сегодня.'}</p>}
       {station.length > 0 && <>
         <h3 className="andon-sub">Со станции</h3>
@@ -487,7 +481,13 @@ const filters: { key: Filter; label: string; test: (person: Person) => boolean }
   { key: 'out', label: 'Не на смене', test: person => ['no-shift', 'off', 'absent', 'unknown'].includes(person.state) },
 ]
 
-export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets, canMark = false, me }: {
+type WorkshopView = 'zones' | 'people' | 'settings'
+// Последний открытый раздел: после профиля человека «Назад» возвращает туда же.
+let lastWorkshopView: WorkshopView = 'zones'
+
+export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets, canMark = false, me, settings }: {
+  /** Настройки цеха (только мастеру и админу). */
+  settings?: ReactNode
   counters: Counter[]; onOpenDefects?: (people?: string[]) => void; onOpenProfile?: (id: string) => void; onOpenPallets?: () => void; canMark?: boolean; me?: string
 }) {
   const [counter, setCounter] = useState('')
@@ -500,6 +500,9 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
   const [compose, setCompose] = useState<Compose>()
   const [sentNote, setSentNote] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
+  // Люди и настройки — отдельными разделами: до них не надо листать через все позиции.
+  const [view, setViewState] = useState<WorkshopView>(lastWorkshopView)
+  const setView = (next: WorkshopView) => { lastWorkshopView = next; setViewState(next) }
   const zones = useZones()
   const key = period + ':' + counter
   const data = report?.key === key ? report.data : undefined
@@ -558,17 +561,23 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
     <div className="workshop-title">
       <h1>Цех</h1>{report && <small>обновлено в {time(report.at)}</small>}
     </div>
-    <div className="filters card workshop-filters">
+    <div className="team-switch workshop-switch" role="tablist" aria-label="Раздел цеха">
+      <button role="tab" aria-selected={view === 'zones'} onClick={() => setView('zones')}>Позиции</button>
+      <button role="tab" aria-selected={view === 'people'} onClick={() => setView('people')}>Люди{people.length > 0 && <span className="workshop-switch-count">{people.length}</span>}</button>
+      {settings && <button role="tab" aria-selected={view === 'settings'} onClick={() => setView('settings')}>Настройки</button>}
+    </div>
+    {view !== 'settings' && <div className="filters card workshop-filters">
       <label><span className="sr-only">Период</span><Select value={period} onChange={event => { setError(''); setPeriod(event.target.value) }}>
         <option value="today">Сегодня</option><option value="yesterday">Вчера</option><option value="week">Последние 7 дней</option>
       </Select></label>
       <label><span className="sr-only">Счётчик</span><Select value={counter} onChange={event => { setError(''); setCounter(event.target.value) }}>
         <option value="">Весь цех</option>{counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </Select></label>
-    </div>
+    </div>}
     {error && <p className="form-error" role="alert">{error} <button type="button" className="link-button" onClick={() => setRevision(n => n + 1)}>Повторить</button></p>}
   </>
 
+  if (view === 'settings') return <section className="workshop">{header}{settings}</section>
   if (!data) return <section className="workshop">{header}{!error && <p role="status">Загружаем…</p>}</section>
 
   // ——— Расчёты для табло ———
@@ -663,6 +672,7 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
   return <section className="workshop">
     {header}
 
+    {view === 'zones' && <>
     <section className={'card pulse tone-' + verdict.tone} aria-label="Выпуск за период">
       {/* Полоса-сигнал на всю ширину: цвет — состояние цеха, под ним — почему так. */}
       {verdict.text !== CALM && <div className="pulse-verdict"><Lamp tone={verdict.tone} /><p><b>{verdict.text}</b></p></div>}
@@ -714,8 +724,14 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
       </div>
     </section>}
 
-    <section className="crew" aria-label="Люди">
-      <div className="crew-head"><h2>Люди</h2>{live && <small>на смене {onShift.length}{resting.length ? `, из них на обеде ${resting.length}` : ''}</small>}</div>
+    {(counter || !routeZones.length) && <section className="breakdown" aria-label="По счётчикам">
+      <h2>По счётчикам</h2>
+      <CounterTable counters={data.counters} />
+    </section>}
+    </>}
+
+    {view === 'people' && <section className="crew" aria-label="Люди">
+      {live && <div className="crew-head"><small>на смене {onShift.length}{resting.length ? `, из них на обеде ${resting.length}` : ''}</small></div>}
       {live && canMark && <RollCallPanel />}
       {live && canMark && rows && <Attendance rows={rows} onRows={setRows} />}
       {live && people.length > 0 && <div className="chips" role="group" aria-label="Показать">
@@ -726,15 +742,11 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
         })}
       </div>}
       {people.length ? <ul className="card people-list">{shown.map(person => <PersonRow key={person.id} person={person} now={now} onCall={live ? call : undefined}
-        onOpenProfile={canMark ? onOpenProfile : undefined} onOpenDefects={onOpenDefects} />)}</ul>
+        items={madeBy(person, counters)} onOpenProfile={canMark ? onOpenProfile : undefined} onOpenDefects={onOpenDefects} />)}</ul>
         : <p className="card empty">{live ? 'Сегодня никто не начинал смену.' : 'За период никто не считал.'}</p>}
-    </section>
-
-    {(counter || !routeZones.length) && <section className="breakdown" aria-label="По счётчикам">
-      <h2>По счётчикам</h2>
-      <CounterTable counters={data.counters} />
+      {canMark && <details className="card workshop-counting"><summary>Как считали: нажатиями или вручную</summary><Counting report={data} /></details>}
     </section>}
-    {canMark && <details className="card workshop-counting"><summary>Как считали: нажатиями или вручную</summary><Counting report={data} /></details>}
+
 
     {compose && <ComposeDialog compose={compose} onClose={() => setCompose(undefined)} onSent={(nudges, sent) => {
       setSentNote(sent ? `Позвали: ${compose.names.join(', ')}. Ответ появится в строке человека.`

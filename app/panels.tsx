@@ -783,10 +783,6 @@ function CountEditButton({ number, onClick }: { number: number; onClick: () => v
   return <button className="secondary history-edit" aria-label={`Редактировать партию №${number}`} onClick={onClick}><Pencil size={15} /> Правка</button>
 }
 
-type TeamView = 'people' | 'settings' | 'zones' | 'schedule' | 'stations'
-// Последний открытый раздел: после профиля сотрудника «Назад» возвращает туда же.
-let lastTeamView: TeamView = 'people'
-
 export function Team({ user, onOpenProfile, onRequests }: {
   user: Member; onOpenProfile: (id: string) => void; onRequests?: (count: number) => void
 }) {
@@ -795,15 +791,10 @@ export function Team({ user, onOpenProfile, onRequests }: {
   const [inviting, setInviting] = useState(false)
   const [requests, setRequests] = useState<JoinRequest[]>([])
   const [application, setApplication] = useState<JoinRequest>()
-  const [schedule, setSchedule] = useState<ShiftSchedule>()
   const [query, setQuery] = useState('')
-  const [view, setViewState] = useState<TeamView>(lastTeamView)
-  const setView = (next: TeamView) => { lastTeamView = next; setViewState(next); window.scrollTo({ top: 0 }) }
   const access = user.role === 'admin'
-  useBack(view !== 'people' && view !== 'settings' && (() => setView('settings')))
   useEffect(() => {
     void api<Member[]>('members').then(setMembers).catch(problem => setError(message(problem)))
-    void api<ShiftState>('shift').then(state => setSchedule(state.schedule)).catch(() => {})
     const loadRequests = () => {
       if (access && document.visibilityState !== 'hidden') {
         void api<JoinRequest[]>('join-requests').then(list => { setRequests(list); onRequests?.(list.length) })
@@ -819,19 +810,9 @@ export function Team({ user, onOpenProfile, onRequests }: {
   const closed = members.filter(member => !member.active)
   const needle = query.trim().toLowerCase()
   const found = (list: Member[]) => needle ? list.filter(member => (member.name + ' ' + member.job).toLowerCase().includes(needle)) : list
-  const settingsView = view !== 'people'
-  const back = <button className="link-button team-back" onClick={() => setView('settings')}><ArrowLeft size={17} /> Настройки цеха</button>
 
   return <section className="team">
     <h1>Команда</h1>
-    <div className="team-switch" role="tablist" aria-label="Раздел команды">
-      <button role="tab" aria-selected={!settingsView} onClick={() => setView('people')}>
-        Люди{access && requests.length > 0 && <span className="team-switch-badge" aria-label={`заявок: ${requests.length}`}>{requests.length}</span>}
-      </button>
-      <button role="tab" aria-selected={settingsView} onClick={() => setView('settings')}>Настройки цеха</button>
-    </div>
-
-    {view === 'people' && <>
       {access && requests.length > 0 && <section className="team-requests" aria-label="Заявки на доступ">
         <h2>Ждут одобрения · {requests.length}</h2>
         <div className="list">{requests.map(request => <button className="list-row card member team-request" key={request.id} onClick={() => setApplication(request)}>
@@ -854,9 +835,32 @@ export function Team({ user, onOpenProfile, onRequests }: {
         <summary>Доступ закрыт · {closed.length}</summary>
         <div className="list team-list">{found(closed).map(member => <PersonRow key={member.id} member={member} self={false} onOpen={() => onOpenProfile(member.id)} />)}</div>
       </details>}
-    </>}
 
-    {view === 'settings' && <div className="list team-settings">
+    {inviting && <InviteDialog onClose={() => setInviting(false)} />}
+    {application && access && <ApplicationReview user={user} application={application} onClose={() => setApplication(undefined)}
+      onSaved={approved => {
+        setRequests(current => { const next = current.filter(item => item.id !== application.id); onRequests?.(next.length); return next })
+        if (approved) setMembers(current => [...current.filter(item => item.id !== approved.id), approved]
+          .sort((a, b) => a.name.localeCompare(b.name, 'ru')))
+        setApplication(undefined)
+      }} />}
+  </section>
+}
+
+type SettingsView = 'menu' | 'zones' | 'schedule' | 'stations'
+
+/** Настройки цеха — вкладка «Настройки» в «Цехе»: позиции, рабочий день, станции постов. */
+export function WorkshopSettings({ user }: { user: Member }) {
+  const [schedule, setSchedule] = useState<ShiftSchedule>()
+  const [view, setViewState] = useState<SettingsView>('menu')
+  const setView = (next: SettingsView) => { setViewState(next); window.scrollTo({ top: 0 }) }
+  const access = user.role === 'admin'
+  useBack(view !== 'menu' && (() => setView('menu')))
+  useEffect(() => { void api<ShiftState>('shift').then(state => setSchedule(state.schedule)).catch(() => {}) }, [])
+  const back = <button className="link-button team-back" onClick={() => setView('menu')}><ArrowLeft size={17} /> Настройки цеха</button>
+
+  return <section className="team">
+    {view === 'menu' && <div className="list team-settings">
       <SettingsEntry icon={<MapPin size={21} />} title="Позиции цеха" text="Участки, куда уходит брак и где собирают палет" onClick={() => setView('zones')} />
       <SettingsEntry icon={<Clock size={21} />} title="Рабочий день"
         text={schedule ? `${schedule.starts}–${schedule.ends}${schedule.lunchStarts ? ` · обед ${schedule.lunchStarts}–${schedule.lunchEnds}` : ''}` : 'Начало, конец и обед'}
@@ -868,15 +872,6 @@ export function Team({ user, onOpenProfile, onRequests }: {
       setSchedule(await api<ShiftSchedule>('shift/schedule', 'PATCH', value))
     }} /></>}
     {view === 'stations' && access && <>{back}<StationsAdmin owner={Boolean(user.is_owner)} /></>}
-
-    {inviting && <InviteDialog onClose={() => setInviting(false)} />}
-    {application && access && <ApplicationReview user={user} application={application} onClose={() => setApplication(undefined)}
-      onSaved={approved => {
-        setRequests(current => { const next = current.filter(item => item.id !== application.id); onRequests?.(next.length); return next })
-        if (approved) setMembers(current => [...current.filter(item => item.id !== approved.id), approved]
-          .sort((a, b) => a.name.localeCompare(b.name, 'ru')))
-        setApplication(undefined)
-      }} />}
   </section>
 }
 
