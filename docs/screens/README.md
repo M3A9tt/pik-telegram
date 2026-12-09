@@ -36,17 +36,17 @@
 | --- | --- |
 | [workshop.png](workshop.png) | Табло «Цех»: готово сегодня, брак, на смене, позиции |
 | [workshop-full.png](workshop-full.png) | «Цех» целиком, вся прокрутка |
-| [workshop-people.png](workshop-people.png) | Позиции, перекличка, явка сегодня |
-| [workshop-person-day.png](workshop-person-day.png) | Явка, люди; карточка человека — что именно сделал, по изделиям |
+| [workshop-people.png](workshop-people.png) | Вкладка «Люди»: перекличка, явка, под человеком — что сделал по изделиям |
+| [workshop-person-day.png](workshop-person-day.png) | «Люди»: строка человека раскрыта — смена и обед словами, профиль, брак |
 | [workshop-station-people.png](workshop-station-people.png) | Позиция открыта: «Со станции» — кто вносил на станции, по изделиям |
 
 ## Команда, профиль, обучение
 
 | Снимок | Экран |
 | --- | --- |
-| [team-people.png](team-people.png) | «Команда → Люди»: заявки, сотрудники с номерами станций |
+| [team-people.png](team-people.png) | «Команда»: заявки, сотрудники с номерами станций |
 | [team-invite.png](team-invite.png) | Приглашение в команду |
-| [team-settings.png](team-settings.png) | «Команда → Настройки цеха»: позиции, рабочий день, станции |
+| [team-settings.png](team-settings.png) | «Цех → Настройки»: позиции, рабочий день, станции |
 | [team-stations-admin.png](team-stations-admin.png) | Станции постов (администрирование) |
 | [profile-own.png](profile-own.png) | Мой профиль (администратор) |
 | [profile-more.png](profile-more.png) | Профиль ниже: журнал, сводки в Telegram |
