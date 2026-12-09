@@ -871,11 +871,13 @@ test('вход без загрузки SDK Telegram и внесение гото
   }
 })
 
-test('обычная ссылка предлагает вход в браузере, админ по-прежнему входит из мини-аппы', async ({ page }) => {
+test('обычная ссылка первым делом открывает «Пик» в Telegram, вход в браузере — запасной, админ входит из мини-аппы', async ({ page }) => {
   await page.goto('/')
   const launch = page.getByRole('link', { name: 'Открыть в Telegram' })
   await expect(launch).toHaveAttribute('href', 'https://t.me/pik_test_bot?startapp')
-  await expect(page.getByRole('link', { name: 'Войти через Telegram' })).toHaveAttribute('href', '/browser')
+  await expect(launch).toHaveClass(/primary/)
+  await expect(page.getByText('Откройте «Пик» через Telegram: кнопка ниже.')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Войти в браузере' })).toHaveAttribute('href', '/browser')
   expect((await page.request.get('/api/bootstrap')).status()).toBe(401)
 
   await open(page, 900100)

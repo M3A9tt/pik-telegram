@@ -154,7 +154,7 @@ export default function Home() {
         setTelegramAppUrl(error.telegramAppUrl)
         if (!initData) {
           setBrowserSignIn('required')
-          setFatal('Войдите через Telegram под своим рабочим аккаунтом.')
+          setFatal(error.telegramAppUrl ? 'Откройте «Пик» через Telegram: кнопка ниже.' : 'Войдите через Telegram под своим рабочим аккаунтом.')
           return
         }
         if (identityVerified) {
@@ -644,10 +644,17 @@ export default function Home() {
       <p>{fatal || 'Подключаемся к счётчику.'}</p>
       {fatal && <>
         <div className="entry-actions">
-          {browserSignIn && !insideTelegram
-            ? <a className="primary" href={browserPath + (browserSignIn === 'access' ? '?login=access' : '')}>Войти через Telegram</a>
-            : <BrowserLink className="primary" pending={queue.length} />}
-          {telegramAppUrl && <a href={telegramAppUrl} target="_blank" rel="noreferrer">Открыть в Telegram</a>}
+          {/* Без данных запуска (ссылка из чата, закладка, браузер) надёжнее всего открыть «Пик» через бота:
+              вход в браузере настроен не везде, и человек упирался в «войдите через Telegram». */}
+          {telegramAppUrl && browserSignIn === 'required' ? <>
+            <a className="primary" href={telegramAppUrl}>Открыть в Telegram</a>
+            {!insideTelegram && <a href={browserPath}>Войти в браузере</a>}
+          </> : <>
+            {browserSignIn && !insideTelegram
+              ? <a className="primary" href={browserPath + (browserSignIn === 'access' ? '?login=access' : '')}>Войти через Telegram</a>
+              : <BrowserLink className="primary" pending={queue.length} />}
+            {telegramAppUrl && <a href={telegramAppUrl} target="_blank" rel="noreferrer">Открыть в Telegram</a>}
+          </>}
           <button className="secondary" onClick={connect}>Повторить</button>
           <a href="/connection" target="_blank" rel="noreferrer">Проверить соединение</a>
         </div>
