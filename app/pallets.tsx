@@ -6,6 +6,7 @@ import { api, ApiError, message } from '../lib/client'
 import type { Counter, Pallet, PalletMember, PalletSet } from '../lib/types'
 import { Dialog } from './dialog'
 import { Select } from './select'
+import { useBack } from '../lib/back'
 
 const time = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' })
 const states = { good: 'Годно', defect: 'Брак', removed: 'Снят с учёта' }
@@ -124,6 +125,7 @@ export function Pallets({ counters, initialCounter, startCreating, canCreate, on
     } catch (reason) { setError(message(reason)) }
     finally { setBusy(false); setRevision(value => value + 1) }
   }
+  useBack((creating || Boolean(activePallet)) && (() => { if (!busy) { showList(); setNotice('') } }), 2)
   function showList() {
     setPicking(false)
     setCreating(false)

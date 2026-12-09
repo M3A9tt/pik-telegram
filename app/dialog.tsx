@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
+import { useBack } from '../lib/back'
 
 export function Dialog({ title, onClose, children, locked }: { title: string; onClose: () => void; children: ReactNode; locked?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -10,6 +11,8 @@ export function Dialog({ title, onClose, children, locked }: { title: string; on
     if (dialog.current?.open) dialog.current.close()
     onClose()
   }
+  // Окно поверх экрана: «Назад» сначала закрывает его (если оно сейчас не заблокировано).
+  useBack(close, 3)
 
   useEffect(() => {
     const element = dialog.current
