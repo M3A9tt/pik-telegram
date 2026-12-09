@@ -330,15 +330,17 @@ function Makers({ makers, all }: { makers: NonNullable<Report['makers']>; all: b
   const shown = all ? makers : makers.slice(0, 3)
   const rest = makers.slice(shown.length).reduce((sum, maker) => sum + maker.good, 0)
   const total = makers.reduce((sum, maker) => sum + maker.good, 0)
+  // Доля — в колонке, где у изделия фишка брака: глаз сразу видит, кто сделал бóльшую часть.
+  const share = (good: number) => makers.length > 1 && total > 0 ? `${Math.round(good / total * 100)} %` : ''
   return <>
     {makers.length > 1 && total > 0 && <span className="makers-bar" aria-hidden="true">{shown.filter(maker => maker.good > 0).map((maker, index) =>
       <i key={maker.name + index} className={maker.station ? 'makers-station' : ''} style={{ flexGrow: maker.good }} />)}
       {rest > 0 && <i className="makers-rest" style={{ flexGrow: rest }} />}</span>}
     {shown.map((maker, index) => <span key={maker.name + index} className="maker">
       <span className="maker-name">{maker.station ? <StationMark size={17} /> : <i className="maker-key" />}{maker.name}</span>
-      <b>{number(maker.good)}</b><span /></span>)}
+      <b>{number(maker.good)}</b><small className="maker-share">{share(maker.good)}</small></span>)}
     {shown.length < makers.length && <span className="maker maker-more"><span className="maker-name"><i className="maker-key makers-rest" />ещё {makers.length - shown.length}</span>
-      <b>{number(rest)}</b><span /></span>}
+      <b>{number(rest)}</b><small className="maker-share">{share(rest)}</small></span>}
   </>
 }
 
