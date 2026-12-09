@@ -24,6 +24,7 @@ declare global {
       openLink?: (url: string, options?: { try_instant_view?: boolean }) => void
       enableClosingConfirmation?: () => void
       disableClosingConfirmation?: () => void
+      BackButton?: { show: () => void; hide: () => void; onClick: (handler: () => void) => void }
       HapticFeedback?: { impactOccurred: (style: 'soft' | 'light' | 'medium') => void; notificationOccurred?: (type: 'success' | 'error' | 'warning') => void }
     } }
   }

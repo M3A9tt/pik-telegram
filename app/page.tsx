@@ -4,6 +4,7 @@ import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, Barcode, ChartLine, Factory, ListChecks, ChevronDown, ChevronRight, CircleAlert, Clock3, ExternalLink, Layers3, MoreHorizontal, Package, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { HomeScreenHint } from './home-screen'
+import { BackSwipe } from './back-swipe'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
 import { manager } from '../lib/types'
 import type { Batch, BatchClosure, CountEdit, CountState, Counter, CounterTotals, DuplicateItem, JoinForm, JoinRequest, Kind, Lunch, Member, PieceDefect, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
@@ -840,6 +841,7 @@ export default function Home() {
             <span className="nav-icon"><UsersRound size={21} />{joinRequests > 0 && <i className="nav-badge" aria-hidden>{joinRequests}</i>}</span>Команда</button>}
         </nav>
       </div>
+      <BackSwipe />
     </>}
     {journal && account && <ActionJournal entries={rejected} counters={counters}
       onClose={()=>setJournal(false)} onCounter={id=>{

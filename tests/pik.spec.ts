@@ -4024,3 +4024,64 @@ test('после теста годный монитор переводит в б
     .toContainEqual(['Корпус', ['Матрица']])
   await Promise.all([admin.close(), tester.close(), viewer.close()])
 })
+
+test('«Назад» Telegram и свайп от левого края возвращают на шаг назад, окно закрывается первым', async ({ page }) => {
+  await page.route('https://telegram.org/**', route => route.abort())
+  await page.addInitScript(initData => {
+    const back = { visible: false, click: () => {},
+      show() { back.visible = true }, hide() { back.visible = false }, onClick(handler: () => void) { back.click = handler } }
+    window.Telegram = { WebApp: { initData, ready() {}, expand() {}, isVersionAtLeast: () => true, BackButton: back } }
+    Object.assign(window, { telegramBack: back })
+  }, telegram(900100))
+  await page.goto('/')
+  type Back = { visible: boolean; click: () => void }
+  const backShown = () => page.evaluate(() => (window as unknown as { telegramBack: Back }).telegramBack.visible)
+  const pressBack = () => page.evaluate(() => (window as unknown as { telegramBack: Back }).telegramBack.click())
+  const swipe = (from: number, to: number) => page.evaluate(([from, to]) => {
+    const touch = (x: number) => new Touch({ identifier: 1, target: document.body, clientX: x, clientY: 400 })
+    const fire = (type: string, x: number) => document.dispatchEvent(new TouchEvent(type, {
+      bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [touch(x)], changedTouches: [touch(x)],
+    }))
+    fire('touchstart', from)
+    for (let x = from + 20; x <= to; x += 20) fire('touchmove', x)
+    fire('touchend', to)
+  }, [from, to])
+  const reports = page.getByRole('heading', { name: 'Отчёты', exact: true })
+
+  await page.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'Отчёты' }).click()
+  await expect(reports).toBeVisible()
+  expect(await backShown()).toBe(false)
+
+  await page.getByRole('button', { name: 'Смены', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Смены', exact: true })).toBeVisible()
+  await expect.poll(backShown).toBe(true)
+  await pressBack()
+  await expect(reports).toBeVisible()
+  await expect.poll(backShown).toBe(false)
+
+  // Свайп с середины экрана — обычная прокрутка, не «Назад».
+  await page.getByRole('button', { name: 'Брак', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Брак', exact: true })).toBeVisible()
+  await swipe(150, 330)
+  await expect(page.getByRole('heading', { name: 'Брак', exact: true })).toBeVisible()
+
+  // Открытое окно закрывается раньше, чем уходит экран под ним.
+  await page.getByRole('button', { name: 'Фильтр', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Фильтры' })).toBeVisible()
+  await pressBack()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Брак', exact: true })).toBeVisible()
+  await swipe(4, 140)
+  await expect(reports).toBeVisible()
+  await expect.poll(backShown).toBe(false)
+
+  // Вложенный раздел настроек команды.
+  await page.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'Команда' }).click()
+  await page.getByRole('tab', { name: 'Настройки цеха' }).click()
+  expect(await backShown()).toBe(false)
+  await page.getByRole('button', { name: /Позиции цеха/ }).click()
+  await expect(page.getByRole('button', { name: 'Настройки цеха', exact: true })).toBeVisible()
+  await swipe(4, 140)
+  await expect(page.getByRole('button', { name: /Позиции цеха/ })).toBeVisible()
+  await expect.poll(backShown).toBe(false)
+})

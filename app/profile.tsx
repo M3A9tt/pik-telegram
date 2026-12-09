@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowLeft, ChevronRight } from 'lucide-react'
 import { api, duration, fullscreenPreferred, fullscreenSupported, message, setFullscreen } from '../lib/client'
 import { HomeScreenRow } from './home-screen'
+import { useBack } from '../lib/back'
 import { DefectChip } from './art'
 import { roles, type ProfileActivity, type ProfileView, type RepairStatus, type Shift } from '../lib/types'
 
@@ -55,6 +56,7 @@ export function Profile({ id, own, onBack, onTour, onJournal, rejected = 0, acti
   const [revision, setRevision] = useState(0)
   const [now, setNow] = useState(() => Date.now())
   const [fullscreen, setFullscreenState] = useState<boolean>()
+  useBack(!own && onBack)
   useEffect(() => { if (fullscreenSupported()) setFullscreenState(fullscreenPreferred()) }, [])
 
   useEffect(() => {

@@ -41,11 +41,11 @@ TEST_DATABASE_URL=postgresql://pik:pik@localhost:5432/pik_test npm test   # Play
 | Где | Что |
 | --- | --- |
 | `app/page.tsx` | Всё мини-приложение на одной клиентской странице: вкладки Подсчёт / Цех / Моё / Отчёты / Команда |
-| `app/*.tsx` | Экраны и компоненты (`panels.tsx` — отчёты и команда, `workshop.tsx` — табло «Цех», `shifts.tsx`, `profile.tsx` …) |
+| `app/*.tsx` | Экраны и компоненты (`panels.tsx` — отчёты и команда, `workshop.tsx` — табло «Цех», `shifts.tsx`, `profile.tsx`, `back-swipe.tsx` — свайп «Назад» …) |
 | `app/api/[...path]/route.ts` | **Весь** JSON API одним обработчиком: разбор пути, zod-проверка, права, вызов `lib/` |
 | `app/api/telegram-login/[step]` | Вход из обычного браузера через Telegram OAuth |
 | `app/station`, `app/board/[token]` | Станция поста (компьютер без Telegram) и таблица станций по ссылке |
-| `lib/*.ts` | Серверная логика по темам (`db.ts`, `shifts.ts`, `defects.ts`, `pallets.ts`, `stations.ts` …) и клиентские утилиты (`client.ts`, `action-store.ts`, `telemetry.ts`) |
+| `lib/*.ts` | Серверная логика по темам (`db.ts`, `shifts.ts`, `defects.ts`, `pallets.ts`, `stations.ts` …) и клиентские утилиты (`client.ts`, `action-store.ts`, `telemetry.ts`, `back.ts` — общий «Назад») |
 | `lib/*.sql`, `lib/*-schema.mjs` | Схема БД; порядок применения — `scripts/migrate.mjs` |
 | `lib/types.ts` | Общие типы и словари ролей, режимов счётчиков, позиций, статусов ремонта |
 | `tests/*.spec.ts` | Playwright: UI на эмуляции iPhone 13 + API + БД |

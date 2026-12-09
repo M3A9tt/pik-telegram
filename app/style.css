@@ -394,3 +394,5 @@ h1 { font-size: 30px; margin-bottom: 12px; }
 
 .quick-count { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; grid-column: 1 / -1; order: 3; }
 .quick-count > button { min-height: 44px; font-size: 15px; font-weight: 750; }
+.back-swipe { position: fixed; z-index: 30; left: 0; top: 45%; display: grid; place-items: center; width: 44px; height: 44px; border: var(--stroke) solid var(--ink); border-radius: 50%; background: var(--surface); color: var(--ink); opacity: 0; transform: translateX(-56px); pointer-events: none; transition: background .12s; }
+.back-swipe-ready { background: var(--accent); }
