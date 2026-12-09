@@ -871,7 +871,12 @@ test('вход без загрузки SDK Telegram и внесение гото
   }
 })
 
-test('обычная ссылка первым делом открывает «Пик» в Telegram, вход в браузере — запасной, админ входит из мини-аппы', async ({ page }) => {
+test('обычная ссылка сама открывает «Пик» в Telegram, вход в браузере — запасной, админ входит из мини-аппы', async ({ page }) => {
+  await page.route('https://t.me/**', route => route.fulfill({ contentType: 'text/html', body: 'Telegram' }))
+  // Без данных запуска и без входа «Пик» сразу уходит в Telegram, где вход проходит сам.
+  await page.goto('/')
+  await expect(page).toHaveURL('https://t.me/pik_test_bot?startapp')
+  // Вернулись сюда же в течение двух минут — не зацикливаемся, а показываем экран с кнопкой.
   await page.goto('/')
   const launch = page.getByRole('link', { name: 'Открыть в Telegram' })
   await expect(launch).toHaveAttribute('href', 'https://t.me/pik_test_bot?startapp')
@@ -915,8 +920,12 @@ test('администратор входит из iframe Telegram Web при б
     // Раньше здесь была ошибка «браузер не сохранил вход» и кнопка «Повторить»: теперь вход идёт заголовком сразу.
     await expect(embedded.getByRole('button', { name: 'Команда', exact: true })).toBeVisible()
     await expect(embedded.getByText(/Telegram подтвердил аккаунт, но браузер не сохранил вход/)).toHaveCount(0)
+    // Отдельно открытый «Пик» не застревает на «Откройте «Пик»»: либо узнаёт сохранённый вход
+    // (браузер без разделения хранилища), либо сам уходит в Telegram.
+    await page.route('https://t.me/**', route => route.fulfill({ contentType: 'text/html', body: 'Telegram' }))
     await page.goto(new URL('/', app).href)
-    await expect(page.getByRole('link', { name: 'Открыть в Telegram' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Команда', exact: true }).or(page.getByText('Telegram', { exact: true }))).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Откройте «Пик»' })).toHaveCount(0)
   } finally {
     host.close()
   }

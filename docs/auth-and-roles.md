@@ -10,11 +10,17 @@
    ключом от `TELEGRAM_BOT_TOKEN` по правилам Telegram и возраст данных — до **24 часов** (`launchDataAge`).
    Данные старше суток принимаются, только если у этого устройства уже есть сессия того же человека (продление).
 3. Ответ: cookie `pik_session` (SameSite=Lax) и `__Host-pik_web_session` (SameSite=None, Partitioned — для Telegram Web),
-   и `token` в теле. Клиент держит token в памяти (`lib/session-token.ts`) и шлёт заголовком `Authorization: Bearer …`:
-   часть встроенных браузеров Telegram (Safari, WebView на iPhone, Desktop на Mac) не хранит cookie.
-4. Сессия — подписанный `SESSION_SECRET` (≥ 32 символов) JSON `{ id, invite, name, exp }`, живёт 7 дней.
+   и `token` в теле. Клиент держит token в памяти и в `localStorage` (`lib/session-token.ts`) и шлёт заголовком
+   `Authorization: Bearer …`: часть встроенных браузеров Telegram (Safari, WebView на iPhone, Desktop на Mac) не хранит cookie,
+   а «Пик», открытый значком или ссылкой без данных запуска, узнаёт прежний вход. Отвергнутый сервером token стирается.
+4. Сессия — подписанный `SESSION_SECRET` (≥ 32 символов) JSON `{ id, invite, name, exp }`, живёт 60 дней
+   (телефоны личные; отключённый участник теряет доступ сразу — `members.active` проверяется на каждом запросе).
    Сервер читает её в порядке: заголовок Bearer → `pik_session` → `__Host-pik_web_session`.
 5. Если id = `PIK_ADMIN_TELEGRAM_ID`, при входе создаётся участник-администратор (это **владелец**).
+
+Если «Пик» открыт без данных запуска и без входа (ссылка из чата, закладка, браузер), клиент сам переходит
+на `t.me/<бот>?startapp` — Telegram открывает мини-приложение, и вход проходит сам. Не чаще раза в две минуты
+(`sessionStorage`), чтобы не зациклиться; иначе — экран с кнопкой «Открыть в Telegram». Запрос `/?browser=1` не уходит в Telegram.
 
 `start_param` (ссылка `t.me/<бот>?startapp=<код>`) — код приглашения, по нему `GET /api/bootstrap` показывает вступление.
 
@@ -23,6 +29,7 @@
 Telegram OAuth (OpenID, PKCE): `GET /api/telegram-login/start` → `oauth.telegram.org` → `GET /api/telegram-login/callback`
 (`lib/telegram-login.ts`). Нужны `TELEGRAM_LOGIN_CLIENT_ID`, `TELEGRAM_LOGIN_CLIENT_SECRET`, `TELEGRAM_LOGIN_REDIRECT_URI`.
 Права те же, что в мини-приложении. Войти может только уже существующий активный участник; вступать в команду — через мини-приложение.
+На проде (на 2026-12-09) эти переменные не заданы: вход в браузере выключен, страница `/browser` так и пишет.
 
 ### 3. Станция поста (без Telegram)
 

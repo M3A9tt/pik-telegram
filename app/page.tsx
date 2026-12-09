@@ -23,11 +23,20 @@ import { CounterPicker } from './counter-picker'
 import { PikMark, RatioBar } from './art'
 import { Tour, tourSeen } from './tour'
 import { browserPath } from '../lib/site'
-import { rememberSession } from '../lib/session-token'
+import { forgetSession, rememberSession } from '../lib/session-token'
 
 type Tab = 'count' | 'workshop' | 'summary' | 'team' | 'profile'
 type Bootstrap = { user: Member; counters: Counter[] } | JoinForm
 type Notice = { text: string; tone: 'error' | 'info'; duplicate?: DuplicateItem }
+
+function openTelegramOnce() {
+  try {
+    const last = Number(sessionStorage.getItem('pik-open-telegram') || 0)
+    if (Date.now() - last < 2 * 60_000) return false
+    sessionStorage.setItem('pik-open-telegram', String(Date.now()))
+    return true
+  } catch { return false }
+}
 
 function BrowserLink({ className, pending = 0 }: { className?: string; pending?: number }) {
   return <a className={className} href={browserPath} target="_blank" rel="noreferrer"
@@ -153,6 +162,13 @@ export default function Home() {
       if (error instanceof ApiError && error.status === 401) {
         setTelegramAppUrl(error.telegramAppUrl)
         if (!initData) {
+          forgetSession()
+          // Открыли не через бота (ссылка из чата, закладка, браузер): сразу уходим в Telegram, где вход проходит сам.
+          // Раз в две минуты, чтобы не зациклиться, если Telegram вернёт сюда же без данных запуска.
+          if (error.telegramAppUrl && !browser && openTelegramOnce()) {
+            window.location.href = error.telegramAppUrl
+            return
+          }
           setBrowserSignIn('required')
           setFatal(error.telegramAppUrl ? 'Откройте «Пик» через Telegram: кнопка ниже.' : 'Войдите через Telegram под своим рабочим аккаунтом.')
           return
