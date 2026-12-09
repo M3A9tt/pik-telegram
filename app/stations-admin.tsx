@@ -1,13 +1,14 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Clipboard, ExternalLink, Plus, Trash2 } from 'lucide-react'
+import { ArrowLeft, Clipboard, ExternalLink, Plus, Trash2 } from 'lucide-react'
 import { api, message } from '../lib/client'
 import type { StationEntry, StationSummary } from '../lib/stations'
 import type { BoardLink } from '../lib/station-board'
 import type { NumberImport, StationNumber } from '../lib/stations'
 import { useZones, workZones } from './zones'
-import { StationTable } from './station-table'
+import { hourLabel, StationTable } from './station-table'
+import { DefectChip } from './art'
 import { Select } from './select'
 
 // Станции постов (черновик): общий компьютер без Telegram для почасового ввода.
@@ -74,6 +75,9 @@ export function StationsAdmin({ owner }: { owner: boolean }) {
     <h2>Станции постов · черновик</h2>
     {owner && <button type="button" className="secondary" disabled={busy} onClick={() => void toggle(false)}>Выключить станции постов</button>}
     <p className="edit-hint">Общий ПК без Telegram. Раз в час вносят выпуск и причину простоя.</p>
+    <h2>Почасовой ввод сегодня</h2>
+    <div className="card form"><StationTable entries={entries} showStation /></div>
+    <h2>Станции</h2>
     <form className="card form" onSubmit={event => {
       event.preventDefault()
       const form = event.currentTarget
@@ -108,8 +112,6 @@ export function StationsAdmin({ owner }: { owner: boolean }) {
         await load()
       })}>Отключить</button>
     </div>)}</div>
-    <h2>Почасовой ввод сегодня</h2>
-    <div className="card form"><StationTable entries={entries} showStation /></div>
     <BoardShare />
     <h2>Номера для станции</h2>
     <StationNumbers />
@@ -298,5 +300,51 @@ function LunchNumbers({ onSaved }: { onSaved: () => Promise<void> | void }) {
         <ul>{result.matched.map(item => <li key={item.memberId}>{item.name} — {item.number}{item.previous && item.previous !== item.number ? ` (был ${item.previous})` : ''}</li>)}</ul></details>}
     </div>}
     {error && <p className="form-error" role="alert">{error}</p>}
+  </section>
+}
+
+const shiftDay = (day: string, by: number) => {
+  const date = new Date(`${day}T12:00:00Z`)
+  date.setUTCDate(date.getUTCDate() + by)
+  return date.toISOString().slice(0, 10)
+}
+const dayLabel = (day: string, today: string) => day === today ? 'Сегодня' : day === shiftDay(today, -1) ? 'Вчера'
+  : new Date(`${day}T12:00:00Z`).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', weekday: 'short', timeZone: 'UTC' })
+
+/** «Отчёты» → «Записи станций»: кто, что и сколько внёс на ПК постов за день, отдельно от нажатий. */
+export function StationEntries({ onBack }: { onBack: () => void }) {
+  const [day, setDay] = useState('')
+  const [report, setReport] = useState<{ day: string; today: string; earliest: string; entries: StationEntry[] }>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    const load = () => api<NonNullable<typeof report>>(`stations/entries${day ? `?day=${day}` : ''}`)
+      .then(next => { if (active) { setReport(next); setError('') } })
+      .catch(problem => { if (active) setError(message(problem)) })
+    void load()
+    const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') void load() }, 60_000)
+    return () => { active = false; clearInterval(timer) }
+  }, [day])
+  const shown = report && (!day || report.day === day) ? report : undefined
+  return <section className="serial-register" aria-label="Записи станций">
+    <header className="serial-register-heading">
+      <button type="button" className="serial-back" onClick={onBack}><ArrowLeft size={17} aria-hidden /> К сводке</button>
+      <h1>Записи станций</h1>
+    </header>
+    {report && <div className="pagination station-days" role="group" aria-label="День">
+      <button type="button" className="secondary" disabled={report.day <= report.earliest} onClick={() => setDay(shiftDay(report.day, -1))}>‹</button>
+      <b>{dayLabel(report.day, report.today)}</b>
+      <button type="button" className="secondary" disabled={report.day >= report.today} onClick={() => setDay(shiftDay(report.day, 1))}>›</button>
+    </div>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {shown ? shown.entries.length ? <ul className="card station-log">{[...shown.entries].reverse().map(entry => <li key={entry.id}>
+      <span><b>{entry.memberName ?? '—'}</b>{entry.memberNumber !== null && <small> № {entry.memberNumber}</small>}
+        <small>{entry.counterName} · {hourLabel(new Date(entry.hourStart).getTime())} · {entry.stationName}</small>
+        {entry.note && <small>{entry.note}</small>}</span>
+      <b className="station-log-good">{entry.good}</b>
+      {entry.defects > 0 ? <DefectChip count={entry.defects} /> : <span />}
+    </li>)}</ul>
+      : <p className="card empty">{shown.day === shown.today ? 'Записей за сегодня пока нет.' : 'В этот день записей нет.'}</p>
+      : !error && <p className="card empty">Загрузка…</p>}
   </section>
 }

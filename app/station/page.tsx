@@ -290,7 +290,9 @@ export default function StationPage() {
         <StationTable entries={board.entries} />
       </section>
     </main> : <main className="station-main">
-      <form className="station-card station-form" onSubmit={submit} aria-label="Почасовой ввод">
+      {/* Любое действие в форме продлевает номер: пока человек вписывает цифры, номер не должен пропасть. */}
+      <form className="station-card station-form" onSubmit={submit} aria-label="Почасовой ввод"
+        onInput={() => { lastActivity.current = Date.now() }} onClick={() => { lastActivity.current = Date.now() }}>
         <h1>Сколько сделано за час</h1>
         {counters.length === 0 && <p>Счётчиков нет. Введите номер и нажмите «+ Новый счётчик».</p>}
         <div className="station-person">

@@ -38,6 +38,9 @@ export function StationTable({ entries, showStation = false }: { entries: Statio
   }
   const notes = (hour: number) => entries.filter(entry => new Date(entry.hourStart).getTime() === hour && entry.note)
     .map(entry => `${entry.counterName}: ${entry.note}`).join('; ')
+  // Кто вносил за час — без этого записи станций в «Все» были безымянными.
+  const people = (hour: number) => [...new Set(entries.filter(entry => new Date(entry.hourStart).getTime() === hour && entry.memberName)
+    .map(entry => entry.memberName))].join(', ')
   const total = (counter: string) => {
     const rows = entries.filter(entry => entry.counterId === counter)
     return amount(rows.reduce((sum, row) => sum + row.good, 0), rows.reduce((sum, row) => sum + row.defects, 0))
@@ -52,13 +55,14 @@ export function StationTable({ entries, showStation = false }: { entries: Statio
     </div>
     <div className="station-table-scroll">
       {active === 'all' ? <table>
-        <thead><tr><th>Час</th>{counters.map(counter => <th key={counter.id}>{counter.name}</th>)}<th>Причины</th></tr></thead>
+        <thead><tr><th>Час</th>{counters.map(counter => <th key={counter.id}>{counter.name}</th>)}<th>Кто</th><th>Причины</th></tr></thead>
         <tbody>{hours.map(hour => <tr key={hour}>
           <td>{hourLabel(hour)}</td>
           {counters.map(counter => <td key={counter.id} className="num">{cell(hour, counter.id)}</td>)}
+          <td>{people(hour)}</td>
           <td>{notes(hour)}</td>
         </tr>)}</tbody>
-        <tfoot><tr><th>Итого</th>{counters.map(counter => <th key={counter.id} className="num">{total(counter.id)}</th>)}<th /></tr></tfoot>
+        <tfoot><tr><th>Итого</th>{counters.map(counter => <th key={counter.id} className="num">{total(counter.id)}</th>)}<th /><th /></tr></tfoot>
       </table> : <table>
         <thead><tr><th>Час</th><th>Годных</th><th>Брак</th><th>Кто</th><th>Причина</th>{showStation && <th>Станция</th>}<th>Записано</th></tr></thead>
         <tbody>{entries.filter(entry => entry.counterId === active).map(entry => <tr key={entry.id}>
