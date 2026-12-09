@@ -31,6 +31,14 @@ export async function setStationsEnabled(db: PoolClient, owner: Member, enabled:
     ON CONFLICT (name) DO UPDATE SET enabled=EXCLUDED.enabled, changed_by=EXCLUDED.changed_by, changed_at=clock_timestamp()`, [enabled, owner.id])
 }
 
+/**
+ * Имя человека станции: «Фамилия Имя» из списка обедов. Если там одна фамилия, а в «Пике» имя полнее
+ * («Номеркин» и «Номеркин Олег») — берём имя из «Пика»; имя из Telegram без фамилии («Тима») фамилию не заменяет.
+ */
+export const stationNameSql = (lunch: string, pik: string) => `CASE WHEN ${lunch} IS NULL THEN ${pik}
+  WHEN ${pik} IS NULL OR ${lunch} LIKE '% %' THEN ${lunch}
+  WHEN strpos(lower(${pik}), lower(${lunch})) > 0 THEN ${pik} ELSE ${lunch} END`
+
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 
 export function normalizeCode(code: string) {
@@ -95,16 +103,18 @@ export async function stationByToken(db: Pool | PoolClient, token: string | unde
     WHERE s.token_hash=$1 AND s.revoked_at IS NULL`, [hash(token)])).rows[0]
 }
 
-function entriesQuery(where: string) {
+const moscowToday = `(date_trunc('day', now() AT TIME ZONE ${moscow}) AT TIME ZONE ${moscow})`
+
+function entriesQuery(where: string, from = moscowToday, to?: string) {
   return `
     SELECT e.id, e.station_id AS "stationId", s.name AS "stationName", e.counter_id AS "counterId", c.name AS "counterName",
       e.hour_start AS "hourStart", e.good, e.defects, e.note, e.recorded_at AS "recordedAt",
       (e.recorded_at > now() - interval '${removeMinutes} minutes') AS removable,
-      COALESCE(m.name, e.person_name) AS "memberName", COALESCE(m.station_number, e.person_number) AS "memberNumber"
+      COALESCE(${stationNameSql('lunch.name', 'm.name')}, e.person_name) AS "memberName", COALESCE(m.station_number, e.person_number) AS "memberNumber"
     FROM station_entries e JOIN stations s ON s.id = e.station_id JOIN counters c ON c.id = e.counter_id
-      LEFT JOIN members m ON m.id = e.member_id
+      LEFT JOIN members m ON m.id = e.member_id LEFT JOIN station_people lunch ON lunch.number = e.person_number
     WHERE e.removed_at IS NULL
-      AND e.hour_start >= (date_trunc('day', now() AT TIME ZONE ${moscow}) AT TIME ZONE ${moscow})
+      AND e.hour_start >= ${from} ${to ? `AND e.hour_start < ${to}` : ''}
       ${where}
     ORDER BY e.hour_start, c.name, e.recorded_at`
 }
@@ -112,6 +122,19 @@ function entriesQuery(where: string) {
 /** Записи всех станций за сегодня (по Москве) — для администратора. */
 export async function todayEntries(db: Pool | PoolClient) {
   return (await db.query<StationEntry>(entriesQuery(''))).rows
+}
+
+const reportDays = 31
+
+/** Записи всех станций за день (по Москве) — отчёт в мини-приложении. Без дня или вне последнего месяца — сегодня. */
+export async function dayEntries(db: Pool | PoolClient, day: string | null) {
+  const { rows: [today] } = await db.query<{ today: string; earliest: string }>(`
+    SELECT to_char((now() AT TIME ZONE ${moscow})::date, 'YYYY-MM-DD') AS today,
+      to_char((now() AT TIME ZONE ${moscow})::date - ${reportDays - 1}, 'YYYY-MM-DD') AS earliest`)
+  const chosen = day && /^\d{4}-\d{2}-\d{2}$/.test(day) && day >= today.earliest && day <= today.today ? day : today.today
+  const entries = (await db.query<StationEntry>(entriesQuery('',
+    `($1::date::timestamp AT TIME ZONE ${moscow})`, `(($1::date + 1)::timestamp AT TIME ZONE ${moscow})`), [chosen])).rows
+  return { day: chosen, ...today, entries }
 }
 
 export async function stationBoard(db: Pool | PoolClient, station: Station) {
@@ -126,10 +149,12 @@ export async function stationBoard(db: Pool | PoolClient, station: Station) {
 /**
  * Кто стоит за номером на станции: сотрудник «Пика» с этим номером, а если такого нет — человек из списка обедов.
  * Люди без Telegram есть только в списке обедов, и их номер тоже должен работать.
+ * Имя — «Фамилия Имя» из списка обедов, если номер там есть: в Telegram люди часто подписаны без фамилии.
  */
 export async function stationPerson(db: Pool | PoolClient, number: number) {
   const { rows: [person] } = await db.query<{ memberId: string | null; name: string; role: string | null }>(`
-    SELECT id AS "memberId", name, role FROM members WHERE station_number=$1 AND active
+    SELECT m.id AS "memberId", ${stationNameSql('p.name', 'm.name')} AS name, m.role FROM members m
+    LEFT JOIN station_people p ON p.number = m.station_number WHERE m.station_number=$1 AND m.active
     UNION ALL
     SELECT NULL, name, NULL FROM station_people p
     WHERE number=$1 AND NOT EXISTS (SELECT FROM members m WHERE m.station_number=$1 AND m.active)

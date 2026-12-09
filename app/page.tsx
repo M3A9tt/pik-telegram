@@ -4,9 +4,10 @@ import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, Barcode, ChartLine, Factory, ListChecks, ChevronDown, ChevronRight, CircleAlert, Clock3, ExternalLink, Layers3, MoreHorizontal, Package, Pencil, Plus, ScanLine, Settings2, UserRound, UsersRound } from 'lucide-react'
 import { HomeScreenHint } from './home-screen'
+import { BackSwipe } from './back-swipe'
 import { ApiError, api, duration, message, onBreak, projected, projectShift, timerBreaks, workingElapsed, notifyTelegramReady, telegramLaunchData, type Queued } from '../lib/client'
 import { manager } from '../lib/types'
-import type { Batch, BatchClosure, CountEdit, CountState, Counter, CounterTotals, DefectDetails, DuplicateItem, JoinForm, JoinRequest, Kind, Lunch, Member, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
+import type { Batch, BatchClosure, CountEdit, CountState, Counter, CounterTotals, DuplicateItem, JoinForm, JoinRequest, Kind, Lunch, Member, PieceDefect, ShiftBreak, ShiftKind, ShiftState } from '../lib/types'
 import { AddCountEditor, BatchCloseEditor, BatchFillEditor, CountEditor, CounterEditor, DefectEditor, Join, EditMemberButton, SummaryPanel, Team, type ReportView } from './panels'
 import { Workshop, WorkshopSubscription } from './workshop'
 import { SerialCountEditor } from './serial'
@@ -23,11 +24,20 @@ import { CounterPicker } from './counter-picker'
 import { PikMark, RatioBar } from './art'
 import { Tour, tourSeen } from './tour'
 import { browserPath } from '../lib/site'
-import { rememberSession } from '../lib/session-token'
+import { forgetSession, rememberSession } from '../lib/session-token'
 
 type Tab = 'count' | 'workshop' | 'summary' | 'team' | 'profile'
 type Bootstrap = { user: Member; counters: Counter[] } | JoinForm
 type Notice = { text: string; tone: 'error' | 'info'; duplicate?: DuplicateItem }
+
+function openTelegramOnce() {
+  try {
+    const last = Number(sessionStorage.getItem('pik-open-telegram') || 0)
+    if (Date.now() - last < 2 * 60_000) return false
+    sessionStorage.setItem('pik-open-telegram', String(Date.now()))
+    return true
+  } catch { return false }
+}
 
 function BrowserLink({ className, pending = 0 }: { className?: string; pending?: number }) {
   return <a className={className} href={browserPath} target="_blank" rel="noreferrer"
@@ -153,8 +163,15 @@ export default function Home() {
       if (error instanceof ApiError && error.status === 401) {
         setTelegramAppUrl(error.telegramAppUrl)
         if (!initData) {
+          forgetSession()
+          // Открыли не через бота (ссылка из чата, закладка, браузер): сразу уходим в Telegram, где вход проходит сам.
+          // Раз в две минуты, чтобы не зациклиться, если Telegram вернёт сюда же без данных запуска.
+          if (error.telegramAppUrl && !browser && openTelegramOnce()) {
+            window.location.href = error.telegramAppUrl
+            return
+          }
           setBrowserSignIn('required')
-          setFatal('Войдите через Telegram под своим рабочим аккаунтом.')
+          setFatal(error.telegramAppUrl ? 'Откройте «Пик» через Telegram: кнопка ниже.' : 'Войдите через Telegram под своим рабочим аккаунтом.')
           return
         }
         if (identityVerified) {
@@ -472,7 +489,7 @@ export default function Home() {
     if (run && run.count > 1) track('tap_series', { kind: run.kind, count: run.count, seconds: Math.round((run.last - run.first) / 100) / 10 })
     series.current = { kind, count: amount, first: now, last: now }
   }
-  function add(kind: Kind, batchId: string, itemId?: string, report?: DefectDetails, closure?: BatchClosure, serial?: string, amount = 1) {
+  function add(kind: Kind, batchId: string, itemId?: string, report?: PieceDefect, closure?: BatchClosure, serial?: string, amount = 1) {
     if (!queueReady || !counterId || !states[counterId] || !shift || !user || onBreak(projectShift(shift, queueRef.current, user))) return
     // Смена не начата — первое «+1» начинает её само: позиция берётся из изделия, иначе вчерашняя.
     const current = projectShift(shift, queueRef.current, user)
@@ -644,10 +661,17 @@ export default function Home() {
       <p>{fatal || 'Подключаемся к счётчику.'}</p>
       {fatal && <>
         <div className="entry-actions">
-          {browserSignIn && !insideTelegram
-            ? <a className="primary" href={browserPath + (browserSignIn === 'access' ? '?login=access' : '')}>Войти через Telegram</a>
-            : <BrowserLink className="primary" pending={queue.length} />}
-          {telegramAppUrl && <a href={telegramAppUrl} target="_blank" rel="noreferrer">Открыть в Telegram</a>}
+          {/* Без данных запуска (ссылка из чата, закладка, браузер) надёжнее всего открыть «Пик» через бота:
+              вход в браузере настроен не везде, и человек упирался в «войдите через Telegram». */}
+          {telegramAppUrl && browserSignIn === 'required' ? <>
+            <a className="primary" href={telegramAppUrl}>Открыть в Telegram</a>
+            {!insideTelegram && <a href={browserPath}>Войти в браузере</a>}
+          </> : <>
+            {browserSignIn && !insideTelegram
+              ? <a className="primary" href={browserPath + (browserSignIn === 'access' ? '?login=access' : '')}>Войти через Telegram</a>
+              : <BrowserLink className="primary" pending={queue.length} />}
+            {telegramAppUrl && <a href={telegramAppUrl} target="_blank" rel="noreferrer">Открыть в Telegram</a>}
+          </>}
           <button className="secondary" onClick={connect}>Повторить</button>
           <a href="/connection" target="_blank" rel="noreferrer">Проверить соединение</a>
         </div>
@@ -817,6 +841,7 @@ export default function Home() {
             <span className="nav-icon"><UsersRound size={21} />{joinRequests > 0 && <i className="nav-badge" aria-hidden>{joinRequests}</i>}</span>Команда</button>}
         </nav>
       </div>
+      <BackSwipe />
     </>}
     {journal && account && <ActionJournal entries={rejected} counters={counters}
       onClose={()=>setJournal(false)} onCounter={id=>{

@@ -236,6 +236,12 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .defect-suggestions.defect-quick button { display: grid; gap: 2px; min-height: 64px; padding: 10px 12px; text-align: left;
   background: var(--defect-fill); color: var(--ink); border: 2px solid var(--line); border-radius: var(--radius-md); }
 .defect-suggestions.defect-quick small { color: inherit; opacity: .75; }
+.defect-suggestion { position: relative; display: grid; }
+.defect-suggestion .defect-add { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 34px; height: 34px; min-height: 0; padding: 0;
+  border: 2px solid var(--ink); border-radius: 999px; background: var(--accent); color: var(--ink); }
+.defect-suggestions.defect-quick .defect-suggestion .secondary { padding-right: 44px; }
+.defect-suggestions:not(.defect-quick) .defect-suggestion .secondary { padding-right: 48px; }
+.defect-chips:empty { display: none; }
 
 /* Критика: полоса годные/брак, тише фильтры, позиция в строке смены */
 .ratio { display: grid; gap: 5px; margin: 10px 0 2px; }
@@ -1064,3 +1070,13 @@ label .select-trigger { margin-top: 2px; }
 .pallet-confirm-count b { font-family: var(--font-display); font-size: 2.4rem; line-height: 1.1; }
 .pallet-confirm-count span { font-size: 1.1rem; font-weight: 700; }
 .pallet-confirm-count small { color: var(--muted); }
+.andon-sub { margin: 6px 0 0; font-size: 13px; font-weight: 700; color: var(--muted); }
+.station-person-number { color: var(--muted); font-weight: 600; }
+.station-days { align-items: center; justify-content: space-between; margin: 0 0 12px; }
+.station-days b { font-size: 15px; }
+.station-log { list-style: none; margin: 0; padding: 4px 14px; }
+.station-log li { display: grid; grid-template-columns: 1fr auto 64px; gap: 8px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line-soft); }
+.station-log li:first-child { border-top: 0; }
+.station-log span small { display: block; color: var(--muted); font-size: 13px; }
+.station-log span > small:first-of-type { display: inline; }
+.station-log-good { font: 700 17px/1 var(--font-display); text-align: right; }

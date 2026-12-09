@@ -20,6 +20,8 @@ export async function defectSuggestions(db: Pool, counter: string, query: string
         SELECT FROM defect_ticket_edits newer WHERE newer.defect_number=e.defect_number
           AND newer.unit=e.unit AND newer.revision>e.revision
       )
+      UNION ALL
+      SELECT r.subject,r.detail,s.at FROM sources s JOIN defect_reasons r ON r.defect_number=s.defect_number
     ), normalized AS (
       SELECT *, replace(pik_defect_list_key(regexp_replace(btrim(subject),'[[:space:]]+',' ','g')), 'ё','е') AS subject_key,
         replace(pik_defect_list_key(regexp_replace(btrim(detail),'[[:space:]]+',' ','g')), 'ё','е') AS detail_key

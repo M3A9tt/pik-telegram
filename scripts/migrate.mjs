@@ -57,6 +57,7 @@ try {
   await db.query(await readFile(new URL('../lib/perf.sql', import.meta.url), 'utf8'))
   await db.query(await readFile(new URL('../lib/pallets.sql', import.meta.url), 'utf8'))
   await db.query(await readFile(new URL('../lib/stations.sql', import.meta.url), 'utf8'))
+  await db.query(await readFile(new URL('../lib/defect-reasons.sql', import.meta.url), 'utf8'))
   await db.query('COMMIT')
   console.log('Database schema ready')
 } catch (error) {

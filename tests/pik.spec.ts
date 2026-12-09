@@ -871,11 +871,18 @@ test('вход без загрузки SDK Telegram и внесение гото
   }
 })
 
-test('обычная ссылка предлагает вход в браузере, админ по-прежнему входит из мини-аппы', async ({ page }) => {
+test('обычная ссылка сама открывает «Пик» в Telegram, вход в браузере — запасной, админ входит из мини-аппы', async ({ page }) => {
+  await page.route('https://t.me/**', route => route.fulfill({ contentType: 'text/html', body: 'Telegram' }))
+  // Без данных запуска и без входа «Пик» сразу уходит в Telegram, где вход проходит сам.
+  await page.goto('/')
+  await expect(page).toHaveURL('https://t.me/pik_test_bot?startapp')
+  // Вернулись сюда же в течение двух минут — не зацикливаемся, а показываем экран с кнопкой.
   await page.goto('/')
   const launch = page.getByRole('link', { name: 'Открыть в Telegram' })
   await expect(launch).toHaveAttribute('href', 'https://t.me/pik_test_bot?startapp')
-  await expect(page.getByRole('link', { name: 'Войти через Telegram' })).toHaveAttribute('href', '/browser')
+  await expect(launch).toHaveClass(/primary/)
+  await expect(page.getByText('Откройте «Пик» через Telegram: кнопка ниже.')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Войти в браузере' })).toHaveAttribute('href', '/browser')
   expect((await page.request.get('/api/bootstrap')).status()).toBe(401)
 
   await open(page, 900100)
@@ -913,8 +920,12 @@ test('администратор входит из iframe Telegram Web при б
     // Раньше здесь была ошибка «браузер не сохранил вход» и кнопка «Повторить»: теперь вход идёт заголовком сразу.
     await expect(embedded.getByRole('button', { name: 'Команда', exact: true })).toBeVisible()
     await expect(embedded.getByText(/Telegram подтвердил аккаунт, но браузер не сохранил вход/)).toHaveCount(0)
+    // Отдельно открытый «Пик» не застревает на «Откройте «Пик»»: либо узнаёт сохранённый вход
+    // (браузер без разделения хранилища), либо сам уходит в Telegram.
+    await page.route('https://t.me/**', route => route.fulfill({ contentType: 'text/html', body: 'Telegram' }))
     await page.goto(new URL('/', app).href)
-    await expect(page.getByRole('link', { name: 'Открыть в Telegram' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Команда', exact: true }).or(page.getByText('Telegram', { exact: true }))).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Откройте «Пик»' })).toHaveCount(0)
   } finally {
     host.close()
   }
@@ -1669,8 +1680,10 @@ test('старый пик можно выбрать вручную, а отчё�
   const newer = await addTap(colleague.request, first)
   const other = await addTap(colleague.request, second)
   const ticket = { id: randomUUID(), subject: 'Деталь соседнего счётчика', detail: 'Смята кромка' }
-  const forbidden = await colleague.request.post('/api/items/' + chosen + '/defect', { data: ticket })
-  expect(forbidden.status()).toBe(403)
+  // Годное в брак переводит любой оператор, не только автор пика.
+  const { items: visible }: { items: { id: string; canReport: boolean }[] } =
+    await (await colleague.request.get('/api/items?counter=' + first.id)).json()
+  expect(visible.find(item => item.id === chosen)?.canReport).toBe(true)
   const recorded = await colleague.request.post('/api/items/' + other + '/defect', { data: ticket })
   expect(recorded.ok()).toBeTruthy()
   expect(await recorded.json()).toMatchObject({ defectCode: 'Б-' + second.name + '-1' })
@@ -1680,10 +1693,10 @@ test('старый пик можно выбрать вручную, а отчё�
   await countAction(page, 'Брак из сохранённых пиков')
   const history = page.getByRole('dialog')
   await expect(history.getByRole('article').first()).toContainText('Коллега с другим счётчиком')
-  await expect(history.getByRole('article').first().getByRole('button')).toHaveCount(0)
-  await history.getByRole('button', { name: 'Отметить этот пик как брак' }).click()
+  await expect(history.getByRole('article').first().getByRole('button', { name: 'Перевести в брак' })).toBeVisible()
+  await history.getByRole('article').last().getByRole('button', { name: 'Перевести в брак' }).click()
   await fillDefect(history, 'Выбранная деталь', 'Трещина')
-  await history.getByRole('button', { name: 'Оформить брак' }).click()
+  await history.getByRole('button', { name: 'Перевести в брак' }).click()
   await expect(page.locator('.recent-defect')).toContainText('Б-' + first.name + '-1')
   const { items }: { items: { id: string; defects: string[] }[] } =
     await (await page.request.get('/api/items?counter=' + first.id)).json()
@@ -2036,7 +2049,6 @@ test('поздний брак по серийному номеру возвра�
     operator:'Автор позднего брака',counter:first.name,batch:1,removed:false,defects:[],corrections:[]})])})
   const data = {id:randomUUID(),subject:'Экран',detail:'Скол после проверки'}
   const mutation='/api/items/'+itemId+'/defect'
-  expect((await operator.request.post(mutation,{data})).status()).toBe(403)
   const accepted=await page.request.post(mutation,{data})
   expect(accepted.ok(),await accepted.text()).toBeTruthy()
   expect((await page.request.post(mutation,{data})).ok()).toBeTruthy()
@@ -3914,4 +3926,162 @@ test('двое на одной позиции считают в один общ�
   await same.getByRole('button', { name: 'Считать вместе' }).click()
   await expect(page.locator('.counter-trigger')).toContainText(name)
   await Promise.all([admin.close(), second.close()])
+})
+
+test('после теста годный монитор переводит в брак упаковщик: несколько причин, монитор выходит из коробки', async ({ page, browser }) => {
+  const admin = await browser.newContext()
+  expect((await admin.request.post('/api/auth', { data: { initData: telegram(900100) } })).ok()).toBeTruthy()
+  const actor = Date.now()
+  const tester = await browser.newContext()
+  const viewer = await browser.newContext()
+  await enroll(tester, admin.request, actor, 'operator', 'Тестировщик мониторов')
+  await enroll(page.context(), admin.request, actor + 1, 'operator', 'Упаковщик мониторов')
+  await enroll(viewer, admin.request, actor + 2, 'viewer', 'Наблюдатель за браком')
+  await Promise.all([shiftOn(tester.request), shiftOn(page.request)])
+  const counter: Counter = await (await tester.request.post('/api/counters', { data: { name: 'Монитор 27 ' + actor, mode: 'piece', target: null, zoneId: 'test' } })).json()
+  const serial = 'SN-' + String(actor).slice(-7)
+  const state: CountState = await (await tester.request.get('/api/counters/' + counter.id)).json()
+  const itemId = randomUUID()
+  const tapped = await tester.request.post('/api/counters/' + counter.id + '/actions', { data: {
+    id: itemId, batchId: state.batch.id, modeVersion: state.batch.modeVersion, kind: 'unit', serial, tappedAt: Date.now(),
+  } })
+  expect(tapped.ok(), await tapped.text()).toBeTruthy()
+  const box = await page.request.post('/api/boxes', { data: { counter: counter.id } })
+  expect(box.status(), await box.text()).toBe(201)
+  const model = async () => ((await (await page.request.get('/api/pallets/queue')).json()) as { zones: { models: { id: string; boxed: number; waiting: number }[] }[] })
+    .zones.flatMap(zone => zone.models).find(item => item.id === counter.id)!
+  expect(await model()).toMatchObject({ boxed: 1, waiting: 0 })
+
+  // Наблюдатель только смотрит.
+  expect((await viewer.request.post('/api/items/' + itemId + '/defect', { data: { id: randomUUID(), subject: 'Экран', detail: 'Полоса' } })).status()).toBe(403)
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Отчёты', exact: true }).click()
+  await page.getByRole('button', { name: 'Поиск изделия' }).click()
+  await page.getByRole('textbox', { name: /Последние 7 или 4 цифры/ }).fill(serial.slice(-7))
+  await page.getByRole('button', { name: 'Найти изделие' }).click()
+  await page.getByRole('article').filter({ hasText: counter.name }).getByRole('button', { name: 'Перевести в брак' }).click()
+  const dialog = page.getByRole('dialog')
+  await fillDefect(dialog, 'Матрица', 'Битый пиксель')
+  await dialog.getByRole('button', { name: 'Ещё причина' }).click()
+  await expect(dialog.getByRole('button', { name: 'Перевести в брак' })).toBeDisabled()
+  await fillDefect(dialog.getByRole('group', { name: 'Причина 2' }), 'Корпус', 'Царапина на рамке')
+  await dialog.getByRole('button', { name: 'Перевести в брак' }).click()
+  await expect(dialog).toHaveCount(0)
+
+  // Брак вынут из коробки и не ждёт палета; у тестировщика годный стал браком.
+  expect(await model()).toMatchObject({ boxed: 0, waiting: 0 })
+  const after: CountState = await (await tester.request.get('/api/counters/' + counter.id)).json()
+  expect(after.batch).toMatchObject({ good: 0, defects: 1 })
+  const [found]: DefectReport[] = await (await viewer.request.get('/api/defects?serial=' + serial)).json()
+  expect(found).toMatchObject({ subject: 'Матрица', detail: 'Битый пиксель', memberName: 'Упаковщик мониторов',
+    moreReasons: [{ subject: 'Корпус', detail: 'Царапина на рамке' }] })
+  // Вторая причина попадает в частые дефекты счётчика.
+  const suggestions = await (await page.request.get('/api/counters/' + counter.id + '/defect-suggestions?q=')).json()
+  expect(suggestions).toEqual(expect.arrayContaining([{ subject: 'Корпус', detail: 'Царапина на рамке' }]))
+
+  // В отчёте о браке видны обе причины, и в разбивке считается каждая.
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Отчёты', exact: true }).click()
+  await page.getByRole('button', { name: 'Брак', exact: true }).click()
+  await onlyProduct(page, counter.name)
+  await expect(page.getByRole('article').filter({ hasText: found.code })).toContainText('Царапина на рамке')
+  const bars = page.getByRole('region', { name: 'Брак по причинам' })
+  await expect(bars).toContainText('Битый пиксель')
+  await expect(bars).toContainText('Царапина на рамке')
+
+  // Брак сразу после пика тоже принимает несколько причин; повтор того же действия их не удваивает.
+  const next: CountState = await (await tester.request.get('/api/counters/' + counter.id)).json()
+  const unit = randomUUID()
+  expect((await tester.request.post('/api/counters/' + counter.id + '/actions', { data: {
+    id: unit, batchId: next.batch.id, modeVersion: next.batch.modeVersion, kind: 'unit', tappedAt: Date.now(),
+  } })).ok()).toBeTruthy()
+  const live = { id: randomUUID(), batchId: next.batch.id, modeVersion: next.batch.modeVersion, kind: 'defect', itemId: unit, tappedAt: Date.now(),
+    report: { subject: 'Подсветка', detail: 'Не включается', more: [{ subject: 'Кнопки', detail: 'Залипает питание' }, { subject: 'Корпус', detail: 'Царапина на рамке' }] } }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const saved = await tester.request.post('/api/counters/' + counter.id + '/actions', { data: live })
+    expect(saved.ok(), await saved.text()).toBeTruthy()
+  }
+  const reports: Summary = await (await tester.request.get('/api/summary?detail=defects&counter=' + counter.id)).json()
+  expect(reports.defectReports.find(item => item.subject === 'Подсветка')?.moreReasons).toEqual(live.report.more)
+
+  // Частые дефекты набираются «+»: несколько причин без ввода текста, запись — по «Подтвердить».
+  const testerPage = await tester.newPage()
+  await testerPage.goto('/')
+  await pickCounter(testerPage, counter.id)
+  await testerPage.getByRole('button', { name: '1 штука' }).click()
+  await testerPage.getByRole('button', { name: 'Брак', exact: true }).click()
+  const quick = testerPage.getByRole('dialog')
+  const chip = (text: string) => quick.locator('.defect-suggestion').filter({ hasText: text })
+  await chip('Царапина на рамке').getByRole('button', { name: 'Добавить ещё причину' }).click()
+  await chip('Битый пиксель').getByRole('button').first().click()
+  await expect(quick).toBeVisible()
+  await expect(quick.getByLabel('Выбранные причины')).toContainText('Битый пиксель')
+  await quick.getByRole('button', { name: 'Подтвердить' }).click()
+  await expect(testerPage.locator('.recent-defect')).toBeVisible()
+  const quickReports: Summary = await (await tester.request.get('/api/summary?detail=defects&counter=' + counter.id)).json()
+  expect(quickReports.defectReports.map(item => [item.subject, item.moreReasons.map(reason => reason.subject)]))
+    .toContainEqual(['Корпус', ['Матрица']])
+  await Promise.all([admin.close(), tester.close(), viewer.close()])
+})
+
+test('«Назад» Telegram и свайп от левого края возвращают на шаг назад, окно закрывается первым', async ({ page }) => {
+  await page.route('https://telegram.org/**', route => route.abort())
+  await page.addInitScript(initData => {
+    const back = { visible: false, click: () => {},
+      show() { back.visible = true }, hide() { back.visible = false }, onClick(handler: () => void) { back.click = handler } }
+    window.Telegram = { WebApp: { initData, ready() {}, expand() {}, isVersionAtLeast: () => true, BackButton: back } }
+    Object.assign(window, { telegramBack: back })
+  }, telegram(900100))
+  await page.goto('/')
+  type Back = { visible: boolean; click: () => void }
+  const backShown = () => page.evaluate(() => (window as unknown as { telegramBack: Back }).telegramBack.visible)
+  const pressBack = () => page.evaluate(() => (window as unknown as { telegramBack: Back }).telegramBack.click())
+  const swipe = (from: number, to: number) => page.evaluate(([from, to]) => {
+    const touch = (x: number) => new Touch({ identifier: 1, target: document.body, clientX: x, clientY: 400 })
+    const fire = (type: string, x: number) => document.dispatchEvent(new TouchEvent(type, {
+      bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [touch(x)], changedTouches: [touch(x)],
+    }))
+    fire('touchstart', from)
+    for (let x = from + 20; x <= to; x += 20) fire('touchmove', x)
+    fire('touchend', to)
+  }, [from, to])
+  const reports = page.getByRole('heading', { name: 'Отчёты', exact: true })
+
+  await page.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'Отчёты' }).click()
+  await expect(reports).toBeVisible()
+  expect(await backShown()).toBe(false)
+
+  await page.getByRole('button', { name: 'Смены', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Смены', exact: true })).toBeVisible()
+  await expect.poll(backShown).toBe(true)
+  await pressBack()
+  await expect(reports).toBeVisible()
+  await expect.poll(backShown).toBe(false)
+
+  // Свайп с середины экрана — обычная прокрутка, не «Назад».
+  await page.getByRole('button', { name: 'Брак', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Брак', exact: true })).toBeVisible()
+  await swipe(150, 330)
+  await expect(page.getByRole('heading', { name: 'Брак', exact: true })).toBeVisible()
+
+  // Открытое окно закрывается раньше, чем уходит экран под ним.
+  await page.getByRole('button', { name: 'Фильтр', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Фильтры' })).toBeVisible()
+  await pressBack()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Брак', exact: true })).toBeVisible()
+  await swipe(4, 140)
+  await expect(reports).toBeVisible()
+  await expect.poll(backShown).toBe(false)
+
+  // Вложенный раздел настроек команды.
+  await page.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'Команда' }).click()
+  await page.getByRole('tab', { name: 'Настройки цеха' }).click()
+  expect(await backShown()).toBe(false)
+  await page.getByRole('button', { name: /Позиции цеха/ }).click()
+  await expect(page.getByRole('button', { name: 'Настройки цеха', exact: true })).toBeVisible()
+  await swipe(4, 140)
+  await expect(page.getByRole('button', { name: /Позиции цеха/ })).toBeVisible()
+  await expect.poll(backShown).toBe(false)
 })

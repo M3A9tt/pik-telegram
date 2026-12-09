@@ -5,10 +5,11 @@ import { ArrowDown, ArrowLeft, ArrowUp, ChevronRight, Clipboard, Clock, MapPin, 
 import { DefectExplorer, noDefectFilters, type DefectFilters, type DefectPeriod } from './defect-report'
 import { RatioBar, ReportBadge, type ReportKind } from './art'
 import { ApiError, api, message } from '../lib/client'
-import { manager, repairStatuses, counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type DefectTicket, type DuplicateItem, type Counter, type JoinRequest, type Member, type Role, type ShiftSchedule, type ShiftState, type Summary } from '../lib/types'
+import { manager, repairStatuses, counterModes, roles, type Batch, type BatchClosure, type CounterMode, type CountEdit, type CountState, type DefectDetails, type DefectReport, type PieceDefect, type DefectTicket, type DuplicateItem, type Counter, type JoinRequest, type Member, type Role, type ShiftSchedule, type ShiftState, type Summary } from '../lib/types'
 
-import { cleanDefect, CorrectionReason, defectEntered, DefectGroupsFields, DefectPicker, useDefectGroups } from './defect-entry'
+import { cleanDefect, CorrectionReason, DefectGroupsFields, PieceDefectFields, useDefectGroups, usePieceDefect } from './defect-entry'
 import { Dialog } from './dialog'
+import { useBack } from '../lib/back'
 import { ItemSearch, RepairEditor } from './operations'
 import { lastSerialDigits, SerialInput } from './serial'
 import { BarcodeScanner, scannedSerial } from './scanner'
@@ -16,7 +17,7 @@ import { SerialRegister } from './serial-register'
 import { Pallets } from './pallets'
 import { CountHistory, ShiftHistory, ShiftScheduleForm } from './shifts'
 import { useZones, workZones, ZonesAdmin } from './zones'
-import { StationsAdmin } from './stations-admin'
+import { StationEntries, StationsAdmin } from './stations-admin'
 import { Select } from './select'
 
 type Person = Pick<Member, 'id' | 'name' | 'job'>
@@ -74,9 +75,9 @@ function defectDetails(fields: FormData): DefectDetails {
   return { subject: String(fields.get('subject') ?? '').trim(), detail: String(fields.get('detail') ?? '').trim() }
 }
 
-export function DefectEditor({ counter, sets, serial, onClose, onSave }: { counter: string; sets: boolean; serial?: string; onClose: () => void; onSave: (report: DefectDetails, scannedSerial?: string) => void }) {
+export function DefectEditor({ counter, sets, serial, onClose, onSave }: { counter: string; sets: boolean; serial?: string; onClose: () => void; onSave: (report: PieceDefect, scannedSerial?: string) => void }) {
   const form = useSubmit()
-  const [defect, setDefect] = useState({ subject: '', detail: '' })
+  const defect = usePieceDefect()
   const formRef = useRef<HTMLFormElement>(null)
   const scanned = () => String(formRef.current ? new FormData(formRef.current).get('serial') ?? '' : '').trim() || undefined
   return <Dialog title="Отметить брак?" onClose={onClose}>
@@ -84,16 +85,17 @@ export function DefectEditor({ counter, sets, serial, onClose, onSave }: { count
     <form className="form" ref={formRef} onSubmit={event => {
       const fields = new FormData(event.currentTarget)
       void form.run(event, async () => {
-        if (!defectEntered(defect)) return
-        onSave(cleanDefect(defect), String(fields.get('serial') ?? '').trim() || undefined)
+        if (!defect.report) return
+        onSave(defect.report, String(fields.get('serial') ?? '').trim() || undefined)
       })
     }}>
-      <DefectPicker counter={counter} value={defect} onChange={setDefect} onQuick={item => onSave(cleanDefect(item), scanned())} />
+      {/* Частый дефект пишется одним нажатием, пока причины не набирают «+» или «Ещё причина». */}
+      <PieceDefectFields counter={counter} entry={defect} onQuick={defect.more.rows.length ? undefined : item => onSave(cleanDefect(item), scanned())} />
       <SerialInput initial={serial} readOnly={Boolean(serial)} />
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <div className="dialog-actions">
         <button type="button" className="secondary" onClick={onClose}>Отмена</button>
-        <button className="primary" disabled={form.busy || !defectEntered(defect)}>Подтвердить</button>
+        <button className="primary" disabled={form.busy || !defect.ready}>Подтвердить</button>
       </div>
     </form>
   </Dialog>
@@ -400,6 +402,7 @@ function DefectCard({ item, onEdit, onUp, onDown, moving }: {
       <strong className="defect-number">№ {item.code}</strong>
       <b>{item.subject || 'Предмет брака не указан'}</b>
       {item.detail && <p>{item.detail}</p>}
+      {item.moreReasons.map((reason, index) => <p key={index}><b>{reason.subject}</b> · {reason.detail}</p>)}
       <small>{item.serial ? `Серийный номер · ${item.serial}` : 'Серийный номер не указан'}</small>
       <span className={'defect-status' + (item.status === 'good' ? ' defect-good' : '')}>
         {repairStatuses[item.status]}
@@ -460,6 +463,9 @@ function DefectTicketEditor({ code, user, onClose, onSaved, onRepair }: {
       {form.error && <p className="form-error" role="alert">{form.error}</p>}
       <button className="primary" disabled={form.busy || !ticket.canEdit}>Сохранить запись</button>
     </form>}
+    {!!ticket?.moreReasons.length && <section aria-label="Ещё причины">
+      {ticket.moreReasons.map((reason, index) => <p key={index}>Причина {index + 2} · <b>{reason.subject}</b> · {reason.detail}</p>)}
+    </section>}
     {ticket && !ticket.canEdit && <p>{ticket.serial ? `Серийный номер · ${ticket.serial}` : 'Серийный номер не указан'}</p>}
     {ticket && <RepairEditor ticket={ticket} user={user} onSaved={updated => { setTicket(updated); onRepair(updated) }} />}
     {!!ticket?.history.length && <details className="defect-history">
@@ -481,11 +487,12 @@ function DefectTicketEditor({ code, user, onClose, onSaved, onRepair }: {
 const reportTitles: Record<string, string> = {
   count: 'Партии', 'batch-total': 'Партии', shift: 'Смены', defects: 'Брак', corrections: 'Правки подсчёта', items: 'Поиск изделия',
 }
-type MenuTarget = 'count' | 'shift' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallets'
+type MenuTarget = 'count' | 'shift' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallets' | 'stations'
 const reportGroups: { title: string; items: { view: MenuTarget; icon: ReportKind; title: string; text?: string }[] }[] = [
   { title: 'Выпуск', items: [
     { view: 'count', icon: 'batches', title: 'Партии', text: 'открытые, закрытые, итоги' },
     { view: 'shift', icon: 'shifts', title: 'Смены', text: 'кто, сколько и сколько часов' },
+    { view: 'stations', icon: 'stations', title: 'Записи станций', text: 'почасовой ввод с ПК постов' },
   ] },
   { title: 'Брак', items: [{ view: 'defects', icon: 'defects', title: 'Брак', text: 'фильтры и разбивка по причинам' }] },
   { title: 'История учёта', items: [
@@ -496,13 +503,13 @@ const reportGroups: { title: string; items: { view: MenuTarget; icon: ReportKind
 ]
 
 /** «Отчёты»: один список вместо ленты кнопок; поиск изделия — строкой сверху. */
-function ReportsMenu({ onOpen }: { onOpen: (view: MenuTarget) => void }) {
+function ReportsMenu({ onOpen, stations }: { onOpen: (view: MenuTarget) => void; stations: boolean }) {
   return <section className="reports">
     <h1>Отчёты</h1>
     <button type="button" className="reports-search" aria-label="Поиск изделия" onClick={() => onOpen('items')}><ReportBadge kind="search" size={28} />Изделие, серийник или номер брака</button>
     {reportGroups.map(group => <div key={group.title} className="reports-group">
       <h2>{group.title}</h2>
-      <div className="card reports-list">{group.items.map(item => <button type="button" key={item.view} className="reports-row" aria-label={item.title} onClick={() => onOpen(item.view)}>
+      <div className="card reports-list">{group.items.filter(item => stations || item.view !== 'stations').map(item => <button type="button" key={item.view} className="reports-row" aria-label={item.title} onClick={() => onOpen(item.view)}>
         <ReportBadge kind={item.icon} /><span><b>{item.title}</b>{item.text && <small>{item.text}</small>}</span><ChevronRight size={18} aria-hidden="true" />
       </button>)}</div>
     </div>)}
@@ -521,9 +528,10 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [pendingSwap, setPendingSwap] = useState(false)
   const [swapError, setSwapError] = useState('')
   const [revision, setRevision] = useState(0)
-  type SummaryView = 'menu' | 'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallets' | 'pallet-create' | 'pallet-grey'
+  type SummaryView = 'menu' | 'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallets' | 'pallet-create' | 'pallet-grey' | 'stations'
   const [view, setViewState] = useState<SummaryView>(initialView)
   const setView = (next: SummaryView) => { setViewState(next); window.scrollTo({ top: 0 }) }
+  useBack(view !== 'menu' && (() => { setView('menu'); setOffset(0); setMovingDefects(false) }))
   const [defectFilters, setDefectFilters] = useState<DefectFilters>({ ...noDefectFilters, people: initialDefectPeople ?? [],
     products: initialCounter ? [initialCounter] : [] })
   const [defectPeriod, setDefectPeriod] = useState<DefectPeriod>(initialDefectPeople?.length ? 'today' : 'week')
@@ -542,7 +550,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   const [error, setError] = useState('')
   useEffect(() => { void api<Person[]>('members').then(setPeople).catch(() => {}) }, [])
   useEffect(() => {
-    if (view === 'menu' || view==='items' || view === 'serials' || view === 'pallets' || view === 'pallet-create' || view === 'pallet-grey') return
+    if (view === 'menu' || view==='items' || view === 'serials' || view === 'pallets' || view === 'pallet-create' || view === 'pallet-grey' || view === 'stations') return
     let active = true
     // Один запрос за раз: на медленной связи ответ может идти дольше интервала, и запросы копились бы в очередь.
     let loading = false
@@ -644,7 +652,8 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
 
   const back = <button type="button" className="link-button report-back" aria-label="Назад к отчётам" onClick={() => { setView('menu'); setOffset(0); setMovingDefects(false) }}>
     <ArrowLeft size={17} /> Отчёты</button>
-  if (view === 'menu') return <ReportsMenu onOpen={next => { setOffset(0); setView(next) }} />
+  if (view === 'stations') return <StationEntries onBack={() => setView('menu')} />
+  if (view === 'menu') return <ReportsMenu stations={manager(user.role)} onOpen={next => { setOffset(0); setView(next) }} />
 
   return <section>
     {back}
@@ -791,6 +800,7 @@ export function Team({ user, onOpenProfile, onRequests }: {
   const [view, setViewState] = useState<TeamView>(lastTeamView)
   const setView = (next: TeamView) => { lastTeamView = next; setViewState(next); window.scrollTo({ top: 0 }) }
   const access = user.role === 'admin'
+  useBack(view !== 'people' && view !== 'settings' && (() => setView('settings')))
   useEffect(() => {
     void api<Member[]>('members').then(setMembers).catch(problem => setError(message(problem)))
     void api<ShiftState>('shift').then(state => setSchedule(state.schedule)).catch(() => {})
