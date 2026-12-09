@@ -161,6 +161,8 @@ export type WorkshopReport = {
   people: (WorkshopTotals & { id: string; name: string; job: string; manual?: number; tapped?: number
     /** Что именно сделал: по счётчикам. */
     items?: { id: string; good: number; defects: number; setsGood: number; setsDefects: number }[] })[]
+  /** Кто сделал каждое изделие (по счётчикам), вместе с людьми станции без Telegram. station — внесено со станции поста. */
+  makers?: { counterId: string; name: string; number: number | null; station: boolean; good: number; defects: number }[]
   /** Нажатия и внесённое вручную по часам МСК (24 значения). */
   hourly?: number[]; hourlyManual?: number[]
   /** Сколько за период нажато и сколько внесено готовым подсчётом. */

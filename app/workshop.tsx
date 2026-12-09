@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { BellRing, ChevronDown, Send } from 'lucide-react'
 import { api, message } from '../lib/client'
 import { nudgeAnswers, nudgeTexts, type Counter, type Nudge, type NudgeKind, type ProfileView, type WorkshopReport, type WorkshopTotals, type Zone, type ZoneStats } from '../lib/types'
-import { DefectChip } from './art'
+import { DefectChip, StationMark } from './art'
 import { useZones, workZones, ZoneCode, zoneVerb } from './zones'
 import { Attendance, type AttendanceRow } from './attendance'
 import { RollCallPanel } from './roll-call'
@@ -321,6 +321,15 @@ function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpen
   </li>
 }
 
+/** Кто сделал изделие: фамилия и сколько годных. В свёрнутой позиции — первые трое, остальные по нажатию на позицию. */
+function Makers({ makers, all }: { makers: NonNullable<Report['makers']>; all: boolean }) {
+  if (!makers.length) return null
+  const shown = all ? makers : makers.slice(0, 3)
+  // Черта стоит слева у каждого; у первого в строке её прячет сдвиг списка за край (так и при переносе строки).
+  return <small className="andon-makers"><span>{shown.map((maker, index) => <span key={maker.name + index}>
+    {maker.station && <StationMark size={15} />}{maker.name} <b>{number(maker.good)}</b></span>)}{shown.length < makers.length && <span>ещё {makers.length - shown.length}</span>}</span></small>
+}
+
 function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, counters, now, live, hourRange, onCall, onCallAll, onOpenPallets }: {
   zone: Zone; stats?: ZoneStats; lamp: ZoneLamp; people: Person[]; repair?: Zone; repairStats?: ZoneStats; report: Report
   counters: Counter[]; now: number; live: boolean; hourRange: [number, number]; onCall?: (person: Person) => void; onCallAll?: (people: Person[]) => void
@@ -354,7 +363,8 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
       {repair && repairStats && repairStats.people > 0 && <span className="andon-repair"><ZoneCode zone={repair} small /> в ремонте {repairStats.people}</span>}
     </div>
     {made.length > 0 && <ul className="andon-items">{made.map(item => <li key={item.id}><span>{item.name}</span>
-      <b>{number(item.good + item.setsGood)}</b>{item.defects + item.setsDefects > 0 ? <DefectChip count={item.defects + item.setsDefects} /> : <span />}</li>)}</ul>}
+      <b>{number(item.good + item.setsGood)}</b>{item.defects + item.setsDefects > 0 ? <DefectChip count={item.defects + item.setsDefects} /> : <span />}
+      <Makers makers={(report.makers ?? []).filter(maker => maker.counterId === item.id)} all={open} /></li>)}</ul>}
     {open && <div className="andon-detail">
       {intake && !own.size && <p>Нет счётчиков приёмки: создайте счётчик на позиции «Шлюз».</p>}
       {grey && onOpenPallets && <button type="button" className="secondary" onClick={onOpenPallets}>Собрать палет</button>}

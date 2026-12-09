@@ -2564,6 +2564,11 @@ test('позиции цеха: смена на позиции, переход, �
   const map = masterPage.getByRole('region', { name: 'Цех по позициям' })
   await expect(masterPage.getByRole('region', { name: 'Выпуск за период' })).toContainText('Готово')
   await expect(map.getByRole('article', { name: 'Большой конвейер' })).toContainText('годных')
+  // Под изделием подписано, кто его сделал, даже не раскрывая позицию.
+  await expect(map.getByRole('article', { name: 'Большой конвейер' }).getByRole('listitem').filter({ hasText: 'Панели БК ' + actor }))
+    .toContainText('Оператор позиции 4')
+  // Нажатое на телефоне — без значка станции.
+  await expect(map.getByRole('article', { name: 'Большой конвейер' }).getByRole('img', { name: 'со станции' })).toHaveCount(0)
   await Promise.all([admin.close(), master.close()])
 })
 
