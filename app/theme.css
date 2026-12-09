@@ -790,7 +790,8 @@ nav button[aria-current]:active .nav-icon { background: var(--accent); filter: b
 .team-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 16px; background: var(--surface-2); border: var(--stroke) solid var(--line); border-radius: var(--radius-lg); }
 .team-switch button { min-height: 42px; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--muted); font-weight: 750; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
 .team-switch button[aria-selected="true"] { background: var(--ink); color: var(--accent); }
-.team-switch-badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--danger); color: #fff; font-size: 12px; line-height: 20px; font-weight: 800; }
+.workshop-switch { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; margin-bottom: 12px; }
+.workshop-switch-count { font-size: 13px; opacity: .7; }
 .team-requests { margin-bottom: 18px; padding: 12px; border-radius: var(--radius-lg); background: var(--accent); border: var(--stroke) solid var(--line); }
 .team-requests h2 { margin: 0 0 10px; font-size: 17px; }
 .team-head { margin-top: 4px; }

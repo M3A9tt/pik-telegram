@@ -491,7 +491,13 @@ const filters: { key: Filter; label: string; test: (person: Person) => boolean }
   { key: 'out', label: 'Не на смене', test: person => ['no-shift', 'off', 'absent', 'unknown'].includes(person.state) },
 ]
 
-export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets, canMark = false, me }: {
+type WorkshopView = 'zones' | 'people' | 'settings'
+// Последний открытый раздел: после профиля человека «Назад» возвращает туда же.
+let lastWorkshopView: WorkshopView = 'zones'
+
+export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets, canMark = false, me, settings }: {
+  /** Настройки цеха (только мастеру и админу). */
+  settings?: ReactNode
   counters: Counter[]; onOpenDefects?: (people?: string[]) => void; onOpenProfile?: (id: string) => void; onOpenPallets?: () => void; canMark?: boolean; me?: string
 }) {
   const [counter, setCounter] = useState('')
@@ -504,6 +510,9 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
   const [compose, setCompose] = useState<Compose>()
   const [sentNote, setSentNote] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
+  // Люди и настройки — отдельными разделами: до них не надо листать через все позиции.
+  const [view, setViewState] = useState<WorkshopView>(lastWorkshopView)
+  const setView = (next: WorkshopView) => { lastWorkshopView = next; setViewState(next) }
   const zones = useZones()
   const key = period + ':' + counter
   const data = report?.key === key ? report.data : undefined
@@ -562,17 +571,23 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
     <div className="workshop-title">
       <h1>Цех</h1>{report && <small>обновлено в {time(report.at)}</small>}
     </div>
-    <div className="filters card workshop-filters">
+    <div className="team-switch workshop-switch" role="tablist" aria-label="Раздел цеха">
+      <button role="tab" aria-selected={view === 'zones'} onClick={() => setView('zones')}>Позиции</button>
+      <button role="tab" aria-selected={view === 'people'} onClick={() => setView('people')}>Люди{people.length > 0 && <span className="workshop-switch-count">{people.length}</span>}</button>
+      {settings && <button role="tab" aria-selected={view === 'settings'} onClick={() => setView('settings')}>Настройки</button>}
+    </div>
+    {view !== 'settings' && <div className="filters card workshop-filters">
       <label><span className="sr-only">Период</span><Select value={period} onChange={event => { setError(''); setPeriod(event.target.value) }}>
         <option value="today">Сегодня</option><option value="yesterday">Вчера</option><option value="week">Последние 7 дней</option>
       </Select></label>
       <label><span className="sr-only">Счётчик</span><Select value={counter} onChange={event => { setError(''); setCounter(event.target.value) }}>
         <option value="">Весь цех</option>{counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </Select></label>
-    </div>
+    </div>}
     {error && <p className="form-error" role="alert">{error} <button type="button" className="link-button" onClick={() => setRevision(n => n + 1)}>Повторить</button></p>}
   </>
 
+  if (view === 'settings') return <section className="workshop">{header}{settings}</section>
   if (!data) return <section className="workshop">{header}{!error && <p role="status">Загружаем…</p>}</section>
 
   // ——— Расчёты для табло ———
@@ -667,6 +682,7 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
   return <section className="workshop">
     {header}
 
+    {view === 'zones' && <>
     <section className={'card pulse tone-' + verdict.tone} aria-label="Выпуск за период">
       {/* Полоса-сигнал на всю ширину: цвет — состояние цеха, под ним — почему так. */}
       {verdict.text !== CALM && <div className="pulse-verdict"><Lamp tone={verdict.tone} /><p><b>{verdict.text}</b></p></div>}
@@ -718,8 +734,14 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
       </div>
     </section>}
 
-    <section className="crew" aria-label="Люди">
-      <div className="crew-head"><h2>Люди</h2>{live && <small>на смене {onShift.length}{resting.length ? `, из них на обеде ${resting.length}` : ''}</small>}</div>
+    {(counter || !routeZones.length) && <section className="breakdown" aria-label="По счётчикам">
+      <h2>По счётчикам</h2>
+      <CounterTable counters={data.counters} />
+    </section>}
+    </>}
+
+    {view === 'people' && <section className="crew" aria-label="Люди">
+      {live && <div className="crew-head"><small>на смене {onShift.length}{resting.length ? `, из них на обеде ${resting.length}` : ''}</small></div>}
       {live && canMark && <RollCallPanel />}
       {live && canMark && rows && <Attendance rows={rows} onRows={setRows} />}
       {live && people.length > 0 && <div className="chips" role="group" aria-label="Показать">
@@ -732,13 +754,9 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
       {people.length ? <ul className="card people-list">{shown.map(person => <PersonRow key={person.id} person={person} now={now} onCall={live ? call : undefined}
         items={madeBy(person, counters)} onOpenProfile={canMark ? onOpenProfile : undefined} onOpenDefects={onOpenDefects} />)}</ul>
         : <p className="card empty">{live ? 'Сегодня никто не начинал смену.' : 'За период никто не считал.'}</p>}
-    </section>
-
-    {(counter || !routeZones.length) && <section className="breakdown" aria-label="По счётчикам">
-      <h2>По счётчикам</h2>
-      <CounterTable counters={data.counters} />
+      {canMark && <details className="card workshop-counting"><summary>Как считали: нажатиями или вручную</summary><Counting report={data} /></details>}
     </section>}
-    {canMark && <details className="card workshop-counting"><summary>Как считали: нажатиями или вручную</summary><Counting report={data} /></details>}
+
 
     {compose && <ComposeDialog compose={compose} onClose={() => setCompose(undefined)} onSent={(nudges, sent) => {
       setSentNote(sent ? `Позвали: ${compose.names.join(', ')}. Ответ появится в строке человека.`
