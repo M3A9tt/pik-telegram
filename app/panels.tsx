@@ -9,6 +9,7 @@ import { manager, repairStatuses, counterModes, roles, type Batch, type BatchClo
 
 import { cleanDefect, CorrectionReason, DefectGroupsFields, PieceDefectFields, useDefectGroups, usePieceDefect } from './defect-entry'
 import { Dialog } from './dialog'
+import { useBack } from '../lib/back'
 import { ItemSearch, RepairEditor } from './operations'
 import { lastSerialDigits, SerialInput } from './serial'
 import { BarcodeScanner, scannedSerial } from './scanner'
@@ -529,6 +530,7 @@ export function SummaryPanel({ user, counters, canAdjust, canEdit, initialCounte
   type SummaryView = 'menu' | 'count' | 'shift' | 'batch-total' | 'defects' | 'corrections' | 'items' | 'serials' | 'pallets' | 'pallet-create' | 'pallet-grey'
   const [view, setViewState] = useState<SummaryView>(initialView)
   const setView = (next: SummaryView) => { setViewState(next); window.scrollTo({ top: 0 }) }
+  useBack(view !== 'menu' && (() => { setView('menu'); setOffset(0); setMovingDefects(false) }))
   const [defectFilters, setDefectFilters] = useState<DefectFilters>({ ...noDefectFilters, people: initialDefectPeople ?? [],
     products: initialCounter ? [initialCounter] : [] })
   const [defectPeriod, setDefectPeriod] = useState<DefectPeriod>(initialDefectPeople?.length ? 'today' : 'week')
@@ -796,6 +798,7 @@ export function Team({ user, onOpenProfile, onRequests }: {
   const [view, setViewState] = useState<TeamView>(lastTeamView)
   const setView = (next: TeamView) => { lastTeamView = next; setViewState(next); window.scrollTo({ top: 0 }) }
   const access = user.role === 'admin'
+  useBack(view !== 'people' && view !== 'settings' && (() => setView('settings')))
   useEffect(() => {
     void api<Member[]>('members').then(setMembers).catch(problem => setError(message(problem)))
     void api<ShiftState>('shift').then(state => setSchedule(state.schedule)).catch(() => {})
