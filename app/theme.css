@@ -972,12 +972,6 @@ label .select-trigger { margin-top: 2px; }
 .person-head { grid-column: 1 / 4; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; min-height: 48px; }
 .person-day { grid-column: 1 / -1; padding: 0 0 6px 20px; }
 .person-day-note { margin: 0; font-size: 13.5px; }
-.day-bar { position: relative; display: block; height: 10px; border-radius: 99px; background: var(--ink); overflow: hidden; }
-.day-break { position: absolute; top: 0; bottom: 0; background: var(--accent); }
-.person-day-line small { display: flex; justify-content: space-between; margin-top: 3px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
-.person-day-items { list-style: none; margin: 8px 0 0; padding: 0; }
-.person-day-items li { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: baseline; padding: 2px 0; font-size: 14px; }
-.person-day-items small { color: var(--defect-strong); font-weight: 700; }
 .person-day-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .workshop-counting > summary { cursor: pointer; padding: 12px; font-weight: 700; min-height: 48px; }
 .defect-split .defect-split-total { font: 800 36px/1 var(--font-display); color: var(--defect-strong); }
@@ -999,7 +993,7 @@ label .select-trigger { margin-top: 2px; }
 
 /* Цех: все цифры одним шрифтом с «Готово» — Unbounded, без моноширинного. */
 .andon-value b, .andon-intake b, .andon-total b, .person-out b, .counter-table-value b { font-family: var(--font-display); font-weight: 700; letter-spacing: -.02em; }
-.andon-items b, .person-day-items b { font: 700 15px/1.1 var(--font-display); font-variant-numeric: tabular-nums; }
+.andon-items b { font: 700 15px/1.1 var(--font-display); font-variant-numeric: tabular-nums; }
 .workshop-title small, .chips button span { font-family: var(--font-sans); }
 .defect-chip { display: inline-flex; align-items: baseline; gap: 4px; padding: 3px 8px; border-radius: 999px; background: var(--defect-fill); box-shadow: inset 0 0 0 1.5px var(--defect-strong); color: var(--defect-strong); font: 700 12px/1.2 var(--font-sans); white-space: nowrap; justify-self: end; }
 .defect-chip b { font: 700 13px/1 var(--font-display); color: var(--defect-strong); }

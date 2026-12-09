@@ -38,7 +38,7 @@ export function Attendance({ rows, onRows: setRows }: { rows: Row[]; onRows: (ro
       const auto = row.present === null && (row.shiftStartedAt || row.rollCallAt)
       return <li key={row.id}>
         <span className="attendance-person"><b>{row.name}</b>
-          <small>{row.shiftStartedAt ? `смена с ${time(row.shiftStartedAt)}${row.zoneCode ? ' · ' + row.zoneCode : ''}${row.taps ? ` · пиков ${row.taps}` : ''}` : 'смену не начал'}</small></span>
+          <small>{row.shiftStartedAt ? `смена с ${time(row.shiftStartedAt)}` : 'смену не начал'}</small></span>
         <span className="attendance-toggle" role="group" aria-label={row.name}>
           <button aria-pressed={row.present === true || Boolean(auto)} className={auto ? 'auto' : ''} onClick={() => void mark(row, true)}>Вышел</button>
           <button aria-pressed={row.present === false} onClick={() => void mark(row, false)}>Нет</button>
