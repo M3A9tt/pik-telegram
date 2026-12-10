@@ -19,7 +19,7 @@ import { profile } from '../../../lib/profiles'
 import { deliverWorkshopReport, receivesWorkshop, remindShiftEnds, telegramSend, validWorkshopScheduler } from '../../../lib/workshop-delivery'
 import { reportZone, workshopReport } from '../../../lib/workshop'
 import { summary } from '../../../lib/summary'
-import { addStationCounter, addStationEntry, claimStationNumber, dayEntries, listStationNumbers, removeStationNumber, saveStationNumber, createStation, importStationNumbers, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, setStationsEnabled, stationBoard, stationPerson, stationsEnabled, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
+import { addStationCounter, addStationEntry, claimStationNumber, hasPin, linkStationNumber, requirePin, resetPin, dayEntries, listStationNumbers, removeStationNumber, saveStationNumber, createStation, importStationNumbers, issuePairCode, listStations, pairStation, removeStationEntry, revokeStation, setStationsEnabled, stationBoard, stationPerson, stationsEnabled, stationByToken, stationCookie, stationCookieAge, todayEntries } from '../../../lib/stations'
 import { boardLink, closeBoard, openBoard, publicBoard } from '../../../lib/station-board'
 import { followCounterZone, listZones, moveShift, saveZone } from '../../../lib/zones'
 import { alertDefects } from '../../../lib/defect-alerts'
@@ -36,6 +36,7 @@ export const dynamic = 'force-dynamic'
 const id = z.uuid()
 const text = z.string().trim().min(1).max(80)
 const personName = z.string().trim().min(2).max(80).regex(/\p{L}/u, 'Напишите фамилию.')
+const pin = z.string().regex(/^\d{4}$/, 'Пин — четыре цифры.')
 const pageNumber = z.string().regex(/^[1-9]\d{0,18}$/).refine(value => BigInt(value) <= 9223372036854775807n)
 const label = z.string().trim().max(80)
 const target = z.number().int().min(1).max(1_000_000)
@@ -184,29 +185,39 @@ async function handle(request: NextRequest, context: Context) {
         const input = z.object({
           id, number: z.number().int().min(1).max(9_999_999), counterId: id, hourStart: tapTime,
           good: z.number().int().min(0).max(100_000), defects: z.number().int().min(0).max(100_000),
-          note: z.string().trim().max(200).default(''),
+          note: z.string().trim().max(200).default(''), pin,
         }).refine(value => value.good + value.defects > 0 || value.note !== '', { message: 'Укажите количество или причину.' })
           .parse(await body(request))
+        await requirePin(input.number, input.pin)
         const person = await transaction(client => addStationEntry(client, station, input))
         return json({ ...await stationBoard(database(), station), person: person.name }, 201)
       }
       if (route === 'station/counters' && method === 'POST') {
-        const input = z.object({ number: z.number().int().min(1).max(9_999_999), name: text, zoneId: z.string().min(1).max(60).nullish() }).parse(await body(request))
+        const input = z.object({ number: z.number().int().min(1).max(9_999_999), name: text, zoneId: z.string().min(1).max(60).nullish(), pin }).parse(await body(request))
+        await requirePin(input.number, input.pin)
         const counter = await transaction(client => addStationCounter(client, station, input))
         return json({ ...await stationBoard(database(), station), counter }, 201)
       }
       if (path[1] === 'people' && path.length === 3 && method === 'GET') {
-        const person = await stationPerson(database(), z.coerce.number().int().min(1).max(9_999_999).parse(path[2]))
+        const number = z.coerce.number().int().min(1).max(9_999_999).parse(path[2])
+        const person = await stationPerson(database(), number)
         if (!person) throw new HttpError(404, 'Номер не найден.')
-        return json({ name: person.name })
+        return json({ name: person.name, pin: await hasPin(database(), number) })
       }
       if (route === 'station/people' && method === 'POST') {
-        const input = z.object({ number: z.number().int().min(1).max(9_999_999), name: personName }).parse(await body(request))
+        const input = z.object({ number: z.number().int().min(1).max(9_999_999), name: personName, pin }).parse(await body(request))
         return json(await transaction(client => claimStationNumber(client, input)), 201)
+      }
+      // Пин проверяется сразу после ввода, чтобы человек узнал об ошибке до записи. Пина ещё нет — введённый становится пином.
+      if (route === 'station/pin' && method === 'POST') {
+        const input = z.object({ number: z.number().int().min(1).max(9_999_999), pin }).parse(await body(request))
+        if (!await stationPerson(database(), input.number)) throw new HttpError(404, 'Номер не найден.')
+        return json(await requirePin(input.number, input.pin, true))
       }
       if (path[1] === 'entries' && path.length === 3 && method === 'DELETE') {
         const entry = id.parse(path[2])
-        const number = z.coerce.number().int().min(1).max(9_999_999).parse(request.nextUrl.searchParams.get('number'))
+        const { number, pin: code } = z.object({ number: z.number().int().min(1).max(9_999_999), pin }).parse(await body(request))
+        await requirePin(number, code)
         await transaction(client => removeStationEntry(client, station, entry, number))
         return json(await stationBoard(database(), station))
       }
@@ -817,6 +828,19 @@ async function handle(request: NextRequest, context: Context) {
 
     if (path[0] === 'stations' && method !== 'GET' && !await stationsEnabled(db)) {
       throw new HttpError(403, 'Станции постов выключены. Включить их может владелец.')
+    }
+
+    // Сотрудник сам связывает номер станции со своим Telegram: номер и пин, заданный на станции.
+    if (route === 'stations/link' && method === 'POST') {
+      const input = z.object({ number: z.number().int().min(1).max(9_999_999), pin }).parse(await body(request))
+      await requirePin(input.number, input.pin)
+      return json(await transaction(async client => linkStationNumber(client, await member(client, identity.id, true), input.number)))
+    }
+
+    if (path[0] === 'stations' && path[1] === 'pins' && path.length === 3 && method === 'DELETE') {
+      const number = z.coerce.number().int().min(1).max(9_999_999).parse(path[2])
+      await transaction(async client => { allow(await member(client, identity.id, true), 'access'); await resetPin(client, number) })
+      return json(await listStationNumbers(db))
     }
 
     if (route === 'stations/board' && method === 'GET') {

@@ -20,10 +20,13 @@ async function giveNumber(id: string, number: number) {
   await db.end()
 }
 
-function telegram(id: number) {
+const pin = '4321'
+
+function telegram(id: number, invite?: string) {
   const values = new URLSearchParams({
     auth_date: String(Math.floor(Date.now() / 1000)),
     user: JSON.stringify({ id, first_name: 'Тест' }),
+    ...(invite && { start_param: invite }),
   })
   values.sort()
   const secret = createHmac('sha256', 'WebAppData').update(token).digest()
@@ -63,10 +66,16 @@ test('станция поста: привязка по коду, почасов�
   const members = await (await request.get('/api/members')).json()
   const admin = members.find((person: { id: string }) => person.id === '900100')
   expect(admin.station_number).toBe(1099)
+  const pins = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  await pins.query('DELETE FROM station_pins WHERE number=1099')
+  await pins.end()
   await page.getByLabel('Ваш номер').fill('9999999')
   await expect(page.getByText('Номер 9999999 здесь впервые')).toBeVisible()
   await page.getByLabel('Ваш номер').fill(String(admin.station_number))
   await expect(page.getByRole('button', { name: 'Не я' })).toBeVisible()
+  // Пина у номера ещё нет: первый ввод задаёт его, дальше номер работает только с ним.
+  await page.getByLabel('Придумайте пин').fill(pin)
+  await expect(page.getByLabel('Пин', { exact: true })).toBeDisabled()
   await page.getByRole('radio', { name: counterName }).click()
   await page.getByLabel('Годных').fill('120')
   await page.getByLabel('Брак').fill('2')
@@ -78,6 +87,13 @@ test('станция поста: привязка по коду, почасов�
   await expect(recent).toContainText('стоял пресс 40 мин')
   // Номер помнится: следующая запись без повторного ввода номера.
   await expect(page.getByLabel('Ваш номер')).toHaveValue(String(admin.station_number))
+  // «Не я»: следующему нужен свой пин, чужой номер с неверным пином не пускает.
+  await page.getByRole('button', { name: 'Не я' }).click()
+  await page.getByLabel('Ваш номер').fill(String(admin.station_number))
+  await page.getByLabel('Пин', { exact: true }).fill('0000')
+  await expect(page.locator('.station-error')).toContainText('Пин не подошёл')
+  await page.getByLabel('Пин', { exact: true }).fill(pin)
+  await expect(page.getByLabel('Пин', { exact: true })).toBeDisabled()
 
   await page.getByRole('tab', { name: 'Таблица за сегодня' }).click()
   const table = page.getByRole('region', { name: 'Таблица' })
@@ -100,9 +116,9 @@ test('станция поста: привязка по коду, почасов�
   await expect(page.getByRole('radio', { name: fresh })).toHaveAttribute('aria-checked', 'true')
   // Станция видит только счётчики своей позиции, значит новый лёг в «blanks».
   expect((await (await station.request.get('/api/station')).json()).counters.some((item: { name: string }) => item.name === fresh)).toBeTruthy()
-  expect((await station.request.post('/api/station/counters', { data: { number: admin.station_number, name: fresh.toUpperCase() } })).status()).toBe(409)
-  expect((await station.request.post('/api/station/counters', { data: { number: 9999999, name: 'Чужой' } })).status()).toBe(400)
-  expect((await browser.newContext().then(other => other.request.post('/api/station/counters', { data: { number: admin.station_number, name: 'Без станции' } }))).status()).toBe(401)
+  expect((await station.request.post('/api/station/counters', { data: { number: admin.station_number, pin, name: fresh.toUpperCase() } })).status()).toBe(409)
+  expect((await station.request.post('/api/station/counters', { data: { number: 9999999, pin, name: 'Чужой' } })).status()).toBe(400)
+  expect((await browser.newContext().then(other => other.request.post('/api/station/counters', { data: { number: admin.station_number, pin, name: 'Без станции' } }))).status()).toBe(401)
 
   // Станция «весь цех» спрашивает место сотрудника.
   const wide = await (await request.post('/api/stations', { data: { name: 'ПК мастера', zoneId: null } })).json()
@@ -111,6 +127,8 @@ test('станция поста: привязка по коду, почасов�
   await widePage.goto(`/station?code=${wideCode}`)
   await widePage.getByLabel('Ваш номер').fill(String(admin.station_number))
   await expect(widePage.getByRole('button', { name: 'Не я' })).toBeVisible()
+  await widePage.getByLabel('Пин', { exact: true }).fill(pin)
+  await expect(widePage.getByLabel('Пин', { exact: true })).toBeDisabled()
   await widePage.getByRole('button', { name: '+ Новый счётчик' }).click()
   await widePage.getByLabel('Название нового счётчика').fill(`${fresh} БК`)
   await widePage.getByRole('button', { name: 'Создать' }).click()
@@ -127,11 +145,12 @@ test('станция поста: привязка по коду, почасов�
   expect((await browser.newContext().then(other => other.request.post('/api/station/pair', { data: { code: pairing.code } }))).status()).toBe(400)
   const board = await (await station.request.get('/api/station')).json()
   const future = await station.request.post('/api/station/entries', {
-    data: { id: randomUUID(), number: admin.station_number, counterId: board.counters.find((item: { name: string; id: string }) => item.name === counterName).id, hourStart: Date.now() + 3 * 60 * 60 * 1000, good: 5, defects: 0, note: '' },
+    data: { id: randomUUID(), number: admin.station_number, counterId: board.counters.find((item: { name: string; id: string }) => item.name === counterName).id, hourStart: Date.now() + 3 * 60 * 60 * 1000, good: 5, defects: 0, note: '', pin },
   })
   expect(future.status()).toBe(400)
 
-  await page.getByLabel('Ваш номер').fill(String(admin.station_number))
+  // Номер и пин ещё помнятся: удалить свою запись можно без повторного ввода.
+  await expect(page.getByLabel('Ваш номер')).toHaveValue(String(admin.station_number))
   await recent.getByRole('button', { name: 'Удалить' }).click()
   await expect(recent).not.toContainText('120 шт.')
 
@@ -159,8 +178,9 @@ test('таблица станций по ссылке: открывает адм
   const members = await (await request.get('/api/members')).json()
   const admin = members.find((person: { id: string }) => person.id === '900100')
   const counter = (await (await station.request.get('/api/station')).json()).counters.find((item: { name: string }) => item.name === counterName)
+  expect((await station.request.post('/api/station/pin', { data: { number: admin.station_number, pin } })).ok()).toBeTruthy()
   const saved = await station.request.post('/api/station/entries', {
-    data: { id: randomUUID(), number: admin.station_number, counterId: counter.id, hourStart: Date.now(), good: 64, defects: 3, note: 'меняли оснастку' },
+    data: { id: randomUUID(), number: admin.station_number, pin, counterId: counter.id, hourStart: Date.now(), good: 64, defects: 3, note: 'меняли оснастку' },
   })
   expect(saved.status(), await saved.text()).toBe(201)
 
@@ -282,15 +302,17 @@ test('номера с обедов: чат обедов как есть, све�
   const code = (await (await request.post(`/api/stations/${stationId}/code`, { data: {} })).json()).code
   const station = await browser.newContext()
   expect((await station.request.post('/api/station/pair', { data: { code } })).ok()).toBeTruthy()
-  expect(await (await station.request.get('/api/station/people/4244')).json()).toEqual({ name: 'Отсутствующий' })
-  expect(await (await station.request.get('/api/station/people/4242')).json()).toEqual({ name: 'Номеркин Олег' })
+  expect(await (await station.request.get('/api/station/people/4244')).json()).toEqual({ name: 'Отсутствующий', pin: false })
+  expect(await (await station.request.get('/api/station/people/4242')).json()).toEqual({ name: 'Номеркин Олег', pin: false })
+  expect(await (await station.request.post('/api/station/pin', { data: { number: 4244, pin } })).json()).toEqual({ set: true })
+  expect(await (await station.request.post('/api/station/pin', { data: { number: 4242, pin: '2222' } })).json()).toEqual({ set: true })
   const counterName = `Обеденный ${randomUUID().slice(0, 6)}`
-  const made = await station.request.post('/api/station/counters', { data: { number: 4244, name: counterName } })
+  const made = await station.request.post('/api/station/counters', { data: { number: 4244, pin, name: counterName } })
   expect(made.status(), await made.text()).toBe(201)
   const counterId = (await made.json()).counter.id
   const entryId = randomUUID()
   const entry = await station.request.post('/api/station/entries', { data: {
-    id: entryId, number: 4244, counterId, hourStart: Date.now() - 3_600_000, good: 7, defects: 0, note: '' } })
+    id: entryId, number: 4244, pin, counterId, hourStart: Date.now() - 3_600_000, good: 7, defects: 0, note: '' } })
   expect(entry.status(), await entry.text()).toBe(201)
   expect((await entry.json()).entries.find((item: { id: string }) => item.id === entryId))
     .toMatchObject({ memberName: 'Отсутствующий', memberNumber: 4244 })
@@ -299,8 +321,9 @@ test('номера с обедов: чат обедов как есть, све�
   const shop = await (await request.get(`/api/summary/workshop?from=${encodeURIComponent(dayFrom)}&to=${encodeURIComponent(dayTo)}`)).json()
   expect(shop.makers.filter((item: { counterId: string }) => item.counterId === counterId))
     .toEqual([{ counterId, name: 'Отсутствующий', number: 4244, station: true, good: 7, defects: 0 }])
-  expect((await station.request.delete(`/api/station/entries/${entryId}?number=4242`)).status()).toBe(409)
-  expect((await station.request.delete(`/api/station/entries/${entryId}?number=4244`)).ok()).toBeTruthy()
+  expect((await station.request.delete(`/api/station/entries/${entryId}`, { data: { number: 4242, pin: '2222' } })).status()).toBe(409)
+  expect((await station.request.delete(`/api/station/entries/${entryId}`, { data: { number: 4244, pin: '2222' } })).status()).toBe(403)
+  expect((await station.request.delete(`/api/station/entries/${entryId}`, { data: { number: 4244, pin } })).ok()).toBeTruthy()
   await station.close()
 
   // Зашёл под именем из Telegram без фамилии: администратор выбирает его вручную у строки обедов.
@@ -352,6 +375,7 @@ test('номер с обедов на станции: первый ввод за
   await page.getByLabel('Брак').press('Enter')
   await expect(page.getByText('Номер ещё не знаком станции: впишите фамилию')).toBeVisible()
   await page.getByLabel(/Номер 1077 здесь впервые/).fill('Первовводов Иван')
+  await page.getByLabel('Придумайте пин').fill(pin)
   await page.getByRole('button', { name: 'Запомнить' }).click()
   await expect(page.getByText('Первовводов Иван', { exact: true })).toBeVisible()
   await page.getByLabel('Годных').fill('5')
@@ -369,7 +393,7 @@ test('номер с обедов на станции: первый ввод за
     entry.counterName === counterName && entry.memberName === 'Первовводов Иван')).toBeTruthy()
   expect((await request.get(`/api/stations/entries?day=${entries.today}`)).ok()).toBeTruthy()
   // Занятый номер так не перезаписать.
-  expect((await station.request.post('/api/station/people', { data: { number: 1077, name: 'Чужой Человек' } })).status()).toBe(409)
+  expect((await station.request.post('/api/station/people', { data: { number: 1077, name: 'Чужой Человек', pin: '0000' } })).status()).toBe(409)
 
   // Администратор видит номер, правит фамилию, добавляет и удаляет номера.
   let list = await (await request.get('/api/stations/people')).json()
@@ -377,6 +401,40 @@ test('номер с обедов на станции: первый ввод за
   list = await (await request.post('/api/stations/people', { data: { number: 1077, name: 'Первовводов Иван Петрович' } })).json()
   expect(list.find((item: { number: number }) => item.number === 1077)).toMatchObject({ name: 'Первовводов Иван Петрович', source: 'admin' })
   expect((await station.request.get('/api/station/people/1077')).ok()).toBeTruthy()
+
+  // Пин не перебрать: пять ошибок закрывают номер, верный пин тоже не пускает до сброса.
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    expect((await station.request.post('/api/station/pin', { data: { number: 1077, pin: '0000' } })).status()).toBe(attempt < 5 ? 403 : 429)
+  }
+  expect((await station.request.post('/api/station/pin', { data: { number: 1077, pin } })).status()).toBe(429)
+  // Забыл пин — администратор сбрасывает, и человек задаёт новый на станции.
+  expect(list.find((item: { number: number }) => item.number === 1077).pin).toBe(true)
+  list = await (await request.delete('/api/stations/pins/1077', { data: {} })).json()
+  expect(list.find((item: { number: number }) => item.number === 1077).pin).toBe(false)
+  expect(await (await station.request.post('/api/station/pin', { data: { number: 1077, pin: '5555' } })).json()).toEqual({ set: true })
+
+  // В мини-приложении номер и пин один раз связывают записи станции с Telegram.
+  const worker = await browser.newContext()
+  const { url } = await (await request.post('/api/invites', { data: { role: 'operator' } })).json()
+  expect((await worker.request.post('/api/auth', { data: { initData: telegram(900177, new URL(url).searchParams.get('startapp')!) } })).ok()).toBeTruthy()
+  expect((await worker.request.post('/api/join', { data: { name: 'Ваня', job: 'Смена 1' } })).ok()).toBeTruthy()
+  expect((await worker.request.post('/api/stations/link', { data: { number: 1077, pin } })).status()).toBe(403)
+  const linkPage = await worker.newPage()
+  await linkPage.goto('/')
+  await linkPage.getByRole('button', { name: 'Открыть мой профиль' }).click()
+  await linkPage.getByRole('button', { name: 'Связать номер станции' }).click()
+  await linkPage.getByLabel('Номер', { exact: true }).fill('1077')
+  await linkPage.getByLabel('Пин', { exact: true }).fill('5555')
+  await linkPage.getByRole('button', { name: 'Связать', exact: true }).click()
+  await expect(linkPage.getByText('Ваш номер на станции поста')).toBeVisible()
+  expect((await (await worker.request.get('/api/profiles/900177')).json()).person.stationNumber).toBe(1077)
+  const linked = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  expect((await linked.query(`SELECT count(*)::int AS n FROM station_entries WHERE person_number=1077 AND member_id='900177'`)).rows[0].n).toBe(1)
+  await linked.end()
+  // Чужой уже связанный номер не забрать даже с верным пином.
+  expect((await request.post('/api/stations/link', { data: { number: 1077, pin: '5555' } })).status()).toBe(409)
+  await worker.close()
+
   const removed = await request.delete('/api/stations/people/1077', { data: {} })
   list = await removed.json()
   expect(removed.ok(), JSON.stringify(list)).toBeTruthy()
@@ -389,6 +447,6 @@ test('номер с обедов на станции: первый ввод за
   const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
   await db.query(`INSERT INTO station_people (number, name) VALUES (1098, 'Админов Пётр') ON CONFLICT (number) DO UPDATE SET name=EXCLUDED.name`)
   await db.end()
-  expect(await (await station.request.get('/api/station/people/1098')).json()).toEqual({ name: 'Админов Пётр' })
+  expect(await (await station.request.get('/api/station/people/1098')).json()).toMatchObject({ name: 'Админов Пётр' })
   await station.close()
 })

@@ -141,6 +141,8 @@ export type ProfileView = {
   totals: Pick<Summary, 'good' | 'defects' | 'closed' | 'sets'>
   shift: Shift | null; activity: ProfileActivity[]; more: boolean
   day: ProfileDay; defects: DefectReport[]
+  /** Станции постов включены: в своём профиле можно связать номер станции с Telegram. */
+  stations: boolean
 }
 /** День человека в поясе устройства: сегодня по часам и счётчикам, последние 7 дней и средний прошлый день. */
 export type ProfileDay = {

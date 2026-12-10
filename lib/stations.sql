@@ -79,3 +79,15 @@ ALTER TABLE station_entries ADD COLUMN IF NOT EXISTS person_name text;
 ALTER TABLE station_people ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'chat';
 ALTER TABLE station_people DROP CONSTRAINT IF EXISTS station_people_source_check;
 ALTER TABLE station_people ADD CONSTRAINT station_people_source_check CHECK (source IN ('chat', 'admin', 'station'));
+
+-- 2026-12-09: пин-код к номеру станции. Номер видят все, пин знает только сам человек.
+-- Пин задаётся при первом вводе номера на станции; этим же номером и пином человек один раз
+-- связывает записи станции со своим Telegram в «Пике». Забыл — администратор сбрасывает, пин задаётся заново.
+-- Пять ошибок подряд закрывают номер на 15 минут, чтобы четыре цифры нельзя было перебрать.
+CREATE TABLE IF NOT EXISTS station_pins (
+  number integer PRIMARY KEY CHECK (number > 0),
+  pin_hash text NOT NULL,
+  failures integer NOT NULL DEFAULT 0,
+  locked_until timestamptz,
+  set_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);

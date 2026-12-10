@@ -44,7 +44,10 @@ export default function StationPage() {
   const numberInput = useRef<HTMLInputElement>(null)
   const [tab, setTab] = useState<'entry' | 'table'>('entry')
   const [number, setNumber] = useState('')
-  const [person, setPerson] = useState<{ number: string; name?: string; missing?: boolean }>()
+  const [person, setPerson] = useState<{ number: string; name?: string; missing?: boolean; pin?: boolean }>()
+  const [pin, setPin] = useState('')
+  const [pinFor, setPinFor] = useState('')
+  const pinInput = useRef<HTMLInputElement>(null)
   const [adding, setAdding] = useState(false)
   const [surname, setSurname] = useState('')
   const [newName, setNewName] = useState('')
@@ -123,8 +126,8 @@ export default function StationPage() {
   useEffect(() => {
     if (!/^\d+$/.test(number)) return
     const timer = window.setTimeout(() => {
-      void api<{ name: string }>(`station/people/${number}`)
-        .then(found => setPerson({ number, name: found.name }))
+      void api<{ name: string; pin: boolean }>(`station/people/${number}`)
+        .then(found => { setPerson({ number, name: found.name, pin: found.pin }); pinInput.current?.focus() })
         .catch(problem => setPerson({ number, missing: problem instanceof ApiError && problem.status === 404 }))
     }, 250)
     return () => clearTimeout(timer)
@@ -133,21 +136,52 @@ export default function StationPage() {
   // Номер помнится 3 минуты без действий — можно внести несколько счётчиков подряд.
   useEffect(() => {
     const timer = window.setInterval(() => {
-      if (number && Date.now() - lastActivity.current > 3 * 60_000) setNumber('')
+      if (number && Date.now() - lastActivity.current > 3 * 60_000) forget()
     }, 15_000)
     return () => clearInterval(timer)
   }, [number])
 
   const known = person && person.number === number && person.name ? person.name : undefined
+  const pinOk = Boolean(known) && pinFor === number
+
+  // Ушёл от компьютера или нажал «Не я»: следующий человек вводит свои номер и пин.
+  function forget() {
+    setNumber('')
+    setPin('')
+    setPinFor('')
+  }
+
+  // Пин проверяется, как только набраны четыре цифры: ошибка видна сразу, а не после записи.
+  async function checkPin(value: string) {
+    setPin(value)
+    if (value.length !== 4 || !known) return
+    setBusy(true)
+    setError('')
+    try {
+      await api('station/pin', 'POST', { number: Number(number), pin: value })
+      setPinFor(number)
+      lastActivity.current = Date.now()
+      goodInput.current?.focus()
+    } catch (problem) {
+      setPin('')
+      setError(text(problem))
+      pinInput.current?.focus()
+    } finally {
+      setBusy(false)
+    }
+  }
 
   // Нажали «Записать» раньше, чем пришло имя, или проверка номера сорвалась из-за сети: проверяем ещё раз сейчас.
   async function confirmPerson(empty: string) {
+    if (known && !pinOk) { setError('Введите пин.'); pinInput.current?.focus(); return false }
     if (known) return true
     if (!/^\d+$/.test(number)) { setError(empty); numberInput.current?.focus(); return false }
     try {
-      const found = await api<{ name: string }>(`station/people/${number}`)
-      setPerson({ number, name: found.name })
-      return true
+      const found = await api<{ name: string; pin: boolean }>(`station/people/${number}`)
+      setPerson({ number, name: found.name, pin: found.pin })
+      setError('Введите пин.')
+      pinInput.current?.focus()
+      return false
     } catch (problem) {
       const missing = problem instanceof ApiError && problem.status === 404
       setPerson({ number, missing })
@@ -181,7 +215,7 @@ export default function StationPage() {
     try {
       if (!await confirmPerson('Введите свой номер.')) return
       const result = await api<Board & { person: string }>('station/entries', 'POST', {
-        id: crypto.randomUUID(), number: Number(number), counterId: selected.id, hourStart: chosenHour, good, defects, note,
+        id: crypto.randomUUID(), number: Number(number), pin, counterId: selected.id, hourStart: chosenHour, good, defects, note,
       })
       setBoard(result)
       form.reset()
@@ -199,11 +233,13 @@ export default function StationPage() {
   async function claim() {
     const name = surname.trim()
     if (busy || !name) return
+    if (pin.length !== 4) { setError('Придумайте пин из четырёх цифр.'); return }
     setBusy(true)
     setError('')
     try {
-      const found = await api<{ name: string }>('station/people', 'POST', { number: Number(number), name })
-      setPerson({ number, name: found.name })
+      const found = await api<{ name: string }>('station/people', 'POST', { number: Number(number), name, pin })
+      setPerson({ number, name: found.name, pin: true })
+      setPinFor(number)
       setSurname('')
       lastActivity.current = Date.now()
       goodInput.current?.focus()
@@ -224,7 +260,7 @@ export default function StationPage() {
     setError('')
     try {
       if (!await confirmPerson('Сначала введите свой номер.')) return
-      const result = await api<Board & { counter: { id: string; name: string } }>('station/counters', 'POST', { number: Number(number), name, zoneId })
+      const result = await api<Board & { counter: { id: string; name: string } }>('station/counters', 'POST', { number: Number(number), pin, name, zoneId })
       setBoard(result)
       setCounterId(result.counter.id)
       setAdding(false)
@@ -243,7 +279,7 @@ export default function StationPage() {
     setBusy(true)
     setError('')
     try {
-      setBoard(await api<Board>(`station/entries/${entry.id}?number=${number}`, 'DELETE'))
+      setBoard(await api<Board>(`station/entries/${entry.id}`, 'DELETE', { number: Number(number), pin }))
       setNotice(`Запись удалена: ${entry.counterName}, ${entry.good} шт.`)
     } catch (problem) {
       setError(text(problem))
@@ -298,10 +334,14 @@ export default function StationPage() {
         <div className="station-person">
           <label>Ваш номер
             <input ref={numberInput} type="number" inputMode="numeric" min={1} autoFocus autoComplete="off" placeholder="Номер с обедов, например 42"
-              value={number} onChange={event => { setNumber(event.target.value.replace(/\D/g, '').slice(0, 7)); lastActivity.current = Date.now() }} />
+              value={number} onChange={event => { setNumber(event.target.value.replace(/\D/g, '').slice(0, 7)); setPin(''); setPinFor(''); lastActivity.current = Date.now() }} />
           </label>
+          {known && <label>{person?.pin === false && !pinOk ? 'Придумайте пин' : 'Пин'}
+            <input ref={pinInput} type="password" inputMode="numeric" autoComplete="off" placeholder="4 цифры" disabled={pinOk}
+              value={pinOk ? '••••' : pin} onChange={event => void checkPin(event.target.value.replace(/\D/g, '').slice(0, 4))} />
+          </label>}
           {known && <p className="station-who" aria-live="polite"><b>{known}</b>
-            <button type="button" onClick={() => { setNumber(''); setNotice(''); numberInput.current?.focus() }}>Не я</button></p>}
+            <button type="button" onClick={() => { forget(); setNotice(''); numberInput.current?.focus() }}>Не я</button></p>}
         </div>
         {number && person?.number === number && person.missing && <div className="station-claim" role="group" aria-label="Новый номер">
           <label>Номер {number} здесь впервые. Ваша фамилия и имя
@@ -309,7 +349,12 @@ export default function StationPage() {
               onChange={event => { setSurname(event.target.value); lastActivity.current = Date.now() }}
               onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void claim() } }} />
           </label>
-          <button type="button" disabled={busy || surname.trim().length < 2} onClick={() => void claim()}>Запомнить</button>
+          <label>Придумайте пин
+            <input type="password" inputMode="numeric" autoComplete="off" placeholder="4 цифры" value={pin}
+              onChange={event => { setPin(event.target.value.replace(/\D/g, '').slice(0, 4)); lastActivity.current = Date.now() }}
+              onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void claim() } }} />
+          </label>
+          <button type="button" disabled={busy || surname.trim().length < 2 || pin.length !== 4} onClick={() => void claim()}>Запомнить</button>
         </div>}
         <div className="station-tiles" role="radiogroup" aria-label="Что считаем">
           {counters.map(counter => <button key={counter.id} type="button" role="radio" aria-checked={selected?.id === counter.id}
@@ -356,7 +401,7 @@ export default function StationPage() {
         <ul className="station-recent">{recent.map(entry => <li key={entry.id}>
           <span><b>{hourLabel(new Date(entry.hourStart).getTime())} · {entry.counterName}</b>: {entry.good} шт.{entry.defects ? ` · брак ${entry.defects}` : ''}
             <small>{entry.memberName ? `${entry.memberName} (${entry.memberNumber})` : ''}{entry.note && ` — ${entry.note}`}</small></span>
-          {entry.removable && known && String(entry.memberNumber) === number && <button type="button" onClick={() => void remove(entry)} disabled={busy}>Удалить</button>}
+          {entry.removable && pinOk && String(entry.memberNumber) === number && <button type="button" onClick={() => void remove(entry)} disabled={busy}>Удалить</button>}
         </li>)}</ul>
       </section>
     </main>}
