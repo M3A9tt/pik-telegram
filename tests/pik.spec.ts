@@ -3535,6 +3535,9 @@ test('мастеру: «Как считают», сигнал о браке, «�
   await page.goto('/')
   await page.getByRole('navigation').getByRole('button', { name: 'Цех', exact: true }).click()
   await choose(page.locator('.workshop .filters .select-trigger').nth(1), counter.id)
+  // Темп дня — столбик на каждый час: сколько сделано за этот час.
+  const hour = await page.evaluate(() => new Date().getHours())
+  await expect(page.locator('.pace-col').filter({ has: page.locator('.pace-bar') }).last()).toHaveAttribute('aria-label', new RegExp(`^${hour}:00 — \\d+ шт\\.$`))
   // Люди — отдельной вкладкой «Цеха»; под человеком видно, что именно он сделал.
   await page.getByRole('tab', { name: /^Люди/ }).click()
   await expect(page.locator('.people-list .person').filter({ hasText: 'Оператор сигналов ' + actor })).toContainText(counter.name)

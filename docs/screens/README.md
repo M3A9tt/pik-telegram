@@ -37,6 +37,7 @@
 | [workshop.png](workshop.png) | Табло «Цех»: готово сегодня, брак, на смене, позиции |
 | [workshop-full.png](workshop-full.png) | «Цех» целиком, вся прокрутка |
 | [workshop-makers.png](workshop-makers.png) | Позиции: под изделием кто сделал сколько, полоса по выработке, значок станции у внесённого со станции |
+| [workshop-pace.png](workshop-pace.png) | «Темп дня»: столбик на час, пунктир — прошлый рабочий день, текущий час заштрихован |
 | [workshop-people.png](workshop-people.png) | Вкладка «Люди»: перекличка, явка, под человеком — что сделал по изделиям |
 | [workshop-person-day.png](workshop-person-day.png) | «Люди»: строка человека раскрыта — смена и обед словами, профиль, брак |
 | [workshop-station-people.png](workshop-station-people.png) | Позиция открыта: «Со станции» — кто вносил на станции, по изделиям |

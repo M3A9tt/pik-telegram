@@ -450,24 +450,19 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .pace { margin: 0; }
 .pace-card { padding: 12px 16px 0; }
 .workshop .pace-card h2 { margin: 0 0 10px; font-size: 16px; }
-.pace-plot { position: relative; height: 120px; border-bottom: var(--stroke) solid var(--ink); }
-.pace-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.pace-plot path, .pace-plot line { vector-effect: non-scaling-stroke; fill: none; }
-.pace-grid { stroke: var(--line-soft); stroke-width: 1; }
-.pace-area { fill: var(--accent) !important; }
-.pace-line { stroke: var(--ink); stroke-width: 2.5; stroke-linejoin: round; }
-.pace-base { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 5 4; }
-.pace-projection { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 1 5; stroke-linecap: round; }
-.pace-now { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 2 3; }
-.pace-dot { position: absolute; width: 12px; height: 12px; translate: -50% -50%; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 3px var(--surface); }
-.pace-hours { position: relative; height: 18px; margin-top: 4px; }
-.pace-hours span { position: absolute; translate: -50% 0; color: var(--muted); font: 600 11px/1 var(--font-mono); }
+.pace-bars { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; height: 130px; padding-top: 18px; border-bottom: var(--stroke) solid var(--ink); }
+.pace-col { position: relative; display: flex; align-items: flex-end; height: 100%; }
+.pace-bar { position: relative; width: 100%; min-height: 0; background: var(--accent); border: 1.5px solid var(--ink); border-bottom: 0; border-radius: 4px 4px 0 0; }
+.pace-bar b { position: absolute; bottom: 100%; left: 50%; translate: -50% -2px; font: 700 10.5px/1 var(--font-sans); color: var(--ink); white-space: nowrap; }
+.pace-col-now .pace-bar { background: repeating-linear-gradient(-45deg, var(--accent) 0 5px, var(--surface) 5px 8px); }
+.pace-mark { position: absolute; left: -1px; right: -1px; height: 0; border-top: 2px dashed var(--muted); }
+.pace-hours { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; margin-top: 4px; }
+.pace-hours span { text-align: center; color: var(--muted); font: 600 11px/1 var(--font-sans); }
 .pace-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 12px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .pace-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .pace-legend i { width: 16px; height: 0; border-top: 2.5px solid var(--ink); }
 .pace-key-today { height: 8px !important; background: var(--accent); }
 .pace-key-base { border-top: 2px dashed var(--muted) !important; }
-.pace-key-projection { border-top: 2px dotted var(--ink) !important; }
 
 /* Сигналы: что требует реакции */
 .signals ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
@@ -593,7 +588,7 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
   .pulse-verdict { grid-area: verdict; }
   .pulse-figure { grid-area: figure; }
   .pulse-strip { grid-area: strip; align-self: end; margin: 0; border: var(--stroke) solid var(--line); border-radius: var(--radius-md); overflow: hidden; }
-  .pace-plot { height: 170px; }
+  .pace-bars { height: 180px; }
   .crew .people-list { columns: 2; column-gap: 28px; }
   .crew .person { break-inside: avoid; border-top: 1px solid var(--line-soft); }
 }
@@ -1022,7 +1017,7 @@ label .select-trigger { margin-top: 2px; }
 
 /* Везде: цифры — Unbounded, брак — плашка со штриховкой (правило Matthew 12-07). */
 .timer strong, .attendance-count, .amount-chips button, .pulse-number, .pulse-strip dd, .profile-number strong, .team-number { font-family: var(--font-display); }
-.ratio-legend, .pace-hours span { font-family: var(--font-sans); }
+.ratio-legend { font-family: var(--font-sans); }
 .count-card .count-details > span.has-defects, .shift-total-row > span.has-defects { padding: 2px 9px; border-radius: 999px; background: var(--defect-fill); box-shadow: inset 0 0 0 1.5px var(--defect-strong); color: var(--defect-strong); }
 .has-defects b { color: var(--defect-strong) !important; }
 .profile-row-value .defect-chip { margin-left: 8px; vertical-align: 1px; }
