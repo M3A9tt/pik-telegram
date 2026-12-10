@@ -91,6 +91,9 @@ export default function Home() {
   const [amountFor, setAmountFor] = useState<string>()
   const [noteFor, setNoteFor] = useState<string>()
   const pressTimer = useRef<number>(undefined)
+  const pressStart = useRef({ x: 0, y: 0 })
+  const moved = (event: { clientX: number; clientY: number }) =>
+    Math.hypot(event.clientX - pressStart.current.x, event.clientY - pressStart.current.y) > 12
   const longPressed = useRef(false)
   const [undoable, setUndoable] = useState<{ id: string; counter: string; until: number; extraUnitIds?: string[] }>()
   const [modal, setModal] = useState<'create' | 'countActions' | { edit: Counter } | { correction: CountEdit; counterId: string; kind: 'edit' | 'add' | 'fill' } | { item: string; batch: string; serial?: string } | { scan: string } | { closing: Batch } | { defectHistory: Counter }>()
@@ -820,8 +823,9 @@ export default function Home() {
             ? <button className="primary tap" disabled={actionBlocked || pendingHere} onClick={() => requestClose(batch)}><Layers3 size={24} />{pendingHere ? 'Сохраняем…' : 'Закрыть партию'}</button>
             : <button className={'primary tap' + (requiresSerial ? ' tap-serial' : '')} disabled={countBlocked || pendingClose}
               // Короткое нажатие — +1; долгое (полсекунды) — ввод точного количества.
-              onPointerDown={() => {
+              onPointerDown={event => {
                 longPressed.current = false
+                pressStart.current = { x: event.clientX, y: event.clientY }
                 if (requiresSerial) return
                 clearTimeout(pressTimer.current)
                 pressTimer.current = window.setTimeout(() => {
@@ -831,7 +835,11 @@ export default function Home() {
                   track('long_press')
                 }, 550)
               }}
-              onPointerUp={() => clearTimeout(pressTimer.current)} onPointerLeave={() => clearTimeout(pressTimer.current)}
+              // Удержание отменяет только отпущенный палец или заметный сдвиг (прокрутка). Встроенный браузер Android
+              // присылает pointercancel и pointerleave и при неподвижном долгом касании — по ним ввод количества не сбрасываем.
+              onPointerUp={() => clearTimeout(pressTimer.current)}
+              onPointerMove={event => { if (moved(event)) clearTimeout(pressTimer.current) }}
+              onPointerCancel={event => { if (moved(event)) clearTimeout(pressTimer.current) }}
               onContextMenu={event => event.preventDefault()}
               onClick={() => { if (longPressed.current) { longPressed.current = false; return } add('unit', batch.id) }}>
               <span className="tap-main"><Plus size={26} />{sets ? '1 комплект' : '1 штука'}</span>
