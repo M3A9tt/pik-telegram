@@ -120,3 +120,12 @@ test('старый встроенный браузер Android без новых
   await expect(page.getByRole('button', { name: 'Открыть мой профиль' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Нет связи с сервером' })).toHaveCount(0)
 })
+
+test('нажатие и удержание кнопки не выделяет её текст', async ({ page }) => {
+  await openWithoutCookies(page, telegram(900100))
+  const profile = page.getByRole('button', { name: 'Открыть мой профиль' })
+  await expect(profile).toBeVisible()
+  expect(await profile.evaluate(element => getComputedStyle(element).userSelect)).toBe('none')
+  await profile.dblclick()
+  expect(await page.evaluate(() => String(window.getSelection()))).toBe('')
+})

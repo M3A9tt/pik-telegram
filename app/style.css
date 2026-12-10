@@ -11,7 +11,9 @@
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 300px; background: #e6ecf3; color: var(--ink); font: 15px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 button, input, .select-trigger { font: inherit; }
-button { cursor: pointer; touch-action: manipulation; }
+/* Нажатие и удержание кнопки («+1», удержание для количества) не должно выделять её текст и открывать меню копирования. */
+button, [role="button"], [role="tab"], [role="radio"], summary { cursor: pointer; touch-action: manipulation;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 button:disabled { cursor: default; opacity: .52; }
 button:focus-visible, input:focus-visible, .select-trigger:focus-visible { outline: 3px solid #5475d5; outline-offset: 2px; }
 svg { flex: none; }
