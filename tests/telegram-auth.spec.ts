@@ -84,3 +84,39 @@ test('вошедший однажды открывает «Пик» без да�
   await expect(page.getByRole('button', { name: 'Открыть мой профиль' })).toBeVisible()
   expect(page.url()).toBe('http://localhost:4387/')
 })
+
+test('связь пропала на секунды: «Пик» сам подключается снова, а без связи пишет «Нет связи с сервером»', async ({ page }) => {
+  await page.route('https://telegram.org/**', route => route.abort())
+  await page.addInitScript(data => {
+    window.Telegram = { WebApp: { initData: data, ready() {}, expand() {} } }
+  }, telegram(900100))
+  // Первые два запроса входа не доходят до сервера, третий проходит.
+  let failures = 2
+  await page.route('**/api/auth', route => failures-- > 0 ? route.abort('internetdisconnected') : route.continue())
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: 'Открыть мой профиль' })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole('heading', { name: 'Откройте «Пик»' })).toHaveCount(0)
+
+  // Сервер недоступен совсем: после повторов — честный «Нет связи», а не «Откройте «Пик»».
+  await page.unroute('**/api/auth')
+  await page.route('**/api/auth', route => route.abort('internetdisconnected'))
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Нет связи с сервером' })).toBeVisible({ timeout: 20_000 })
+  await page.unroute('**/api/auth')
+  await page.getByRole('button', { name: 'Повторить' }).click()
+  await expect(page.getByRole('button', { name: 'Открыть мой профиль' })).toBeVisible()
+})
+
+test('старый встроенный браузер Android без новых функций открывает «Пик»', async ({ page }) => {
+  await page.route('https://telegram.org/**', route => route.abort())
+  await page.addInitScript(data => {
+    // Как WebView, который давно не обновлялся: нет AbortSignal.timeout, crypto.randomUUID и findLast.
+    Object.defineProperty(AbortSignal, 'timeout', { value: undefined, configurable: true, writable: true })
+    Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true, writable: true })
+    Object.defineProperty(Array.prototype, 'findLast', { value: undefined, configurable: true, writable: true })
+    window.Telegram = { WebApp: { initData: data, ready() {}, expand() {} } }
+  }, telegram(900100))
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: 'Открыть мой профиль' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Нет связи с сервером' })).toHaveCount(0)
+})

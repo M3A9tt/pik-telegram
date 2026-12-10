@@ -10,6 +10,37 @@ export const dynamic = 'force-dynamic'
 export const metadata: Metadata = { title: 'Пик', description: 'Учёт штук, партий и брака в Telegram' }
 export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#efede6', viewportFit: 'cover' }
 
+// Старые встроенные браузеры Android (WebView, который не обновлялся) не знают части новых функций.
+// Без AbortSignal.timeout любой запрос падал, и человек видел «Нет связи» в любой сети, с VPN и без.
+// Пишем без нового синтаксиса: этот скрипт не проходит через сборку.
+const polyfills = `
+  (function () {
+    try {
+      if (window.AbortSignal && !AbortSignal.timeout && window.AbortController) {
+        AbortSignal.timeout = function (ms) {
+          var controller = new AbortController();
+          setTimeout(function () { controller.abort(); }, ms);
+          return controller.signal;
+        };
+      }
+      if (window.crypto && !crypto.randomUUID && crypto.getRandomValues) {
+        crypto.randomUUID = function () {
+          var b = crypto.getRandomValues(new Uint8Array(16)), h = [];
+          b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+          for (var i = 0; i < 16; i++) h.push((b[i] + 256).toString(16).slice(1));
+          h = h.join('');
+          return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+        };
+      }
+      if (!Array.prototype.findLast) {
+        Object.defineProperty(Array.prototype, 'findLast', { configurable: true, writable: true, value: function (test, self) {
+          for (var i = this.length - 1; i >= 0; i--) if (test.call(self, this[i], i, this)) return this[i];
+        } });
+      }
+    } catch (error) {}
+  })();
+`
+
 const startup = `
   (() => {
     try {
@@ -48,6 +79,7 @@ export default function Layout({ children }: Readonly<{ children: React.ReactNod
     <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@500;600;700;800&family=Unbounded:wght@700;800&family=JetBrains+Mono:wght@600;700&display=swap" />
   </head><body>
+    <script dangerouslySetInnerHTML={{ __html: polyfills }} />
     <script dangerouslySetInnerHTML={{ __html: startup }} />
     {children}
     <aside id="pik-startup-help" className="entry card" hidden suppressHydrationWarning>

@@ -98,6 +98,8 @@ export default function Home() {
   const zones = useZones()
   const launchData = useRef('')
   const connectAttempt = useRef(0)
+  const networkRetries = useRef(0)
+  const [offline, setOffline] = useState(false)
   const queueRef = useRef<Queued[]>([])
   const worker = useRef(false)
   const version = useRef(0)
@@ -156,9 +158,18 @@ export default function Home() {
         }
       }
       const member = await refresh()
+      networkRetries.current = 0
+      setOffline(false)
       if (attempt === connectAttempt.current && member?.role === 'viewer') setTab('workshop')
     } catch (error) {
       if (attempt !== connectAttempt.current) return
+      // Сервер не ответил (связь в цеху пропадает на секунды): сначала тихо пробуем ещё, а не пугаем «Откройте «Пик»».
+      if (!(error instanceof ApiError) && networkRetries.current < 3) {
+        networkRetries.current++
+        window.setTimeout(() => { if (attempt === connectAttempt.current) void connectRef.current() }, 2000 * networkRetries.current)
+        return
+      }
+      setOffline(!(error instanceof ApiError))
       if (error instanceof ApiError && error.status === 403 && !initData) setBrowserSignIn('access')
       if (error instanceof ApiError && error.status === 401) {
         setTelegramAppUrl(error.telegramAppUrl)
@@ -182,6 +193,16 @@ export default function Home() {
       setFatal(message(error))
     }
   }, [refresh])
+  const connectRef = useRef(connect)
+  connectRef.current = connect
+
+  // Связь вернулась, а на экране ошибка связи — подключаемся сами, без «Повторить».
+  useEffect(() => {
+    if (!offline) return
+    const retry = () => { networkRetries.current = 0; void connect() }
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [offline, connect])
 
   // Одна тема — светлая «Маркировка», независимо от темы Telegram.
   useEffect(() => { document.documentElement.dataset.theme = 'light' }, [])
@@ -657,7 +678,7 @@ export default function Home() {
       </button>}
     </header>
     {fatal || !boot ? <main className="entry card">
-      <h1>{fatal ? 'Откройте «Пик»' : 'Загрузка'}</h1>
+      <h1>{fatal ? offline ? 'Нет связи с сервером' : 'Откройте «Пик»' : 'Загрузка'}</h1>
       <p>{fatal || 'Подключаемся к счётчику.'}</p>
       {fatal && <>
         <div className="entry-actions">
@@ -672,7 +693,7 @@ export default function Home() {
               : <BrowserLink className="primary" pending={queue.length} />}
             {telegramAppUrl && <a href={telegramAppUrl} target="_blank" rel="noreferrer">Открыть в Telegram</a>}
           </>}
-          <button className="secondary" onClick={connect}>Повторить</button>
+          <button className="secondary" onClick={() => { networkRetries.current = 0; void connect() }}>Повторить</button>
           <a href="/connection" target="_blank" rel="noreferrer">Проверить соединение</a>
         </div>
         {queue.length > 0 && <p>В этом окне ожидают отправки записи · {queue.length}. Они отправятся после восстановления связи.</p>}
