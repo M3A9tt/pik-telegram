@@ -44,7 +44,7 @@ export async function profile(viewer: Member, id: string, offset: number, tz?: s
     person: { id: target.id, name: target.name, job: target.job, role: target.role, active: target.active, stationNumber: stations ? target.station_number ?? null : null },
     totals: { good: totals.good, defects: totals.defects, closed: totals.closed, sets: totals.sets },
     shift: shift.last, activity: activity.rows.slice(0, 30), more: activity.rows.length > 30,
-    day, defects: defects.defectReports.slice(0, 5),
+    day, defects: defects.defectReports.slice(0, 5), stations,
   }
 }
 

@@ -34,7 +34,9 @@
 .station-recent li { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 16px; }
 .station-recent small { display: block; color: var(--muted); font-size: 14px; }
 .station-recent button { padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink); }
-.station-person { margin-bottom: 4px; }
+.station-person { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; margin-bottom: 4px; }
+.station-person label:has([type="password"]) { width: 160px; }
+.station-person .station-who { grid-column: 1 / -1; }
 .station-who { display: flex; align-items: center; gap: 14px; margin: -8px 0 16px; font-size: 22px; color: var(--good); }
 .station-who button { padding: 6px 14px; font-size: 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink); }
 .station-tiles .station-add { background: transparent; border-style: dashed; color: var(--ink); font-weight: 700; }

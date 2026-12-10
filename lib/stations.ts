@@ -1,7 +1,7 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { createCounters, sameCounter } from './bulk'
-import { HttpError } from './db'
+import { HttpError, transaction } from './db'
 import type { Member } from './types'
 
 // Станция поста — черновик: общий компьютер без Telegram, на котором ответственные
@@ -162,17 +162,18 @@ export async function stationPerson(db: Pool | PoolClient, number: number) {
   return person
 }
 
-export type StationNumber = { number: number; name: string; inPik: boolean; source: 'chat' | 'admin' | 'station' | 'pik'; savedAt: string | null }
+export type StationNumber = { number: number; name: string; inPik: boolean; source: 'chat' | 'admin' | 'station' | 'pik'; savedAt: string | null; pin: boolean }
 
 /** Все номера станции: сотрудники «Пика» с номером и люди из списка номеров. */
 export async function listStationNumbers(db: Pool | PoolClient) {
   return (await db.query<StationNumber>(`
-    SELECT station_number AS number, name, true AS "inPik", 'pik' AS source, NULL::timestamptz AS "savedAt"
-    FROM members WHERE station_number IS NOT NULL AND active
-    UNION ALL
-    SELECT p.number, p.name, false, p.source, p.saved_at FROM station_people p
-    WHERE NOT EXISTS (SELECT FROM members m WHERE m.station_number=p.number AND m.active)
-    ORDER BY number`)).rows
+    SELECT n.*, EXISTS (SELECT FROM station_pins s WHERE s.number=n.number) AS pin FROM (
+      SELECT station_number AS number, name, true AS "inPik", 'pik' AS source, NULL::timestamptz AS "savedAt"
+      FROM members WHERE station_number IS NOT NULL AND active
+      UNION ALL
+      SELECT p.number, p.name, false, p.source, p.saved_at FROM station_people p
+      WHERE NOT EXISTS (SELECT FROM members m WHERE m.station_number=p.number AND m.active)
+    ) n ORDER BY number`)).rows
 }
 
 /** Администратор добавляет номер или меняет фамилию у номера. Номер сотрудника «Пика» меняется в его профиле. */
@@ -189,13 +190,91 @@ export async function removeStationNumber(db: PoolClient, number: number) {
   const people = await db.query('DELETE FROM station_people WHERE number=$1', [number])
   const members = await db.query('UPDATE members SET station_number=NULL WHERE station_number=$1', [number])
   if (!people.rowCount && !members.rowCount) throw new HttpError(404, 'Такого номера нет.')
+  // Номер может достаться другому человеку — старый пин ему не нужен.
+  await db.query('DELETE FROM station_pins WHERE number=$1', [number])
+}
+
+const pinTries = 5
+const pinLockMinutes = 15
+
+function pinHash(pin: string) {
+  const salt = randomBytes(16).toString('hex')
+  return `${salt}:${scryptSync(pin, salt, 32).toString('hex')}`
+}
+
+function pinMatches(pin: string, stored: string) {
+  const [salt, hex] = stored.split(':')
+  return timingSafeEqual(Buffer.from(hex, 'hex'), scryptSync(pin, salt, 32))
+}
+
+type PinCheck = 'ok' | 'set' | 'wrong' | 'locked' | 'missing'
+
+async function checkPin(db: PoolClient, number: number, pin: string, setIfMissing: boolean): Promise<PinCheck> {
+  const { rows: [row] } = await db.query<{ hash: string; failures: number; locked: boolean }>(`
+    SELECT pin_hash AS hash, failures, COALESCE(locked_until > now(), false) AS locked FROM station_pins WHERE number=$1 FOR UPDATE`, [number])
+  if (!row) {
+    if (!setIfMissing) return 'missing'
+    const added = await db.query('INSERT INTO station_pins (number, pin_hash) VALUES ($1, $2) ON CONFLICT (number) DO NOTHING', [number, pinHash(pin)])
+    return added.rowCount ? 'set' : checkPin(db, number, pin, false)
+  }
+  if (row.locked) return 'locked'
+  if (pinMatches(pin, row.hash)) {
+    if (row.failures) await db.query('UPDATE station_pins SET failures=0, locked_until=NULL WHERE number=$1', [number])
+    return 'ok'
+  }
+  // После пятой ошибки номер закрывается, а счёт ошибок начинается заново: потом снова пять попыток.
+  const locked = row.failures + 1 >= pinTries
+  await db.query(`UPDATE station_pins SET failures=$2, locked_until=CASE WHEN $3 THEN now() + interval '${pinLockMinutes} minutes' END
+    WHERE number=$1`, [number, locked ? 0 : row.failures + 1, locked])
+  return locked ? 'locked' : 'wrong'
+}
+
+/**
+ * Пин номера — в своей транзакции: неверная попытка должна сохраниться, даже когда весь запрос отказан.
+ * setIfMissing — первый ввод номера на станции: пина ещё нет, и введённый становится пином.
+ */
+export async function requirePin(number: number, pin: string, setIfMissing = false) {
+  const result = await transaction(client => checkPin(client, number, pin, setIfMissing))
+  if (result === 'wrong') throw new HttpError(403, 'Пин не подошёл.')
+  if (result === 'locked') throw new HttpError(429, `Пин набран неверно ${pinTries} раз. Подождите ${pinLockMinutes} минут или попросите администратора сбросить пин.`)
+  if (result === 'missing') throw new HttpError(400, `У номера ${number} ещё нет пина. Введите номер на станции поста и придумайте пин.`)
+  return { set: result === 'set' }
+}
+
+export async function hasPin(db: Pool | PoolClient, number: number) {
+  return Boolean((await db.query('SELECT 1 FROM station_pins WHERE number=$1', [number])).rowCount)
+}
+
+/** Администратор сбрасывает забытый пин: при следующем вводе номера на станции человек задаёт новый. */
+export async function resetPin(db: PoolClient, number: number) {
+  if (!(await db.query('DELETE FROM station_pins WHERE number=$1', [number])).rowCount) throw new HttpError(404, 'У этого номера нет пина.')
+}
+
+/**
+ * Сотрудник «Пика» связывает номер станции со своим Telegram: номер становится его,
+ * а записи, внесённые на станции под этим номером без «Пика», переходят в его профиль и выпуск.
+ */
+export async function linkStationNumber(db: PoolClient, me: Member, number: number) {
+  const { rows: [holder] } = await db.query<{ id: string }>('SELECT id FROM members WHERE station_number=$1 AND active', [number])
+  if (holder && holder.id !== me.id) throw new HttpError(409, `Номер ${number} уже у другого сотрудника. Если это ваш номер, напишите администратору.`)
+  if (!holder) {
+    if (!(await db.query('SELECT 1 FROM station_people WHERE number=$1', [number])).rowCount) throw notFound(number)
+    // Номер у ушедшего сотрудника освобождается: иначе уникальный номер не переставить.
+    await db.query('UPDATE members SET station_number=NULL WHERE station_number=$1', [number])
+    await db.query('UPDATE members SET station_number=$2 WHERE id=$1', [me.id, number])
+  }
+  const moved = await db.query('UPDATE station_entries SET member_id=$1 WHERE person_number=$2 AND member_id IS NULL', [me.id, number])
+  return { number, entries: moved.rowCount ?? 0 }
 }
 
 /** Человек сам на станции: новый номер запоминается с его фамилией. Занятый номер так не перезаписать. */
-export async function claimStationNumber(db: PoolClient, input: { number: number; name: string }) {
+export async function claimStationNumber(db: PoolClient, input: { number: number; name: string; pin: string }) {
   if (await stationPerson(db, input.number)) throw new HttpError(409, `Номер ${input.number} уже занят. Проверьте свой номер.`)
   await db.query(`INSERT INTO station_people (number, name, source) VALUES ($1, $2, 'station') ON CONFLICT (number) DO NOTHING`,
     [input.number, input.name])
+  // Новый номер сразу с пином: иначе первый, кто наберёт этот номер, задаст пин за человека.
+  await db.query(`INSERT INTO station_pins (number, pin_hash) VALUES ($1, $2)
+    ON CONFLICT (number) DO UPDATE SET pin_hash=EXCLUDED.pin_hash, failures=0, locked_until=NULL, set_at=clock_timestamp()`, [input.number, pinHash(input.pin)])
   return { name: input.name }
 }
 
