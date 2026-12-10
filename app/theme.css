@@ -424,6 +424,12 @@ nav button[aria-current] { background: var(--surface-2); color: var(--ink); box-
 .pulse-verdict { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--ink); font-size: 16px; font-weight: 800; }
 .pulse.tone-alarm .pulse-verdict { color: var(--defect-strong); }
 .pulse-figure { display: grid; gap: 2px; }
+.pulse-open { display: grid; gap: 2px; justify-items: start; padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+.pulse-open:disabled { cursor: default; opacity: 1; }
+.pulse-number-line { display: inline-flex; align-items: center; gap: 6px; }
+.pulse-chevron { flex: none; color: var(--muted); }
+.crew .chips, .crew .people-list { scroll-margin-top: 16px; }
+.pulse-cell-open { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; cursor: pointer; }
 .pulse-label { color: var(--muted); font-size: 13px; font-weight: 700; }
 .pulse-number { font: 800 clamp(48px, 15vw, 76px)/.95 var(--font-mono); letter-spacing: -.06em; font-variant-numeric: tabular-nums; margin: 2px 0 6px -2px; }
 .pulse-delta { font-size: 15px; font-weight: 800; }
@@ -965,9 +971,21 @@ label .select-trigger { margin-top: 2px; }
 
 /* Цех: что сделано на позиции, день человека */
 .andon-items { list-style: none; margin: -4px 0 0; padding: 0 44px 10px 42px; }
-.andon-items li { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: baseline; padding: 3px 0; font-size: 14.5px; }
+.andon-items li { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 8px; align-items: baseline; padding: 3px 0; font-size: 14.5px; }
 .andon-items b { font-weight: 800; text-align: right; }
 .andon-items small { color: var(--defect-strong); font-weight: 700; }
+/* «Кто сделал»: строка человека в колонках изделия (число под числом, брак под браком), под ней его полоса.
+   Полоса — как отрезок маркировочной ленты: чёрная — нажато на телефоне, жёлто-чёрная — внесено со станции поста. */
+.andon-items .maker { display: contents; }
+.maker-name { align-self: end; display: inline-flex; align-items: center; gap: 7px; min-width: 0; padding-top: 7px; color: var(--ink); font: 500 13.5px/1.25 var(--font-sans); }
+.maker-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.maker-name .station-mark { display: inline-block; flex: none; border-radius: 5px; }
+.andon-items .maker > b { align-self: end; padding-top: 7px; font: 700 14px/1.25 var(--font-display); color: var(--ink); font-variant-numeric: tabular-nums; }
+.andon-items .maker > .defect-chip { align-self: end; margin-top: 5px; }
+.maker-track { grid-column: 1 / -1; display: block; height: 7px; border-radius: 4px; background: var(--line-soft); overflow: hidden; }
+.maker-track > i { display: block; height: 100%; border-radius: 4px; background: var(--ink); }
+.maker-station .maker-track > i { background: repeating-linear-gradient(-45deg, var(--accent) 0 5px, var(--ink) 5px 7.5px); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.andon-items .maker-more .maker-name, .andon-items .maker-more > b { color: var(--muted); font-weight: 600; }
 .person.open { background: var(--surface-2); box-shadow: -8px 0 0 var(--surface-2), 8px 0 0 var(--surface-2); }
 .person-head { grid-column: 1 / 4; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; min-height: 48px; }
 .person-day { grid-column: 1 / -1; padding: 0 0 6px 20px; }

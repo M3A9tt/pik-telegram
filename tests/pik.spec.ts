@@ -2322,6 +2322,11 @@ test('мастер получает выпуск цеха и включает р
   const output = page.getByRole('region', { name: 'Выпуск за период' })
   await expect(output).toBeInViewport()
   await expect(output).toContainText('Готово')
+  // Большое число ведёт во вкладку «Люди»: кто что сделал.
+  await output.getByRole('button', { name: /Готово сегодня/ }).click()
+  await expect(page.getByRole('tab', { name: /Люди/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('region', { name: 'Люди' })).toContainText('Оператор сводки')
+  await page.getByRole('tab', { name: 'Позиции' }).click()
   await expect(page.getByRole('heading', { name: 'Сводки в Telegram' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Открыть мой профиль' }).click()
   await expect(page.getByRole('link', { name: 'Открыть чат бота и нажать «Старт»' })).toHaveAttribute('href', 'https://t.me/pik_test_bot')
@@ -2575,6 +2580,11 @@ test('позиции цеха: смена на позиции, переход, �
   const map = masterPage.getByRole('region', { name: 'Цех по позициям' })
   await expect(masterPage.getByRole('region', { name: 'Выпуск за период' })).toContainText('Готово')
   await expect(map.getByRole('article', { name: 'Большой конвейер' })).toContainText('годных')
+  // Под изделием подписано, кто его сделал, даже не раскрывая позицию.
+  await expect(map.getByRole('article', { name: 'Большой конвейер' }).getByRole('listitem').filter({ hasText: 'Панели БК ' + actor }))
+    .toContainText(/Оператор позиции\s*4/)
+  // Нажатое на телефоне — без значка станции.
+  await expect(map.getByRole('article', { name: 'Большой конвейер' }).getByRole('img', { name: 'со станции' })).toHaveCount(0)
   await Promise.all([admin.close(), master.close()])
 })
 

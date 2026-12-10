@@ -1,10 +1,10 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { BellRing, ChevronDown, Send } from 'lucide-react'
+import { BellRing, ChevronDown, ChevronRight, Send } from 'lucide-react'
 import { api, message } from '../lib/client'
 import { nudgeAnswers, nudgeTexts, type Counter, type Nudge, type NudgeKind, type ProfileView, type WorkshopReport, type WorkshopTotals, type StationPerson, type Zone, type ZoneStats } from '../lib/types'
-import { DefectChip } from './art'
+import { DefectChip, StationMark } from './art'
 import { useZones, workZones, ZoneCode, zoneVerb } from './zones'
 import { Attendance, type AttendanceRow } from './attendance'
 import { RollCallPanel } from './roll-call'
@@ -304,6 +304,27 @@ function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpen
   </li>
 }
 
+/**
+ * Кто сделал изделие: у каждого своя полоса, длина — от лучшего за период, так что лидер и отстающие видны сразу.
+ * Внесённое со станции — значок станции и жёлто-чёрная полоса. Числа — в колонке числа изделия, брак — в колонке брака.
+ * В свёрнутой позиции видны первые трое, остальные одной строкой «ещё N».
+ */
+function Makers({ makers, all }: { makers: NonNullable<Report['makers']>; all: boolean }) {
+  if (!makers.length) return null
+  const shown = all ? makers : makers.slice(0, 3)
+  const rest = makers.slice(shown.length)
+  const top = Math.max(1, ...makers.map(maker => maker.good))
+  return <>
+    {shown.map((maker, index) => <span key={maker.name + index} className={'maker' + (maker.station ? ' maker-station' : '')}>
+      <span className="maker-name">{maker.station && <StationMark size={17} />}<span>{maker.name}</span></span>
+      <b>{number(maker.good)}</b>{maker.defects > 0 ? <DefectChip count={maker.defects} /> : <span />}
+      <i className="maker-track" aria-hidden="true"><i style={{ width: `${Math.max(2, maker.good / top * 100)}%` }} /></i>
+    </span>)}
+    {rest.length > 0 && <span className="maker maker-more"><span className="maker-name">ещё {rest.length}</span>
+      <b>{number(rest.reduce((sum, maker) => sum + maker.good, 0))}</b><span /></span>}
+  </>
+}
+
 /** Человек, который вносил на станции поста: часто его нет в «Пике», есть только номер с обедов. */
 function StationPersonRow({ person }: { person: StationPerson }) {
   const { items } = person
@@ -354,7 +375,8 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
       {repair && repairStats && repairStats.people > 0 && <span className="andon-repair"><ZoneCode zone={repair} small /> в ремонте {repairStats.people}</span>}
     </div>
     {made.length > 0 && <ul className="andon-items">{made.map(item => <li key={item.id}><span>{item.name}</span>
-      <b>{number(item.good + item.setsGood)}</b>{item.defects + item.setsDefects > 0 ? <DefectChip count={item.defects + item.setsDefects} /> : <span />}</li>)}</ul>}
+      <b>{number(item.good + item.setsGood)}</b>{item.defects + item.setsDefects > 0 ? <DefectChip count={item.defects + item.setsDefects} /> : <span />}
+      <Makers makers={(report.makers ?? []).filter(maker => maker.counterId === item.id)} all={open} /></li>)}</ul>}
     {open && <div className="andon-detail">
       {intake && !own.size && <p>Нет счётчиков приёмки: создайте счётчик на позиции «Шлюз».</p>}
       {grey && onOpenPallets && <button type="button" className="secondary" onClick={onOpenPallets}>Собрать палет</button>}
@@ -491,6 +513,11 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
   // Люди и настройки — отдельными разделами: до них не надо листать через все позиции.
   const [view, setViewState] = useState<WorkshopView>(lastWorkshopView)
   const setView = (next: WorkshopView) => { lastWorkshopView = next; setViewState(next) }
+  // Большое «Готово» ведёт во вкладку «Люди», сразу к списку «кто что сделал» (мимо переклички и явки).
+  const openPeople = () => {
+    setView('people'); setFilter('all')
+    requestAnimationFrame(() => document.querySelector('.crew .chips, .crew .people-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  }
   const zones = useZones()
   const key = period + ':' + counter
   const data = report?.key === key ? report.data : undefined
@@ -665,15 +692,19 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
       {/* Полоса-сигнал на всю ширину: цвет — состояние цеха, под ним — почему так. */}
       {verdict.text !== CALM && <div className="pulse-verdict"><Lamp tone={verdict.tone} /><p><b>{verdict.text}</b></p></div>}
       <div className="pulse-figure">
-        <span className="pulse-label">Готово {periodWord}</span>
-        <b className="pulse-number">{number(heroReady)}</b>
+        <button type="button" className="pulse-open" disabled={!heroReady} onClick={openPeople}>
+          <span className="pulse-label">Готово {periodWord}</span>
+          <span className="pulse-number-line"><b className="pulse-number">{number(heroReady)}</b>{heroReady > 0 && <ChevronRight className="pulse-chevron" size={26} aria-hidden="true" />}</span>
+        </button>
         {delta !== undefined && <span className={'pulse-delta ' + (delta >= 0 ? 'up' : 'down')}>
           {delta === 0 ? `Столько же, сколько ${baseline!.label} к ${time(now)}`
             : `На ${number(Math.abs(delta))} ${delta > 0 ? 'больше' : 'меньше'}, чем ${baseline!.label} к ${time(now)}`}</span>}
         {projection !== undefined && <span className="pulse-projection">К {time(dayEnd)} будет около {number(projection)}, если темп как {baseline!.label}</span>}
       </div>
       <dl className="pulse-strip">
-        <div className={heroDefects && percent(heroDefects, heroMade) >= DEFECT_SHARE ? 'hot' : ''}><dt>Брак</dt><dd>{number(heroDefects)}<small>{percent(heroDefects, heroMade).toLocaleString('ru-RU')} %</small></dd></div>
+        <div className={heroDefects && percent(heroDefects, heroMade) >= DEFECT_SHARE ? 'hot' : ''}><dt>Брак</dt><dd>{onOpenDefects && heroDefects > 0
+          ? <button type="button" className="pulse-cell-open" aria-label="Открыть брак" onClick={() => onOpenDefects()}>{number(heroDefects)}</button> : number(heroDefects)}
+          <small>{percent(heroDefects, heroMade).toLocaleString('ru-RU')} %</small></dd></div>
         {Boolean(totals.setsGood || totals.setsDefects) && <div><dt>Комплекты</dt><dd>{number(totals.setsGood)}<small>брак {totals.setsDefects}</small></dd></div>}
         {live && <div><dt>На смене</dt><dd>{onShift.length}{present !== undefined && <small>из {present}</small>}</dd></div>}
         {live && <div><dt>На обеде</dt><dd>{resting.length}{resting.some(person => person.state === 'long-break') && <small>есть дольше {LONG_BREAK_MIN} мин</small>}</dd></div>}

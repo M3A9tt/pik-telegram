@@ -96,6 +96,17 @@ export function ZoneBadge({ zone, size = 28, className }: { zone: Pick<Zone, 'ki
     <title>{zone.name}</title><rect x="1" y="1" width="38" height="38" rx="9" fill="#121212" />{body}</svg>
 }
 
+/** Станция поста: компьютер на посту, в стиле значков позиций. Ставится у внесённого со станции, а не нажатого на телефоне. */
+export function StationMark({ size = 18 }: { size?: number }) {
+  return <svg className="zone-badge station-mark" width={size} height={size} viewBox="0 0 40 40" role="img" aria-label="со станции">
+    <rect x="1" y="1" width="38" height="38" rx="9" fill="#121212" />
+    {lines('M10 8h20a2.5 2.5 0 0 1 2.5 2.5v11A2.5 2.5 0 0 1 30 24H10a2.5 2.5 0 0 1-2.5-2.5v-11A2.5 2.5 0 0 1 10 8z', 2.6)}
+    {lines('M16.5 24v3.5M23.5 24v3.5', 2.6)}
+    {lines('M7 28h26a1.5 1.5 0 0 1 1.5 1.5v2A1.5 1.5 0 0 1 33 33H7a1.5 1.5 0 0 1-1.5-1.5v-2A1.5 1.5 0 0 1 7 28z', 2.4)}
+    {lines('M13 16h4M20 16h7', 2.6)}
+  </svg>
+}
+
 export type ReportKind = 'batches' | 'shifts' | 'defects' | 'serials' | 'pallets' | 'edits' | 'stations' | 'search'
 const reportPaths: Record<ReportKind, string> = {
   batches: 'M20 8 8 14l12 6 12-6zM8 20l12 6 12-6M8 26l12 6 12-6',
