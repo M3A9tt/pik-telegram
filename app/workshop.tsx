@@ -197,41 +197,29 @@ function Lamp({ tone }: { tone: Tone | 'wait' }) {
 }
 
 /** Кривая дня: сегодня — залитая площадь, прошлый рабочий день — пунктир, прогноз — точками до конца смены. */
-function PaceChart({ today, base, from, to, now, projection, baseLabel }: {
-  today: number[]; base?: number[]; from: number; to: number; now?: number; projection?: number; baseLabel?: string
+/** Темп дня столбиками: высота — сколько сделано за этот час, чёрточка — столько же часов вчера. */
+function PaceChart({ today, base, from, to, now, baseLabel }: {
+  today: number[]; base?: number[]; from: number; to: number; now?: number; baseLabel?: string
 }) {
-  const end = now ?? to
-  const todayEnd = cumulative(today, 24)
-  const max = Math.max(1, todayEnd, base ? cumulative(base, to) : 0, projection ?? 0) * 1.08
-  const x = (hour: number) => (hour - from) / (to - from) * 100
-  const y = (value: number) => 100 - value / max * 100
-  const steps: number[] = []
-  for (let hour = Math.ceil(from); hour < end; hour++) steps.push(hour)
-  const points = [[from, cumulative(today, from)], ...steps.map(hour => [hour, cumulative(today, hour)]), [end, todayEnd]]
-    .map(([hour, value]) => `${x(hour).toFixed(2)},${y(value).toFixed(2)}`)
-  const area = `M${x(from)},100 L${points.join(' L')} L${x(end).toFixed(2)},100 Z`
-  const line = `M${points.join(' L')}`
-  const baseLine = base && Array.from({ length: Math.round((to - from) * 4) + 1 }, (_, index) => from + index / 4)
-    .map(hour => `${x(hour).toFixed(2)},${y(cumulative(base, hour)).toFixed(2)}`).join(' L')
-  const labels = Array.from({ length: Math.floor(to) - Math.ceil(from) + 1 }, (_, index) => Math.ceil(from) + index)
+  const hours: number[] = []
+  for (let hour = Math.max(0, Math.floor(from)); hour < Math.min(24, Math.ceil(to)); hour++) hours.push(hour)
+  const max = Math.max(1, ...hours.map(hour => Math.max(today[hour] ?? 0, base?.[hour] ?? 0)))
+  const current = now === undefined ? -1 : Math.floor(now)
+  const height = (value: number) => `${value / max * 100}%`
   return <figure className="pace">
-    <div className="pace-plot">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-        {[25, 50, 75].map(level => <line key={level} x1="0" x2="100" y1={level} y2={level} className="pace-grid" />)}
-        <path d={area} className="pace-area" />
-        {baseLine && <path d={'M' + baseLine} className="pace-base" />}
-        <path d={line} className="pace-line" />
-        {now !== undefined && projection !== undefined && now < to &&
-          <path d={`M${x(now)},${y(todayEnd)} L${x(to)},${y(projection)}`} className="pace-projection" />}
-        {now !== undefined && <line x1={x(now)} x2={x(now)} y1="0" y2="100" className="pace-now" />}
-      </svg>
-      {now !== undefined && <i className="pace-dot" style={{ left: `${x(now)}%`, top: `${y(todayEnd)}%` }} />}
-    </div>
-    <div className="pace-hours" aria-hidden="true">{labels.map(hour => <span key={hour} style={{ left: `${x(hour)}%` }}>{hour}</span>)}</div>
+    <div className="pace-bars">{hours.map(hour => {
+      const value = today[hour] ?? 0
+      const later = now !== undefined && hour > current
+      return <div key={hour} className={'pace-col' + (hour === current ? ' pace-col-now' : '')}
+        aria-label={later ? undefined : `${hour}:00 — ${number(value)} шт.`}>
+        {!later && value > 0 && <span className="pace-bar" style={{ height: height(value) }}><b>{number(value)}</b></span>}
+        {base && (base[hour] ?? 0) > 0 && <i className="pace-mark" style={{ bottom: height(base[hour]!) }} />}
+      </div>
+    })}</div>
+    <div className="pace-hours" aria-hidden="true">{hours.map(hour => <span key={hour}>{hour}</span>)}</div>
     <figcaption className="pace-legend">
-      <span><i className="pace-key-today" />сегодня</span>
+      <span><i className="pace-key-today" />сегодня, шт. за час</span>
       {baseLabel && <span><i className="pace-key-base" />{baseLabel}</span>}
-      {now !== undefined && projection !== undefined && now < to && <span><i className="pace-key-projection" />прогноз</span>}
     </figcaption>
   </figure>
 }
@@ -252,7 +240,7 @@ function PeopleDots({ people }: { people: Person[] }) {
 
 const hhmm = (at: string | number) => new Date(at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
 
-/** Коротко о дне человека: полоса смены (работа и обед) и что сделано по счётчикам. */
+/** Коротко о дне человека: когда смена и обеды; что сделано — уже в строке человека. */
 function PersonDay({ person, onOpenProfile, onOpenDefects }: {
   person: Person; onOpenProfile?: (id: string) => void; onOpenDefects?: (people?: string[]) => void
 }) {
@@ -269,28 +257,23 @@ function PersonDay({ person, onOpenProfile, onOpenDefects }: {
     return () => { active = false }
   }, [person.id])
   const shift = day?.shift && (!day.shift.endedAt || new Date(day.shift.endedAt).toDateString() === new Date().toDateString()) ? day.shift : null
-  const start = shift ? Date.parse(shift.startedAt) : 0
-  const end = shift ? (shift.endedAt ? Date.parse(shift.endedAt) : Date.now()) : 0
-  const span = Math.max(1, end - start)
-  const pos = (at: number) => `${Math.max(0, Math.min(100, (at - start) / span * 100))}%`
   return <div className="person-day">
     {error ? <p className="person-day-note">{error}</p> : !day ? <p className="person-day-note">Загружаем…</p> : <>
-      {shift ? <div className="person-day-line">
-        <span className="day-bar" role="img" aria-label={`Смена с ${hhmm(start)}${shift.breaks.length ? ', обеды: ' + shift.breaks.map(item => hhmm(item.startedAt) + '–' + (item.endedAt ? hhmm(item.endedAt) : 'сейчас')).join(', ') : ''}`}>
-          {shift.breaks.map(item => <i key={item.startedAt} className="day-break"
-            style={{ left: pos(Date.parse(item.startedAt)), width: `calc(${pos(item.endedAt ? Date.parse(item.endedAt) : end)} - ${pos(Date.parse(item.startedAt))})` }} />)}
-        </span>
-        <small><span>{hhmm(start)}</span><span>{shift.endedAt ? hhmm(end) : 'сейчас'}</span></small>
-      </div> : <p className="person-day-note">Сегодня смены не было</p>}
-      {day.day.counters.length > 0 && <ul className="person-day-items">{day.day.counters.map(item => <li key={item.id}>
-        <span>{item.name}</span><b>{number(item.good)}</b>{item.defects > 0 ? <DefectChip count={item.defects} /> : <span />}
-      </li>)}</ul>}
+      <p className="person-day-note">{shift ? `Смена с ${hhmm(shift.startedAt)}${shift.endedAt ? ' до ' + hhmm(shift.endedAt) : ''}`
+        + (shift.breaks.length ? ' · обед ' + shift.breaks.map(item => hhmm(item.startedAt) + '–' + (item.endedAt ? hhmm(item.endedAt) : 'сейчас')).join(', ') : '')
+        : 'Сегодня смены не было'}</p>
       <div className="person-day-actions">
         {onOpenProfile && <button type="button" className="secondary" onClick={() => onOpenProfile(person.id)}>Профиль</button>}
         {onOpenDefects && day.day.defects + day.day.setsDefects > 0 && <button type="button" className="secondary" onClick={() => onOpenDefects([person.id])}>Брак: {person.name}</button>}
       </div>
     </>}
   </div>
+}
+
+/** Что человек сделал — по изделиям, чтобы рядом с именем не стояло голое число. */
+function madeBy(person: Person, counters: Counter[], only?: Set<string>) {
+  return person.items.filter(item => !only || only.has(item.id)).map(item => ({ id: item.id, name: counters.find(counter => counter.id === item.id)?.name ?? '—',
+    good: item.good + item.setsGood, defects: item.defects + item.setsDefects })).filter(item => item.good + item.defects > 0)
 }
 
 function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpenDefects, items }: {
@@ -305,8 +288,8 @@ function PersonRow({ person, now, onCall, showZone = true, onOpenProfile, onOpen
   const main = <>
     <Lamp tone={stateTone[person.state]} />
     <span className="person-main">
-      <span className="person-name"><b>{person.name}</b>{showZone && <ZoneCode zone={person.zone} small />}</span>
-      <small>{person.status}{note && <span className={'person-nudge nudge-' + note.tone}>{note.text}</span>}</small>
+      <span className="person-name"><b>{person.name}</b></span>
+      <small>{showZone && person.zone ? person.zone.name + ' · ' : ''}{person.status}{note && <span className={'person-nudge nudge-' + note.tone}>{note.text}</span>}</small>
     </span>
     {(person.good > 0 || person.defects > 0) && items?.length !== 1 && <span className="person-out"><b>{number(person.good)}</b><small className="person-good">{plural(person.good, 'годная', 'годных', 'годных')}</small>
       {person.defects > 0 && <DefectChip count={person.defects} />}</span>}
@@ -376,8 +359,7 @@ function ZoneRow({ zone, stats, lamp, people, repair, repairStats, report, count
       {intake && !own.size && <p>Нет счётчиков приёмки: создайте счётчик на позиции «Шлюз».</p>}
       {grey && onOpenPallets && <button type="button" className="secondary" onClick={onOpenPallets}>Собрать палет</button>}
       {people.length ? <ul className="people-list">{people.map(person => <PersonRow key={person.id} person={person} now={now} onCall={onCall} showZone={false}
-        items={person.items.filter(item => own.has(item.id)).map(item => ({ id: item.id, name: counters.find(counter => counter.id === item.id)?.name ?? '—',
-          good: item.good + item.setsGood, defects: item.defects + item.setsDefects })).filter(item => item.good + item.defects > 0)} />)}</ul>
+        items={madeBy(person, counters, own)} />)}</ul>
         : !station.length && <p>{live ? 'Сейчас на позиции никого нет.' : 'Кто стоял на позиции, видно только за сегодня.'}</p>}
       {station.length > 0 && <>
         <h3 className="andon-sub">Со станции</h3>
@@ -487,7 +469,13 @@ const filters: { key: Filter; label: string; test: (person: Person) => boolean }
   { key: 'out', label: 'Не на смене', test: person => ['no-shift', 'off', 'absent', 'unknown'].includes(person.state) },
 ]
 
-export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets, canMark = false, me }: {
+type WorkshopView = 'zones' | 'people' | 'settings'
+// Последний открытый раздел: после профиля человека «Назад» возвращает туда же.
+let lastWorkshopView: WorkshopView = 'zones'
+
+export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets, canMark = false, me, settings }: {
+  /** Настройки цеха (только мастеру и админу). */
+  settings?: ReactNode
   counters: Counter[]; onOpenDefects?: (people?: string[]) => void; onOpenProfile?: (id: string) => void; onOpenPallets?: () => void; canMark?: boolean; me?: string
 }) {
   const [counter, setCounter] = useState('')
@@ -500,6 +488,9 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
   const [compose, setCompose] = useState<Compose>()
   const [sentNote, setSentNote] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
+  // Люди и настройки — отдельными разделами: до них не надо листать через все позиции.
+  const [view, setViewState] = useState<WorkshopView>(lastWorkshopView)
+  const setView = (next: WorkshopView) => { lastWorkshopView = next; setViewState(next) }
   const zones = useZones()
   const key = period + ':' + counter
   const data = report?.key === key ? report.data : undefined
@@ -558,17 +549,23 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
     <div className="workshop-title">
       <h1>Цех</h1>{report && <small>обновлено в {time(report.at)}</small>}
     </div>
-    <div className="filters card workshop-filters">
+    <div className="team-switch workshop-switch" role="tablist" aria-label="Раздел цеха">
+      <button role="tab" aria-selected={view === 'zones'} onClick={() => setView('zones')}>Позиции</button>
+      <button role="tab" aria-selected={view === 'people'} onClick={() => setView('people')}>Люди{people.length > 0 && <span className="workshop-switch-count">{people.length}</span>}</button>
+      {settings && <button role="tab" aria-selected={view === 'settings'} onClick={() => setView('settings')}>Настройки</button>}
+    </div>
+    {view !== 'settings' && <div className="filters card workshop-filters">
       <label><span className="sr-only">Период</span><Select value={period} onChange={event => { setError(''); setPeriod(event.target.value) }}>
         <option value="today">Сегодня</option><option value="yesterday">Вчера</option><option value="week">Последние 7 дней</option>
       </Select></label>
       <label><span className="sr-only">Счётчик</span><Select value={counter} onChange={event => { setError(''); setCounter(event.target.value) }}>
         <option value="">Весь цех</option>{counters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </Select></label>
-    </div>
+    </div>}
     {error && <p className="form-error" role="alert">{error} <button type="button" className="link-button" onClick={() => setRevision(n => n + 1)}>Повторить</button></p>}
   </>
 
+  if (view === 'settings') return <section className="workshop">{header}{settings}</section>
   if (!data) return <section className="workshop">{header}{!error && <p role="status">Загружаем…</p>}</section>
 
   // ——— Расчёты для табло ———
@@ -663,6 +660,7 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
   return <section className="workshop">
     {header}
 
+    {view === 'zones' && <>
     <section className={'card pulse tone-' + verdict.tone} aria-label="Выпуск за период">
       {/* Полоса-сигнал на всю ширину: цвет — состояние цеха, под ним — почему так. */}
       {verdict.text !== CALM && <div className="pulse-verdict"><Lamp tone={verdict.tone} /><p><b>{verdict.text}</b></p></div>}
@@ -698,7 +696,7 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
     {period !== 'week' && hourly.some(Boolean) && <section className="card pace-card" aria-labelledby="pace-title">
       <h2 id="pace-title">Темп дня</h2>
       <PaceChart today={hourly} base={baseline?.hourly} baseLabel={baseline?.label}
-        from={chartFrom} to={chartTo} now={live ? nowH : undefined} projection={projection} />
+        from={chartFrom} to={chartTo} now={live ? nowH : undefined} />
     </section>}
 
     {!counter && routeZones.length > 0 && data.zones && <section className="andon" aria-label="Цех по позициям">
@@ -714,8 +712,14 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
       </div>
     </section>}
 
-    <section className="crew" aria-label="Люди">
-      <div className="crew-head"><h2>Люди</h2>{live && <small>на смене {onShift.length}{resting.length ? `, из них на обеде ${resting.length}` : ''}</small>}</div>
+    {(counter || !routeZones.length) && <section className="breakdown" aria-label="По счётчикам">
+      <h2>По счётчикам</h2>
+      <CounterTable counters={data.counters} />
+    </section>}
+    </>}
+
+    {view === 'people' && <section className="crew" aria-label="Люди">
+      {live && <div className="crew-head"><small>на смене {onShift.length}{resting.length ? `, из них на обеде ${resting.length}` : ''}</small></div>}
       {live && canMark && <RollCallPanel />}
       {live && canMark && rows && <Attendance rows={rows} onRows={setRows} />}
       {live && people.length > 0 && <div className="chips" role="group" aria-label="Показать">
@@ -726,15 +730,11 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
         })}
       </div>}
       {people.length ? <ul className="card people-list">{shown.map(person => <PersonRow key={person.id} person={person} now={now} onCall={live ? call : undefined}
-        onOpenProfile={canMark ? onOpenProfile : undefined} onOpenDefects={onOpenDefects} />)}</ul>
+        items={madeBy(person, counters)} onOpenProfile={canMark ? onOpenProfile : undefined} onOpenDefects={onOpenDefects} />)}</ul>
         : <p className="card empty">{live ? 'Сегодня никто не начинал смену.' : 'За период никто не считал.'}</p>}
-    </section>
-
-    {(counter || !routeZones.length) && <section className="breakdown" aria-label="По счётчикам">
-      <h2>По счётчикам</h2>
-      <CounterTable counters={data.counters} />
+      {canMark && <details className="card workshop-counting"><summary>Как считали: нажатиями или вручную</summary><Counting report={data} /></details>}
     </section>}
-    {canMark && <details className="card workshop-counting"><summary>Как считали: нажатиями или вручную</summary><Counting report={data} /></details>}
+
 
     {compose && <ComposeDialog compose={compose} onClose={() => setCompose(undefined)} onSent={(nudges, sent) => {
       setSentNote(sent ? `Позвали: ${compose.names.join(', ')}. Ответ появится в строке человека.`
