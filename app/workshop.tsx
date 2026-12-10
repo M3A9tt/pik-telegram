@@ -197,41 +197,29 @@ function Lamp({ tone }: { tone: Tone | 'wait' }) {
 }
 
 /** Кривая дня: сегодня — залитая площадь, прошлый рабочий день — пунктир, прогноз — точками до конца смены. */
-function PaceChart({ today, base, from, to, now, projection, baseLabel }: {
-  today: number[]; base?: number[]; from: number; to: number; now?: number; projection?: number; baseLabel?: string
+/** Темп дня столбиками: высота — сколько сделано за этот час, чёрточка — столько же часов вчера. */
+function PaceChart({ today, base, from, to, now, baseLabel }: {
+  today: number[]; base?: number[]; from: number; to: number; now?: number; baseLabel?: string
 }) {
-  const end = now ?? to
-  const todayEnd = cumulative(today, 24)
-  const max = Math.max(1, todayEnd, base ? cumulative(base, to) : 0, projection ?? 0) * 1.08
-  const x = (hour: number) => (hour - from) / (to - from) * 100
-  const y = (value: number) => 100 - value / max * 100
-  const steps: number[] = []
-  for (let hour = Math.ceil(from); hour < end; hour++) steps.push(hour)
-  const points = [[from, cumulative(today, from)], ...steps.map(hour => [hour, cumulative(today, hour)]), [end, todayEnd]]
-    .map(([hour, value]) => `${x(hour).toFixed(2)},${y(value).toFixed(2)}`)
-  const area = `M${x(from)},100 L${points.join(' L')} L${x(end).toFixed(2)},100 Z`
-  const line = `M${points.join(' L')}`
-  const baseLine = base && Array.from({ length: Math.round((to - from) * 4) + 1 }, (_, index) => from + index / 4)
-    .map(hour => `${x(hour).toFixed(2)},${y(cumulative(base, hour)).toFixed(2)}`).join(' L')
-  const labels = Array.from({ length: Math.floor(to) - Math.ceil(from) + 1 }, (_, index) => Math.ceil(from) + index)
+  const hours: number[] = []
+  for (let hour = Math.max(0, Math.floor(from)); hour < Math.min(24, Math.ceil(to)); hour++) hours.push(hour)
+  const max = Math.max(1, ...hours.map(hour => Math.max(today[hour] ?? 0, base?.[hour] ?? 0)))
+  const current = now === undefined ? -1 : Math.floor(now)
+  const height = (value: number) => `${value / max * 100}%`
   return <figure className="pace">
-    <div className="pace-plot">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-        {[25, 50, 75].map(level => <line key={level} x1="0" x2="100" y1={level} y2={level} className="pace-grid" />)}
-        <path d={area} className="pace-area" />
-        {baseLine && <path d={'M' + baseLine} className="pace-base" />}
-        <path d={line} className="pace-line" />
-        {now !== undefined && projection !== undefined && now < to &&
-          <path d={`M${x(now)},${y(todayEnd)} L${x(to)},${y(projection)}`} className="pace-projection" />}
-        {now !== undefined && <line x1={x(now)} x2={x(now)} y1="0" y2="100" className="pace-now" />}
-      </svg>
-      {now !== undefined && <i className="pace-dot" style={{ left: `${x(now)}%`, top: `${y(todayEnd)}%` }} />}
-    </div>
-    <div className="pace-hours" aria-hidden="true">{labels.map(hour => <span key={hour} style={{ left: `${x(hour)}%` }}>{hour}</span>)}</div>
+    <div className="pace-bars">{hours.map(hour => {
+      const value = today[hour] ?? 0
+      const later = now !== undefined && hour > current
+      return <div key={hour} className={'pace-col' + (hour === current ? ' pace-col-now' : '')}
+        aria-label={later ? undefined : `${hour}:00 — ${number(value)} шт.`}>
+        {!later && value > 0 && <span className="pace-bar" style={{ height: height(value) }}><b>{number(value)}</b></span>}
+        {base && (base[hour] ?? 0) > 0 && <i className="pace-mark" style={{ bottom: height(base[hour]!) }} />}
+      </div>
+    })}</div>
+    <div className="pace-hours" aria-hidden="true">{hours.map(hour => <span key={hour}>{hour}</span>)}</div>
     <figcaption className="pace-legend">
-      <span><i className="pace-key-today" />сегодня</span>
+      <span><i className="pace-key-today" />сегодня, шт. за час</span>
       {baseLabel && <span><i className="pace-key-base" />{baseLabel}</span>}
-      {now !== undefined && projection !== undefined && now < to && <span><i className="pace-key-projection" />прогноз</span>}
     </figcaption>
   </figure>
 }
@@ -708,7 +696,7 @@ export function Workshop({ counters, onOpenDefects, onOpenProfile, onOpenPallets
     {period !== 'week' && hourly.some(Boolean) && <section className="card pace-card" aria-labelledby="pace-title">
       <h2 id="pace-title">Темп дня</h2>
       <PaceChart today={hourly} base={baseline?.hourly} baseLabel={baseline?.label}
-        from={chartFrom} to={chartTo} now={live ? nowH : undefined} projection={projection} />
+        from={chartFrom} to={chartTo} now={live ? nowH : undefined} />
     </section>}
 
     {!counter && routeZones.length > 0 && data.zones && <section className="andon" aria-label="Цех по позициям">
