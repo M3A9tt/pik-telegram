@@ -390,6 +390,19 @@ test('поштучный счётчик считает без нормы и не
   for (let count = 0; count < 5; count++) await tap.click()
   await expect(page.locator('.score strong')).toHaveText('5')
   await expect(page.locator('.timer strong')).not.toHaveText('—')
+  // Долгое касание открывает ввод количества, даже если встроенный браузер Android прислал pointercancel без сдвига.
+  await tap.evaluate(element => {
+    const { x, y } = element.getBoundingClientRect()
+    const at = { clientX: x + 20, clientY: y + 20, bubbles: true, pointerId: 1 }
+    element.dispatchEvent(new PointerEvent('pointerdown', at))
+    element.dispatchEvent(new PointerEvent('pointercancel', at))
+    element.dispatchEvent(new PointerEvent('pointerout', { ...at, relatedTarget: document.body }))
+    element.dispatchEvent(new PointerEvent('pointerleave', at))
+  })
+  await expect(page.getByRole('dialog', { name: /Сколько/ })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.score strong')).toHaveText('5')
   await expect(page.getByRole('button', { name: 'Закрыть партию' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Брак', exact: true }).click()
   await fillDefect(page, 'Тестовая деталь', 'Царапина')
